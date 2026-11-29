@@ -699,6 +699,20 @@ struct AlpineGameSettings
         world_hud_damage_text_scale.reset();
     }
 
+    std::optional<float> world_hud_countdown_text_scale{};
+    float get_world_hud_countdown_text_scale() const
+    {
+        return world_hud_countdown_text_scale.value_or(1.0f);
+    }
+    void set_world_hud_countdown_text_scale(float scale)
+    {
+        world_hud_countdown_text_scale = std::clamp(scale, 0.5f, 3.0f);
+    }
+    void clear_world_hud_countdown_text_scale()
+    {
+        world_hud_countdown_text_scale.reset();
+    }
+
     std::optional<float> world_hud_label_text_scale{};
     float get_world_hud_label_text_scale() const
     {

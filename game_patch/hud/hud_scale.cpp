@@ -11,6 +11,7 @@
 enum class UIScaleElement
 {
     DamageNotify,
+    ObjectiveCountdown,
     PlayerLabel,
     PingLabel,
     Reticle
@@ -31,6 +32,12 @@ UIScaleCommandContext get_ui_scale_context(UIScaleElement element)
                 "Damage notification text",
                 "world_hud_damage_text_scale",
                 g_alpine_game_config.world_hud_damage_text_scale,
+            };
+        case UIScaleElement::ObjectiveCountdown:
+            return {
+                "Objective countdown text",
+                "world_hud_countdown_text_scale",
+                g_alpine_game_config.world_hud_countdown_text_scale,
             };
         case UIScaleElement::PlayerLabel:
             return {
@@ -109,6 +116,15 @@ ConsoleCommand2 damage_notify_scale_cmd{
     "ui_scale_damage_notify <scale|clear>",
 };
 
+ConsoleCommand2 objective_countdown_scale_cmd{
+    "ui_scale_objective_countdown",
+    [](std::optional<std::string> scale_opt) {
+        handle_ui_scale_console_command(scale_opt, UIScaleElement::ObjectiveCountdown);
+    },
+    "Scale objective countdown text.",
+    "ui_scale_objective_countdown <scale|clear>",
+};
+
 ConsoleCommand2 player_label_scale_cmd{
     "ui_scale_player_label",
     [](std::optional<std::string> scale_opt) {
@@ -144,6 +160,7 @@ DcCommandAlias legacy_reticle_scale_cmd{
 void hud_scale_apply_patch()
 {
     damage_notify_scale_cmd.register_cmd();
+    objective_countdown_scale_cmd.register_cmd();
     player_label_scale_cmd.register_cmd();
     ping_label_scale_cmd.register_cmd();
     reticle_scale_cmd.register_cmd();

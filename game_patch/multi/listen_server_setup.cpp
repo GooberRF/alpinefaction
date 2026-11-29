@@ -539,6 +539,7 @@ const toml::array* ListenServerSetup::scope_mutators(int scope) const
 void ListenServerSetup::rules_changed() const
 {
     m_rules_cache.assign(m_levels.size() + 1, std::nullopt);
+    m_inherited_cache.clear();
 }
 
 std::optional<ListenServerRuleValue> ListenServerSetup::own_rule(int scope, const ListenServerRule& rule) const
@@ -673,6 +674,22 @@ std::optional<ListenServerRuleValue> ListenServerSetup::effective_rule(int scope
         }
     }
     return rule.effective(effective_rules(scope));
+}
+
+std::optional<ListenServerRuleValue> ListenServerSetup::inherited_rule(int scope, const ListenServerRule& rule) const
+{
+    if (rule.root) {
+        return rule.effective(effective_rules(scope));
+    }
+    // unset_rule can rewrite more than the one key (a gate, an overtime table), so it runs on a copy.
+    const auto key = std::pair{scope, &rule};
+    auto it = m_inherited_cache.find(key);
+    if (it == m_inherited_cache.end()) {
+        ListenServerSetup cleared = *this;
+        cleared.unset_rule(scope, rule);
+        it = m_inherited_cache.emplace(key, cleared.effective_rule(scope, rule)).first;
+    }
+    return it->second;
 }
 
 const AlpineServerConfigRules& ListenServerSetup::effective_rules(int scope) const

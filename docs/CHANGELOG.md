@@ -61,6 +61,11 @@ Version 1.5.1 (Trillium): Not yet released
 - Redraw the `Host Game` edit icon as a pencil
 - Use sentence case for the `Host Game` option labels
 - Redesign the `Extras > Credits` screen with separate Alpine Faction and Red Faction credits panels
+- Capitalize weapon names consistently in option descriptions and console commands
+- Hide Options and `Host Game` options that depend on a switched-off option, and nest them under it
+- Show the `Burning glow` option in multiplayer, where it controls the light from burning vehicles (Direct3D 11 renderer only)
+- Add `Objective countdown size` option (`ui_scale_objective_countdown` console command) to size objective countdowns separately from damage numbers
+- Show `Host Game` options and mutators for the selected game type even when no map of that type is in the rotation yet
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -85,6 +90,7 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix clicks at the edge of a menu dropdown list selecting the wrong entry
 - Fix menu help text sitting too high in its strip
 - Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
+- Fix `Host Game` options showing as changed, with a reset button, when set back to their default value
 
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------

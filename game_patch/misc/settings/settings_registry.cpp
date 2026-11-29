@@ -647,20 +647,23 @@ void setting_reset_to_default(const SettingRow& row)
     setting_run_apply(row);
 }
 
+bool setting_hidden_by_flags(const SettingRow& row)
+{
+    return (row.flags & SF_HIDDEN) || ((row.flags & SF_ADVANCED) && !g_alpine_game_config.show_advanced_settings);
+}
+
 bool setting_hidden_in_menu(const SettingRow& row)
 {
-    return (row.flags & SF_HIDDEN) || ((row.flags & SF_ADVANCED) && !g_alpine_game_config.show_advanced_settings)
-        || (row.sub_option_shown && !row.sub_option_shown());
+    return setting_hidden_by_flags(row) || (row.sub_option_shown && !row.sub_option_shown());
 }
 
 void settings_reset_category(SettingCategory category)
 {
-    // Picked before any reset, which could hide a row that depends on an earlier one.
     std::vector<const SettingRow*> rows;
     for (const auto& row : settings_registry_all()) {
-        // Only what the user can see and change: a hidden row would be reset where nobody can see
-        // it, and a disabled one would bypass its own gate.
-        if (row.category == category && !(row.flags & SF_READ_ONLY) && !setting_hidden_in_menu(row)
+        // Only what the user can change: a row hidden by its flags would be reset where nobody can
+        // see it, and a disabled one would bypass its own gate. A sub-option is reset with its row.
+        if (row.category == category && !(row.flags & SF_READ_ONLY) && !setting_hidden_by_flags(row)
             && setting_is_enabled(row)) {
             rows.push_back(&row);
         }

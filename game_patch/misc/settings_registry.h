@@ -281,6 +281,8 @@ bool setting_is_enabled(const SettingRow& row);
 // True when the menu leaves the row out of its category: SF_HIDDEN, SF_ADVANCED while advanced
 // settings are not shown, or a sub-option its row does not currently offer.
 bool setting_hidden_in_menu(const SettingRow& row);
+// The same, less the sub-option check: a category reset still resets a sub-option its row hides.
+bool setting_hidden_by_flags(const SettingRow& row);
 // Reason the row is disabled, or nullptr when it is enabled.
 const char* setting_disabled_reason(const SettingRow& row);
 // True when the row has a server permission and the server the client is on currently withholds

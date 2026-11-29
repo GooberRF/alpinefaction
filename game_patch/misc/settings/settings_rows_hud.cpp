@@ -110,6 +110,31 @@ std::optional<uint32_t>& menu_reticle_color(bool locked)
 const char* const labels_damage_flash[] = {"Off", "Screen flash", "Edge vignette"};
 const char* const labels_scope_glass[] = {"Off", "Light", "Heavy"};
 
+bool big_hud_shown()
+{
+    return g_alpine_game_config.big_hud;
+}
+
+bool crosshair_shown()
+{
+    return !rf::local_player || rf::local_player->settings.show_crosshair;
+}
+
+bool minimap_shown()
+{
+    return g_alpine_game_config.minimap;
+}
+
+bool damage_numbers_shown()
+{
+    return g_alpine_game_config.world_hud_damage_numbers;
+}
+
+bool location_pings_shown()
+{
+    return g_alpine_game_config.show_location_pings;
+}
+
 const SettingRow rows[] = {
     {
         .id = "big_hud",
@@ -136,6 +161,7 @@ const SettingRow rows[] = {
         .flags = SF_NEEDS_LARGE_SCREEN | SF_ADVANCED,
         .apply = apply_big_hud,
         .console_cmd = "bighud_health",
+        .sub_option_shown = big_hud_shown,
     },
     {
         .id = "big_hud_ammo",
@@ -149,6 +175,7 @@ const SettingRow rows[] = {
         .flags = SF_NEEDS_LARGE_SCREEN | SF_ADVANCED,
         .apply = apply_big_hud,
         .console_cmd = "bighud_ammo",
+        .sub_option_shown = big_hud_shown,
     },
     {
         .id = "show_hud",
@@ -238,6 +265,7 @@ const SettingRow rows[] = {
         .ui_step = 100.0f,
         .ui_suffix = " ms",
         .ui_zero_label = "Per frame",
+        .sub_option_shown = [] { return g_alpine_game_config.fps_counter; },
     },
     {
         .id = "speed_display",
@@ -413,24 +441,26 @@ const SettingRow rows[] = {
         .id = "reticle_scale",
         .key = "ReticleScale",
         .label = "Crosshair size",
-        .tooltip = "Crosshair size multiplier; reset the row for the stock size.",
+        .tooltip = "Crosshair size multiplier.",
         .category = Cat::Hud,
         .subcategory = "Crosshair",
         .widget = Wid::OptionalScale,
         .access = AccOptFloat{&AGS::reticle_scale, &AGS::set_reticle_scale, &AGS::clear_reticle_scale},
         .console_cmd = "ui_scale_reticle",
+        .sub_option_shown = crosshair_shown,
     },
     {
         .id = "reticle_color",
         .key = "ReticleColor",
         .label = "Crosshair color",
-        .tooltip = "Reset for the stock colors.",
+        .tooltip = "Tint for the crosshair.",
         .category = Cat::Hud,
         .subcategory = "Crosshair",
         .widget = Wid::OptionalColor,
         .access = AccOptColor{&AGS::reticle_color_override},
         .flags = SF_HIDDEN,
         .console_cmd = "ui_color_reticle",
+        .sub_option_shown = crosshair_shown,
     },
     {
         .id = "reticle_locked_color",
@@ -443,6 +473,7 @@ const SettingRow rows[] = {
         .access = AccOptColor{&AGS::reticle_locked_color_override},
         .flags = SF_SP_ONLY | SF_HIDDEN,
         .console_cmd = "ui_color_reticle_locked",
+        .sub_option_shown = crosshair_shown,
     },
     {
         .id = "colorize_custom_reticles",
@@ -455,6 +486,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::colorize_custom_reticles},
         .flags = SF_ADVANCED,
         .console_cmd = "ui_colorize_custom_reticles",
+        .sub_option_shown = crosshair_shown,
     },
     {
         .id = "crit_reticle_flash",
@@ -547,7 +579,7 @@ const SettingRow rows[] = {
         .id = "sniper_scope_color",
         .key = "SniperScopeColor",
         .label = "Sniper scope tint",
-        .tooltip = "Tint of the sniper scope overlay.",
+        .tooltip = "Tint of the Sniper Rifle scope overlay.",
         .category = Cat::Hud,
         .subcategory = "Weapons",
         .widget = Wid::OptionalColor,
@@ -558,7 +590,7 @@ const SettingRow rows[] = {
         .id = "precision_scope_color",
         .key = "PrecisionScopeColor",
         .label = "Precision scope tint",
-        .tooltip = "Tint of the precision rifle scope.",
+        .tooltip = "Tint of the Precision Rifle scope.",
         .category = Cat::Hud,
         .subcategory = "Weapons",
         .widget = Wid::OptionalColor,
@@ -605,7 +637,7 @@ const SettingRow rows[] = {
         .id = "ar_ammo_digit_color",
         .key = "ArAmmoColor",
         .label = "AR ammo digit color",
-        .tooltip = "Color of the assault rifle ammo digits.",
+        .tooltip = "Color of the Assault Rifle ammo digits.",
         .category = Cat::Hud,
         .subcategory = "Weapons",
         .widget = Wid::OptionalColor,
@@ -634,6 +666,7 @@ const SettingRow rows[] = {
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::minimap_rotate},
         .console_cmd = "cl_minimap_rotate",
+        .sub_option_shown = minimap_shown,
     },
     {
         .id = "minimap_labels",
@@ -645,6 +678,7 @@ const SettingRow rows[] = {
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::minimap_labels},
         .console_cmd = "cl_minimap_labels",
+        .sub_option_shown = minimap_shown,
     },
     {
         .id = "minimap_size",
@@ -660,6 +694,7 @@ const SettingRow rows[] = {
         .ui_max = AGS::max_minimap_size,
         .ui_step = 10.0f,
         .ui_decimals = 0,
+        .sub_option_shown = minimap_shown,
     },
     {
         .id = "minimap_zoom",
@@ -677,6 +712,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = minimap_shown,
     },
     {
         .id = "world_hud_damage_numbers",
@@ -701,6 +737,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::world_hud_alt_damage_indicators},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_wh_altdmgindicators",
+        .sub_option_shown = damage_numbers_shown,
     },
     {
         .id = "world_hud_damage_text_scale",
@@ -714,6 +751,7 @@ const SettingRow rows[] = {
             &AGS::clear_world_hud_damage_text_scale},
         .flags = SF_MP_ONLY,
         .console_cmd = "ui_scale_damage_notify",
+        .sub_option_shown = damage_numbers_shown,
     },
     {
         .id = "damage_notify_color",
@@ -726,6 +764,7 @@ const SettingRow rows[] = {
         .access = AccOptColor{&AGS::damage_notify_color_override},
         .flags = SF_MP_ONLY,
         .console_cmd = "ui_color_damage_notify",
+        .sub_option_shown = damage_numbers_shown,
     },
     {
         .id = "world_hud_team_player_labels",
@@ -740,6 +779,19 @@ const SettingRow rows[] = {
         .console_cmd = "cl_wh_teamplayerlabels",
     },
     {
+        .id = "teammate_label_color",
+        .key = "TeammateLabelColor",
+        .label = "Teammate label color",
+        .tooltip = "Color of the name labels over teammates.",
+        .category = Cat::Hud,
+        .subcategory = "Player labels",
+        .widget = Wid::OptionalColor,
+        .access = AccOptColor{&AGS::teammate_label_color_override},
+        .flags = SF_MP_ONLY,
+        .console_cmd = "ui_color_team_label",
+        .sub_option_shown = [] { return g_alpine_game_config.world_hud_team_player_labels; },
+    },
+    {
         .id = "world_hud_label_text_scale",
         .key = "TeammateLabelTextScale",
         .label = "Player label size",
@@ -751,18 +803,6 @@ const SettingRow rows[] = {
             &AGS::clear_world_hud_label_text_scale},
         .flags = SF_MP_ONLY,
         .console_cmd = "ui_scale_player_label",
-    },
-    {
-        .id = "teammate_label_color",
-        .key = "TeammateLabelColor",
-        .label = "Teammate label color",
-        .tooltip = "Color of the name labels over teammates.",
-        .category = Cat::Hud,
-        .subcategory = "Player labels",
-        .widget = Wid::OptionalColor,
-        .access = AccOptColor{&AGS::teammate_label_color_override},
-        .flags = SF_MP_ONLY,
-        .console_cmd = "ui_color_team_label",
     },
     {
         .id = "show_location_pings",
@@ -788,6 +828,7 @@ const SettingRow rows[] = {
             &AGS::clear_world_hud_ping_label_text_scale},
         .flags = SF_MP_ONLY,
         .console_cmd = "ui_scale_ping_label",
+        .sub_option_shown = location_pings_shown,
     },
     {
         .id = "location_ping_color",
@@ -800,6 +841,7 @@ const SettingRow rows[] = {
         .access = AccOptColor{&AGS::location_ping_color_override},
         .flags = SF_MP_ONLY,
         .console_cmd = "ui_color_location_ping",
+        .sub_option_shown = location_pings_shown,
     },
     {
         .id = "world_hud_ctf_icons",
@@ -824,6 +866,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::world_hud_flag_overdraw},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_wh_flagoverdraw",
+        .sub_option_shown = [] { return g_alpine_game_config.world_hud_ctf_icons; },
     },
     {
         .id = "world_hud_hill_overdraw",
@@ -860,6 +903,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::world_hud_cp_role_text},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_wh_cproletext",
+        .sub_option_shown = [] { return g_alpine_game_config.world_hud_cp_medallions; },
     },
     {
         .id = "world_hud_payload_tethers",
@@ -939,6 +983,20 @@ const SettingRow rows[] = {
         .ui_step = 0.5f,
         .ui_decimals = 1,
         .ui_suffix = " s",
+        .sub_option_shown = [] { return g_alpine_game_config.world_hud_route_arrows; },
+    },
+    {
+        .id = "world_hud_countdown_text_scale",
+        .key = "ObjectiveCountdownTextScale",
+        .label = "Objective countdown size",
+        .tooltip = "Size of the countdowns over dropped bags, flags and capture zones.",
+        .category = Cat::Hud,
+        .subcategory = "Objectives",
+        .widget = Wid::OptionalScale,
+        .access = AccOptFloat{&AGS::world_hud_countdown_text_scale, &AGS::set_world_hud_countdown_text_scale,
+            &AGS::clear_world_hud_countdown_text_scale},
+        .flags = SF_MP_ONLY,
+        .console_cmd = "ui_scale_objective_countdown",
     },
     {
         .id = "control_point_outline_height_scale",
@@ -1094,6 +1152,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::scoreboard_cursor_hint},
         .flags = SF_MP_ONLY | SF_ADVANCED,
         .console_cmd = "ui_scoreboard_cursor_hint",
+        .sub_option_shown = [] { return g_alpine_game_config.scoreboard_cursor; },
     },
     {
         .id = "scoreboard_split_simple",

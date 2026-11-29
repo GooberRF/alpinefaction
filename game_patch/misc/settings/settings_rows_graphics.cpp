@@ -130,6 +130,11 @@ const char* const labels_msaa[] = {"Off", "MSAA 2x", "MSAA 4x", "MSAA 8x"};
 const int values_msaa[] = {1, 2, 4, 8};
 const char* const labels_colorblind[] = {"Off", "Protanopia", "Deuteranopia", "Tritanopia"};
 
+bool shadows_shown()
+{
+    return !rf::local_player || rf::local_player->settings.shadows_enabled;
+}
+
 const SettingRow rows[] = {
     {
         .id = "vsync",
@@ -580,6 +585,7 @@ const SettingRow rows[] = {
         .console_cmd = "cl_particlerate",
         .ui_step = 10.0f,
         .ui_suffix = " Hz",
+        .sub_option_shown = [] { return g_alpine_game_config.particle_sim_fixed_step; },
     },
     {
         .id = "particle_sim_collide_lod",
@@ -660,12 +666,12 @@ const SettingRow rows[] = {
         .id = "burning_entity_lights",
         .key = "BurningEntityLights",
         .label = "Burning glow",
-        .tooltip = "Burning enemies emit light in single player.",
+        .tooltip = "Burning vehicles, and burning enemies in single player, emit light.",
         .category = Cat::Graphics,
         .subcategory = "Effects",
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::burning_entity_lights},
-        .flags = SF_D3D11_ONLY | SF_SP_ONLY,
+        .flags = SF_D3D11_ONLY,
         .console_cmd = "cl_burningentityglow",
     },
     {
@@ -843,6 +849,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::shadow_corpses},
         .flags = SF_D3D11_ONLY,
         .console_cmd = "r_shadowcorpses",
+        .sub_option_shown = shadows_shown,
     },
     {
         .id = "shadow_items",
@@ -855,6 +862,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::shadow_items},
         .flags = SF_D3D11_ONLY,
         .console_cmd = "r_shadowitems",
+        .sub_option_shown = shadows_shown,
     },
     {
         .id = "shadow_distance",
@@ -869,6 +877,7 @@ const SettingRow rows[] = {
         .flags = SF_D3D11_ONLY,
         ENUM_LABELS(labels_shadow_distance),
         .console_cmd = "r_shadowdistance",
+        .sub_option_shown = shadows_shown,
     },
     {
         .id = "shadow_quality",
@@ -883,6 +892,7 @@ const SettingRow rows[] = {
         .flags = SF_D3D11_ONLY,
         ENUM_LABELS(labels_shadow_quality),
         .console_cmd = "r_shadowquality",
+        .sub_option_shown = shadows_shown,
     },
     {
         .id = "shadow_frame_lag",
@@ -896,6 +906,7 @@ const SettingRow rows[] = {
             AGS::min_shadow_frame_lag, AGS::max_shadow_frame_lag},
         .flags = SF_D3D11_ONLY | SF_ADVANCED,
         .console_cmd = "r_shadowupdateinterval",
+        .sub_option_shown = shadows_shown,
     },
     {
         .id = "outlines",
@@ -909,6 +920,20 @@ const SettingRow rows[] = {
         .flags = SF_D3D11_ONLY | SF_MP_ONLY,
         .permission = SPerm::Outlines,
         .console_cmd = "r_outlines",
+    },
+    {
+        .id = "outlines_team_xray",
+        .key = "OutlinesTeamXray",
+        .label = "Teammate X-ray",
+        .tooltip = "Show teammate outlines through walls.",
+        .category = Cat::Graphics,
+        .subcategory = "Outlines",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::try_outlines_team_xray},
+        .flags = SF_D3D11_ONLY | SF_MP_ONLY,
+        .permission = SPerm::OutlinesXray,
+        .console_cmd = "r_outlines_team_xray",
+        .sub_option_shown = [] { return g_alpine_game_config.try_outlines; },
     },
     {
         .id = "outlines_spectator",
@@ -933,19 +958,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::outlines_spectator_xray},
         .flags = SF_D3D11_ONLY | SF_MP_ONLY,
         .console_cmd = "r_outlines_spectator_xray",
-    },
-    {
-        .id = "outlines_team_xray",
-        .key = "OutlinesTeamXray",
-        .label = "Teammate X-ray",
-        .tooltip = "Show teammate outlines through walls.",
-        .category = Cat::Graphics,
-        .subcategory = "Outlines",
-        .widget = Wid::Toggle,
-        .access = AccBool{&AGS::try_outlines_team_xray},
-        .flags = SF_D3D11_ONLY | SF_MP_ONLY,
-        .permission = SPerm::OutlinesXray,
-        .console_cmd = "r_outlines_team_xray",
+        .sub_option_shown = [] { return g_alpine_game_config.outlines_spectator; },
     },
     {
         .id = "outlines_color",

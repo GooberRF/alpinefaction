@@ -39,7 +39,7 @@ const MutatorDescription mutator_descriptions[] = {
     {"bigcraters",
      "Geomod craters are much larger."},
     {"flamingenemies",
-     "Continuous flamethrower damage sets enemies on fire."},
+     "Continuous Flamethrower damage sets enemies on fire."},
     {"gibbing",
      "Explosive deaths chunk enemies into gibs."},
     {"jetpacks",

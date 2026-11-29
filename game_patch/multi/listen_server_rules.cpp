@@ -130,7 +130,7 @@ const std::array g_rules{
     ListenServerRule{"overtime.tie_when_flag_stolen", "Tie while a flag is stolen",
         "Treat the game as tied while a flag is stolen.", Widget::Toggle, 0.0f, 0.0f, 0.0f, {},
         types({rf::NG_TYPE_CTF}), false, "Overtime", "overtime.enabled",
-        [](const AlpineServerConfigRules& r) -> Value { return r.overtime.consider_tie_if_flag_stolen; }, hidden},
+        [](const AlpineServerConfigRules& r) -> Value { return r.overtime.consider_tie_if_flag_stolen; }},
     ListenServerRule{"overtime.tie_when_hill_contested", "Tie while a hill is contested",
         "Treat the game as tied while a hill is contested.", Widget::Toggle, 0.0f, 0.0f, 0.0f, {},
         types({rf::NG_TYPE_KOTH}), false, "Overtime", "overtime.enabled",

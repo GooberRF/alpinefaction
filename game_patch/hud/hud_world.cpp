@@ -1214,7 +1214,7 @@ void build_bag_icon()
         const float seconds = time_left_ms / 1000.0f;
         const std::string label = std::format("{:.1f}", seconds);
 
-        const int font = get_world_hud_font(g_alpine_game_config.get_world_hud_damage_text_scale());
+        const int font = get_world_hud_font(g_alpine_game_config.get_world_hud_countdown_text_scale());
         const auto [text_width, text_height] = rf::gr::get_string_size(label, font);
         const int half_text_width = text_width / 2;
 
@@ -1231,7 +1231,7 @@ static void render_world_hud_countdown(const rf::Vector3& anchor, float y_offset
 {
     const std::string label = std::format("{:.1f}", std::max(0, time_left_ms) / 1000.0f);
 
-    const int font = get_world_hud_font(g_alpine_game_config.get_world_hud_damage_text_scale());
+    const int font = get_world_hud_font(g_alpine_game_config.get_world_hud_countdown_text_scale());
     const auto [text_width, text_height] = rf::gr::get_string_size(label, font);
     const int half_text_width = text_width / 2;
 
