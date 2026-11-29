@@ -1505,6 +1505,14 @@ static_assert(offsetof(CMainFrame, status_bar) == 0x164);
 static_assert(offsetof(CMainFrame, custom_colors) == 0x4E8, "custom_colors offset mismatch!");
 
 static auto& g_main_frame = addr_as_ref<CMainFrame*>(0x006F9E68);
+static auto& g_app_main_wnd = addr_as_ref<CWnd*>(0x006F9DBC); // the app's m_pMainWnd
+
+// CDocument::OnCloseDocument destroys the main frame before deleting the document, and RED never clears
+// g_main_frame; CWnd::OnNcDestroy (0x00530BA4) clears m_pMainWnd first
+inline bool editor_main_frame_alive()
+{
+    return g_app_main_wnd != nullptr;
+}
 
 // Its pane 0 takes SetWindowText
 inline HWND editor_status_bar()

@@ -454,19 +454,6 @@ namespace gr::d3d11
             },
         };
 
-        // ~CDedLevel deletes the level solid (the GSolid deleting destructor 0x00419AE0, thiscall) without clearing its
-        // pointer, which every later render cache flush (~GSolid's first call) would walk
-        void __fastcall level_delete_solid(::GSolid* solid, int edx, int flags);
-        CallHook<decltype(level_delete_solid)> level_delete_solid_hook{0x004184E0, level_delete_solid};
-
-        void __fastcall level_delete_solid(::GSolid* solid, int edx, int flags)
-        {
-            level_delete_solid_hook.call_target(solid, edx, flags);
-            if (CDedLevel* level = CDedLevel::Get(); level && level->solid == solid) {
-                level->solid = nullptr;
-            }
-        }
-
         // ~GSolid (0x004956B0) right after its render cache flush, ESI the solid: the Alpine lightmap charts are
         // positional over the level solid's surfaces, so they go with it
         CodeInjection solid_destroy_injection{
@@ -740,7 +727,6 @@ void editor_d3d11_apply_patch()
     room_objects_liquid_injection.install();
     missing_bitmap_placeholder_injection.install();
     bm_free_entry_hook.install();
-    level_delete_solid_hook.install();
     particle_render_hook.install();
     view_paint_hook.install();
     view_paint_objects_hook.install();
