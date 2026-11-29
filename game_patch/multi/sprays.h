@@ -11,6 +11,7 @@ namespace rf
 int spray_count();
 bool is_valid_spray_id(uint16_t spray_id);
 const char* spray_texture_name(uint16_t spray_id);
+const char* spray_display_name(uint16_t spray_id);
 int spray_get_bitmap(uint16_t id);
 void sprays_do_patch();
 void sprays_level_init();

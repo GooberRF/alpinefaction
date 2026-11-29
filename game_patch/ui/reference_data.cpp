@@ -636,7 +636,7 @@ const char* reference_area_label(ReferenceArea area)
         case ReferenceArea::vehicles:
             return "VEHICLES";
         case ReferenceArea::gametypes:
-            return "GAMETYPES";
+            return "GAME TYPES";
         case ReferenceArea::powerups:
             return "POWERUPS";
     }

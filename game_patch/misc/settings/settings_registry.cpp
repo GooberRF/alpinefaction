@@ -19,6 +19,7 @@
 #include "../../rf/multi.h"
 #include "../../rf/player/player.h"
 #include "../../ui/menu_scene.h"
+#include "../../ui/ui_kit.h"
 
 namespace
 {
@@ -671,7 +672,8 @@ const char* player_name_warning(const std::string& text)
         return "Enter a name";
     }
     if (clean.size() > player_name_max_len) {
-        return "20 characters maximum";
+        static const std::string too_long = ui_text_limit_hint(player_name_max_len);
+        return too_long.c_str();
     }
     return nullptr;
 }

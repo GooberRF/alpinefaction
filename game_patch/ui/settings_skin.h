@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -98,7 +99,6 @@ namespace skin
     inline constexpr float slider_thumb_h = 28.0f;
     inline constexpr float readout_w = 72.0f;
     inline constexpr float readout_h = 34.0f;
-    inline constexpr float swatch_size = 34.0f;
     inline constexpr float badge_h = 24.0f;
     inline constexpr float bind_row_h = 40.0f;
     inline constexpr float keycap_w = 200.0f;
@@ -140,10 +140,20 @@ struct SkinText
 
 // Fits `text` into `max_w` draw pixels: a smaller size of the same font first, then an ellipsis.
 SkinText skin_fit_text(const UiContext& ctx, std::string_view text, int font, int max_w);
+// The largest size of `font`, down to skin_fit_text's floor, at which `fits` holds; else the smallest size tried. A
+// bitmap font is returned as is.
+int skin_fit_font_to(const UiContext& ctx, int font, const std::function<bool(int)>& fits);
+// The draw width `text` takes at the smallest size skin_fit_text shrinks `font` to: the least room that holds it whole.
+int skin_fit_min_width(const UiContext& ctx, std::string_view text, int font);
+// Draw width for a box `ref_w` reference pixels wide whose text skin_fit_text fits at `font`. Where `font` is already
+// near the smallest size, text can't shrink as it does at larger scales, so the box takes that room instead.
+int skin_text_box_px(const UiContext& ctx, float ref_w, int font);
 // Width a slot button needs to hold `text`, never narrower than `min_ref_w` reference pixels.
 int skin_button_width(const UiContext& ctx, const char* text, int font, float min_ref_w);
 // Width a cycler needs to show a value `value_w` draw pixels wide at its own size.
 int skin_cycler_width(const UiContext& ctx, int value_w);
+// Size of an icon set in a line of text.
+int skin_inline_icon_px(const UiContext& ctx);
 void skin_draw_text(int x, int y, const std::string& text, int font, rf::Color color);
 
 // Brushed steel for the large plates, the panel frame and the title bar, as stock's are.
@@ -207,9 +217,12 @@ bool skin_icon_button(UiContext& ctx, const UiRect& r, const char* icon, rf::Col
 // ◀ value ▶. Returns the step taken: -1, 0 or +1; a click on the value and Enter step forward.
 int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bool enabled, UiId id,
                 bool hot);
+// On / Off: a steel plate slid over the half of the well it does not show. A click or Enter flips it; Left / Right set
+// it off / on. True when `on` should flip.
+bool skin_switch(UiContext& ctx, const UiRect& r, bool on, int font, bool enabled, UiId id, bool hot);
 bool skin_dropdown(UiContext& ctx, const UiRect& r, const std::vector<std::string>& items, int& sel,
                    int font, bool enabled, UiId id, bool hot);
-// A compact On / Off for the steel: a lamp, lit while `on`, and its label. True when clicked or Enter pressed on it.
+// A compact On / Off: a lamp, lit while `on`, and its label in a black box. True when clicked or Enter pressed on it.
 bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id);
 int skin_lamp_toggle_width(const UiContext& ctx, const char* label, int font);
 struct SkinCyclerRects
@@ -217,13 +230,18 @@ struct SkinCyclerRects
     UiRect label;
     UiRect toggle;
 };
-// A labelled cycler right-aligned on `line`, or `centred` on it, its value box `value_w` reference pixels wide.
+// A labelled cycler right-aligned on `line`, or `centred` on it, its value box `value_w` reference pixels wide, or
+// wider so each of `values` shows whole.
 SkinCyclerRects skin_header_cycler_rects(const UiContext& ctx, const UiRect& line, const char* text, float value_w,
-                                         int font, bool centred = false);
+                                         int font, bool centred = false,
+                                         std::initializer_list<const char*> values = {});
 // "Label < value >": the label is part of the control, a click on it stepping forward. `lit` / `idle` colour it;
 // disabled, it is dimmed. Returns the step taken: -1, 0 or +1.
 int skin_labeled_cycler(UiContext& ctx, const UiRect& label, const UiRect& toggle, const char* text, const char* value,
                         int font, bool enabled, UiId id, rf::Color lit, rf::Color idle);
+// "Label [switch]", the label flipping it like skin_labeled_cycler's. True when `on` should flip.
+bool skin_labeled_switch(UiContext& ctx, const UiRect& label, const UiRect& toggle, const char* text, bool on, int font,
+                         UiId id, rf::Color lit, rf::Color idle);
 // A closed dropdown's look for a choice made elsewhere (the picture grids). True when pressed.
 bool skin_select_box(UiContext& ctx, const UiRect& r, const char* text, int font, bool enabled, UiId id,
                      bool hot);
@@ -239,10 +257,10 @@ bool skin_slider(UiContext& ctx, const UiRect& r, float& value, float min_value,
 bool skin_stepper(UiContext& ctx, const UiRect& r, float& value, float min_value, float max_value,
                   float step, const UiNumberFormat& fmt, int font, bool enabled, UiId id,
                   bool integral, bool hot);
-// Colour square plus an RRGGBB(AA) box. True when the square is clicked or Enter pressed on it,
-// which opens the picker.
-bool skin_swatch(UiContext& ctx, const UiRect& r, std::optional<uint32_t>& rgba, int font, bool enabled,
-                 UiId id, bool hot);
+// A closed dropdown's look filled with the color and its RRGGBBAA, or Default for an unset optional color. True
+// when clicked or Enter pressed on it, which opens the picker.
+bool skin_swatch(UiContext& ctx, const UiRect& r, std::optional<uint32_t> rgba, int font, bool enabled, UiId id,
+                 bool hot);
 
 // Colour picker pieces. Every channel runs 0..1; the hue wraps at 1. Colours are RRGGBBAA.
 struct SkinHsva
@@ -263,18 +281,20 @@ bool skin_alpha_strip(UiContext& ctx, const UiRect& r, SkinHsva& c, UiId id);
 void skin_color_preview(const UiContext& ctx, const UiRect& r, std::optional<uint32_t> rgba, int font);
 bool skin_color_chip(UiContext& ctx, const UiRect& r, std::optional<uint32_t> rgba, int font, UiId id);
 // Text field: hit-tested by the kit, painted here.
-// `invalid` paints a lamp-red border plus `warn_text` left of the field in skin::warn.
+// `invalid` paints a lamp-red border; `warn_text`, when set, goes left of the field.
 bool skin_field(UiContext& ctx, const UiRect& r, UiId id, std::string& text, size_t max_len,
                 UiCharFilter filter, const char* hint, int font, bool enabled,
                 bool invalid = false, const char* warn_text = nullptr);
 bool skin_search_box(UiContext& ctx, const UiRect& r, UiId id, std::string& text, int font,
                      const char* hint = "Search options...");
+// Width for a search box of `ref_w` reference pixels, widened so its hint shows whole.
+int skin_search_box_width(const UiContext& ctx, float ref_w, int font, const char* hint = "Search options...");
 // A text field's look alone, for a box whose typing the engine owns. Draw pass only.
 void skin_field_face(const UiContext& ctx, const UiRect& r, std::string_view text, int font, bool caret);
 
 // One key or mouse cap of a binding row. `activated` starts a capture, `cleared` unbinds; the
 // small x only appears while the cap is hovered or focused and something is bound. `inherited`
-// is the context view's `Global: F` state: still clearable, but drawn in skin::txt_hint.
+// is the context view's Global value: still clearable, drawn behind a globe in skin::txt_hint.
 struct SkinKeyCapResult
 {
     bool activated = false;
@@ -326,15 +346,14 @@ struct SkinScrollListRow
 void skin_scroll_list(UiContext& ctx, const UiRect& well, const SkinScrollList& list, float& scroll, UiId& scrolled_to,
                       const std::function<void(const SkinScrollListRow&)>& build_row);
 
-// One picker tile: thumbnail (or a placeholder carrying `caption`), hover highlight, selection
-// glow and index tag. The bitmap is letterboxed into the image area, so non-square portraits keep
+// One picker tile: thumbnail (or a placeholder carrying `caption`), hover highlight and selection
+// glow. The bitmap is letterboxed into the image area, so non-square portraits keep
 // their aspect. With `caption_line` the tile reserves skin_picker_caption_h at its bottom for the
-// caption; without it the whole rect is image area. A caption too long for the tile loses its middle, or with
-// `cut_end` its end. A disabled tile is dimmed and takes nothing. True when clicked.
-bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, int index, bool selected,
-                      const char* caption, bool caption_line, int font, UiId id, bool cut_end = false,
-                      bool enabled = true);
-// Height the caption line of a picker tile takes, so the grid layout and the tile agree.
+// caption; without it the whole rect is image area. A caption too long for one line takes two, as a menu button's
+// label does. A disabled tile is dimmed and takes nothing. True when clicked.
+bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, bool selected, const char* caption,
+                      bool caption_line, int font, UiId id, bool enabled = true);
+// Height the two caption lines of a picker tile take, so the grid layout and the tile agree.
 int skin_picker_caption_h(const UiContext& ctx, int font);
 
 // A scrolling grid of picker tiles, centred in `view`. `max_cols` 0 leaves the count to the width.
@@ -347,7 +366,6 @@ struct SkinPickerGrid
     int (*bitmap)(int) = nullptr;
     const char* (*caption)(int) = nullptr;
     bool caption_line = false;
-    bool cut_end = false;
     int font = 0;
     int min_cols = 1;
     int max_cols = 0;
@@ -363,6 +381,9 @@ void skin_draw_fitted_bitmap(int bitmap, const UiRect& r);
 void skin_preview_well(const UiContext& ctx, const UiRect& well, const UiRect& image, int bitmap, int font);
 // The same, the image filling the well inside its 1 px edge, as MeshPreview::render_in_well sizes it.
 void skin_preview_well(const UiContext& ctx, const UiRect& well, int bitmap, int font);
+// A press inside `r` grabs the preview. While it is held, the px the cursor moved across since the previous pass
+// (0 when still); nullopt otherwise.
+std::optional<int> skin_preview_drag(UiContext& ctx, const UiRect& r, UiId id);
 
 int skin_badge_width(const UiContext& ctx, const char* text, int font, bool has_marker);
 void skin_badge(const UiContext& ctx, const UiRect& r, const char* text, rf::Color color, int font,

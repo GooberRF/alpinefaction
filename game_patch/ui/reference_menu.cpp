@@ -262,6 +262,9 @@ void build_detail(UiContext& ctx, const UiRect& pane, const Fonts& fonts)
         }
         else {
             g_preview_rect = preview;
+            if (const std::optional<int> dx = skin_preview_drag(ctx, preview, ui_id("reference_preview"))) {
+                g_preview.drag(*dx, preview.w);
+            }
         }
         top += preview_h + pad;
     }

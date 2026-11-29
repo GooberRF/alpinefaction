@@ -1,4 +1,5 @@
 #include <patch_common/FunHook.h>
+#include <patch_common/CallHook.h>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/ShortTypes.h>
 #include <patch_common/StaticBufferResizePatch.h>
@@ -17,6 +18,7 @@
 #include "../rf/crt.h"
 #include "../rf/file/file.h"
 #include "../os/console.h"
+#include "../misc/alpine_settings.h"
 
 namespace rf
 {
@@ -536,6 +538,34 @@ void snd_ds_clear_stretch_cache()
     g_ds_last_stretch = 1.0f;
 }
 
+static int snd_ds_master_volume_to_db(float volume)
+{
+    return rf::snd_ds_volume_to_db(volume * g_alpine_game_config.master_volume);
+}
+
+// Its call sites rather than the converter: SubHook can't relocate the converter's leading FMUL.
+static CallHook<int(float)> snd_ds_volume_to_db_hook{
+    {
+        0x0052236F, // snd_ds_play_3d
+        0x005225FF, // 2D play
+        0x0052273C, // snd_ds_play (music/streams)
+        0x00522B91, // fade tick
+        0x00522D5D, // snd_ds_set_volume
+        0x00523147, // set volume on all channels
+    },
+    snd_ds_master_volume_to_db,
+};
+
+void snd_ds_apply_master_volume()
+{
+    // Every stock path stores the channel's volume before conversion, fades included
+    for (const auto& chnl : rf::ds_channels) {
+        if (chnl.pdsb) {
+            chnl.pdsb->SetVolume(snd_ds_master_volume_to_db(chnl.volume));
+        }
+    }
+}
+
 static FunHook<int(IDirectSoundBuffer*, int)> snd_ds_duplicate_sound_buffer_hook{
     0x005211A0,
     [](IDirectSoundBuffer* source, int channel) {
@@ -822,6 +852,9 @@ void snd_ds_apply_patch()
 
     // Loop streamed music without gaps or stopping
     snd_ds_stream_loop_injection.install();
+
+    // Master volume
+    snd_ds_volume_to_db_hook.install();
 
     // Log information about used sound API
     snd_ds_init_device_leave_injection.install();

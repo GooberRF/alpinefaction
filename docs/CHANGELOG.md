@@ -19,6 +19,37 @@ Version 1.5.1 (Trillium): Not yet released
 - Add `Scoreboard when dead` option (`ui_scoreboard_on_death` console command) to stop the scoreboard opening automatically while dead
 - Add spinners to more numeric fields in the level editor, including those in `Level Properties` and on the `Mesh`, `Weather Region` and `Ambience Region` object dialogs
 - Add a vclip dropdown to the `Explode` event properties in the level editor, like the one in `Play_Vclip`
+- Add `Master volume` option (`cl_mastervolume` console command) to scale all game audio without changing the balance between sound types
+- Replace the menus' On/Off cyclers with sliding switches
+- Allow rotating the 3D model previews in `Multiplayer > Player` and `Extras > Reference` by dragging them
+- Open the Options character picker in a popup with the 3D preview, view and team toggles from `Multiplayer > Player`
+- Show color options as a single color box that opens the color picker
+- Show up to two lines of option descriptions in menu help strips, shrinking long ones rather than cutting them
+- Rewrite unclear option and menu descriptions
+- Add descriptions to more menu controls
+- Show spray names instead of file names in the spray picker and the `spray` console command
+- Wrap long names onto two lines in character and spray picker tiles
+- Remove index numbers from character and spray picker tiles
+- Add a reset button to each key bindings group
+- Ask before binding a key or mouse button that another action already uses
+- Show the key bindings column captions on each group
+- Remove the duplicate reset button at the end of the key bindings list
+- Mark vehicle, spectator and demo bindings inherited from Global with a globe icon instead of a `Global:` prefix
+- Name the category on the Options reset button
+- Rename the Options `Revert` button to `Revert all changes`
+- Make server browser auto refresh re-ping the current tab every 30 seconds, with a countdown
+- Show descriptions of every server browser control on hover, shrinking long ones rather than cutting them
+- Remove the selected server's client count from the server browser status line
+- Show `Unfavorite` on the server browser's Favorite button for favorite servers
+- Rename the server browser's `Refresh all` button to `Refresh`
+- Enlarge the server browser's sort arrow
+- Highlight only TC mod servers in the server browser list, not every modded server
+- Highlight menu text fields on hover
+- Make menu filter toggles look clickable
+- Make menu lists scroll three rows per mouse wheel notch
+- Keep the `Host Game` map preview card a constant size while it loads
+- Redraw the `Host Game` edit icon as a pencil
+- Use sentence case for the `Host Game` option labels
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -38,6 +69,11 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix level editor group `Duplicate` failing with a file not found error the first time it is used
 - Fix possible level editor crash when closing the editor
 - Fix number fields in level editor object dialogs lagging behind while dragging their spinners
+- Fix player name fields accepting more than 20 characters, and show why typing stops
+- Fix menu text fields hiding the end of the text while typing
+- Fix clicks at the edge of a menu dropdown list selecting the wrong entry
+- Fix menu help text sitting too high in its strip
+- Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
 
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------

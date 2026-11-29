@@ -1127,11 +1127,15 @@ void demo_browser_build_panel(UiContext& ctx, const MenuPanel& panel, const Menu
         if (!g_current_dir.empty()) {
             const int title_w = text_width("DEMOS", fonts.heading);
             const int crumb_x = header.x + title_w + s(16.0f);
-            const SkinText crumb =
-                skin_fit_text(ctx, "\\" + g_current_dir, fonts.body, std::max(0, header.x + header.w - crumb_x));
+            const std::string path = "\\" + g_current_dir;
+            const int crumb_w = std::max(0, header.x + header.w - crumb_x);
+            const int crumb_font = skin_fit_font_to(
+                ctx, fonts.body, [&](int f) { return rf::gr::get_string_size(path, f).first <= crumb_w; });
+            // Cut in the middle, so the deepest folder stays visible.
+            const std::string crumb = ui_fit_middle(path, crumb_w, crumb_font);
             rf::gr::set_color(skin::ink_status);
-            rf::gr::string(crumb_x, header.y + (header.h - rf::gr::get_font_height(crumb.font)) / 2,
-                crumb.text.c_str(), crumb.font);
+            rf::gr::string(crumb_x, header.y + (header.h - rf::gr::get_font_height(crumb_font)) / 2, crumb.c_str(),
+                crumb_font);
         }
     }
 

@@ -114,6 +114,7 @@ struct UiNumberFormat
 };
 
 std::string ui_format_number(float value, const UiNumberFormat& fmt);
+std::string ui_text_limit_hint(size_t max_len);
 
 // Hover-driven description area: an id (caller's own numbering, -1 = none), a "something was
 // hovered this pass" latch and a pin that a deliberate click sets.
@@ -330,6 +331,11 @@ public:
     // Set from a box's gained_focus branch; called with true on ENTER / click-away / focus loss and
     // with false on ESC, before the focus is cleared.
     void set_text_commit_callback(std::function<void(bool commit)> fn);
+    // The box `id` has the focus and refused a key or paste for its length since its text last changed.
+    [[nodiscard]] bool text_limit_hit(UiId id) const
+    {
+        return id != 0 && text_focus_ == id && text_limit_hit_;
+    }
     // The focused box has a commit callback. Each keeps the edit only on a commit, so ESC throws it away.
     [[nodiscard]] bool has_text_commit() const
     {
@@ -447,6 +453,7 @@ private:
     UiId text_focus_ = 0;
     bool text_seen_this_pass_ = false;
     bool text_changed_ = false;
+    bool text_limit_hit_ = false;
     std::string text_buffer_;
     std::string* text_target_ = nullptr;
     size_t text_max_len_ = 0;
@@ -484,6 +491,10 @@ private:
 // ---------------------------------------------------------------------------
 
 bool ui_hover(const UiContext& ctx, const UiRect& r, UiId id = 0);
+// Shows `desc` in the description strip while the cursor is on `r` or the keyboard on `id`.
+void ui_describe(UiContext& ctx, const UiRect& r, UiId id, int desc);
+// What box `id` says while UiContext::text_limit_hit holds for it, else empty.
+std::string ui_text_limit_hint(const UiContext& ctx, UiId id, size_t max_len);
 // Absolute rect -> coordinates to draw at under the active clip window.
 UiRect ui_draw_rect(const UiContext& ctx, const UiRect& r);
 
@@ -494,11 +505,16 @@ UiRect ui_draw_rect(const UiContext& ctx, const UiRect& r);
 std::string ui_fit_middle(std::string_view text, int max_w, int font);
 // Cuts the end off, trailing spaces too unless `trim_spaces` is false, before the ellipsis.
 std::string ui_fit_end(std::string_view text, int max_w, int font, bool trim_spaces = true);
+// Drops leading characters until the rest fits: a box being typed into keeps its caret end in view.
+std::string ui_fit_tail(std::string_view text, int max_w, int font);
 std::vector<std::string> ui_wrap_text(std::string_view text, int max_w, int font);
 void ui_draw_wrapped(const UiContext& ctx, const UiRect& r, std::string_view text, int font, int line_h);
 int ui_line_block_height(const std::vector<std::string>& lines, int max_w, int font, int line_h, int max_h);
 void ui_draw_line_block(const UiRect& r, const std::vector<std::string>& lines, int font, int line_h,
                         int red, int green, int blue);
+
+// This frame's share of a 0..1 animation lasting `seconds`.
+float ui_animation_step(float seconds);
 
 // ---------------------------------------------------------------------------
 // Sounds (stock sounds.tbl ids)
@@ -550,3 +566,6 @@ UiScrollbarGeometry ui_scrollbar_geometry(const UiContext& ctx, const UiRect& vi
 // Hit-test pass: a click in `track` grabs the thumb for `id`, and while the button stays down this returns how far
 // along its travel the thumb has been dragged, 0 to 1.
 std::optional<float> ui_scrollbar_drag(UiContext& ctx, UiId id, const UiRect& track, int thumb_y, int thumb_h);
+// The same, grabbed by a click anywhere in `hit`, a strip around the track.
+std::optional<float> ui_scrollbar_drag(UiContext& ctx, UiId id, const UiRect& hit, const UiRect& track, int thumb_y,
+                                       int thumb_h);

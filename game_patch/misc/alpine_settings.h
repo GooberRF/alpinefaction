@@ -59,6 +59,14 @@ struct AlpineGameSettings
         scanner_sensitivity_modifier = std::clamp(mod, min_sens_mod, max_sens_mod);
     }
 
+    static constexpr float min_master_volume = 0.0f;
+    static constexpr float max_master_volume = 1.0f;
+    float master_volume = 1.0f;
+    void set_master_volume(float scale)
+    {
+        master_volume = std::clamp(scale, min_master_volume, max_master_volume);
+    }
+
     static constexpr float min_level_sound_volume = 0.0f;
     static constexpr float max_level_sound_volume = 1.0f;
     float level_sound_volume = 1.0f;

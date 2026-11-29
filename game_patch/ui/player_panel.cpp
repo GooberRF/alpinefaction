@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -91,7 +92,8 @@ std::vector<MeshPreviewPart> held_weapon(rf::VMesh* mesh, int weapon)
 void build_team_toggle(UiContext& ctx, const UiRect& bar, const MenuFonts& fonts)
 {
     const char* text = "Team";
-    const SkinCyclerRects rects = skin_header_cycler_rects(ctx, bar, text, 130.0f, fonts.body, true);
+    const SkinCyclerRects rects = skin_header_cycler_rects(ctx, bar, text, 130.0f, fonts.body, true,
+                                                             {team_choices[0], team_choices[1], team_choices[2]});
     const int step = skin_labeled_cycler(ctx, rects.label, rects.toggle, text, team_choices[g_team_choice], fonts.body,
                                          !g_portrait_view, ui_id("team_toggle"), skin::txt_hi, skin::txt);
     if (step != 0) {
@@ -104,7 +106,8 @@ void build_team_toggle(UiContext& ctx, const UiRect& bar, const MenuFonts& fonts
 void build_view_toggle(UiContext& ctx, const UiRect& line, const MenuFonts& fonts)
 {
     const char* text = "View";
-    const SkinCyclerRects rects = skin_header_cycler_rects(ctx, line, text, 110.0f, fonts.body);
+    const SkinCyclerRects rects = skin_header_cycler_rects(ctx, line, text, 110.0f, fonts.body, false,
+                                                             {"Portrait", "3D"});
     if (skin_labeled_cycler(ctx, rects.label, rects.toggle, text, g_portrait_view ? "Portrait" : "3D", fonts.body,
                             true, ui_id("view_toggle"), skin::ink_title, skin::ink_status) != 0) {
         g_portrait_view = !g_portrait_view;
@@ -202,6 +205,11 @@ void PlayerPanel::build_view(UiContext& ctx, const UiRect& r, const MenuFonts& f
     const UiRect view{r.x, r.y, r.w, r.h - name_h};
     const int bar_h = s(skin::widget_h) + s(20.0f);
     const UiRect shown{view.x, view.y, view.w, view.h - bar_h};
+    if (!g_portrait_view) {
+        if (const std::optional<int> dx = skin_preview_drag(ctx, shown, ui_id("player_preview"))) {
+            preview_.drag(*dx, shown.w);
+        }
+    }
     if (ctx.draw) {
         const int character = mp_character_selected();
         int bm = -1;
@@ -244,8 +252,13 @@ void PlayerPanel::build_name_row(UiContext& ctx, const UiRect& r, const MenuFont
     }
     const char* warn = enabled ? player_name_warning(name_) : nullptr;
     const UiRect field{r.x + label_w, r.y, r.w - label_w, r.h};
-    skin_field(ctx, field, id, name_, player_name_field_len, player_name_char_allowed, "Player", fonts.body, enabled,
+    skin_field(ctx, field, id, name_, player_name_max_len, player_name_char_allowed, "Player", fonts.body, enabled,
                warn != nullptr, nullptr);
+    // A key refused for the length says why, until the name changes again.
+    const std::string limit_hint = warn ? std::string{} : ui_text_limit_hint(ctx, id, player_name_max_len);
+    if (!limit_hint.empty()) {
+        warn = limit_hint.c_str();
+    }
     // Committed when the box lets the focus go, as the settings menu's row is: the engine tells the server.
     if (!ctx.draw && enabled && ctx.focused_text_id() == id && prev_text_focus_ != id) {
         ctx.set_text_commit_callback([this](bool commit) {
@@ -256,7 +269,7 @@ void PlayerPanel::build_name_row(UiContext& ctx, const UiRect& r, const MenuFont
         });
     }
     if (ctx.draw && warn) {
-        rf::gr::set_color(skin::warn);
+        rf::gr::set_color(skin::ink_alert);
         rf::gr::string(field.x, field.y + field.h + s(4.0f), warn, fonts.caption);
     }
 }
@@ -275,7 +288,6 @@ void PlayerPanel::build_grid(UiContext& ctx, const UiRect& well, int tile_font)
         .bitmap = [](int i) { return rf::mp_characters[i].image_handle; },
         .caption = mp_character_caption,
         .caption_line = true,
-        .cut_end = true,
         .font = tile_font,
         .id_name = "character",
         // A demo's player is not the one these settings dress.
@@ -293,7 +305,7 @@ void PlayerPanel::build(UiContext& ctx, const MenuPanel& panel, const MenuFonts&
     const auto s = [&](float v) { return ctx.scaled(v); };
     const UiRect& header = panel.header;
     const UiRect& body = panel.body;
-    if (ctx.draw) {
+    if (ctx.draw && !in_dialog_) {
         menu_draw_panel_heading(ctx, panel, menu_stock_label(rf::strings::player).c_str(), fonts.heading);
     }
     build_view_toggle(ctx, header, fonts);
@@ -305,19 +317,23 @@ void PlayerPanel::build(UiContext& ctx, const MenuPanel& panel, const MenuFonts&
 
     const int right_x = body.x + view_w + gap;
     const int right_w = body.x + body.w - right_x;
-    const int field_h = s(44.0f);
-    build_name_row(ctx, UiRect{right_x, body.y, right_w, field_h}, fonts);
-    const int grid_y = body.y + field_h + s(34.0f);
+    int grid_y = body.y;
+    if (!in_dialog_) {
+        const int field_h = s(44.0f);
+        build_name_row(ctx, UiRect{right_x, body.y, right_w, field_h}, fonts);
+        grid_y += field_h + s(34.0f);
+    }
     build_grid(ctx, UiRect{right_x, grid_y, right_w, body.y + body.h - grid_y}, menu_font(false, 15.0f, ctx.scale()));
 }
 
-void PlayerPanel::commit()
+bool PlayerPanel::commit_pick()
 {
     const int character = std::exchange(pending_character_, -1);
     if (character >= 0 && character != mp_character_selected() && !demo_playback_active()) {
         if (const SettingRow* row = settings_find("multi_character")) {
-            setting_set_from_string(*row, std::to_string(character));
             ui_play_click();
+            return setting_set_from_string(*row, std::to_string(character));
         }
     }
+    return false;
 }
