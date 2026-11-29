@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -142,10 +143,17 @@ SkinText skin_fit_text(const UiContext& ctx, std::string_view text, int font, in
 // The largest size of `font`, down to skin_fit_text's floor, at which `fits` holds; else the smallest size tried. A
 // bitmap font is returned as is.
 int skin_fit_font_to(const UiContext& ctx, int font, const std::function<bool(int)>& fits);
+// The draw width `text` takes at the smallest size skin_fit_text shrinks `font` to: the least room that holds it whole.
+int skin_fit_min_width(const UiContext& ctx, std::string_view text, int font);
+// Draw width for a box `ref_w` reference pixels wide whose text skin_fit_text fits at `font`. Where `font` is already
+// near the smallest size, text can't shrink as it does at larger scales, so the box takes that room instead.
+int skin_text_box_px(const UiContext& ctx, float ref_w, int font);
 // Width a slot button needs to hold `text`, never narrower than `min_ref_w` reference pixels.
 int skin_button_width(const UiContext& ctx, const char* text, int font, float min_ref_w);
 // Width a cycler needs to show a value `value_w` draw pixels wide at its own size.
 int skin_cycler_width(const UiContext& ctx, int value_w);
+// Size of an icon set in a line of text.
+int skin_inline_icon_px(const UiContext& ctx);
 void skin_draw_text(int x, int y, const std::string& text, int font, rf::Color color);
 
 // Brushed steel for the large plates, the panel frame and the title bar, as stock's are.
@@ -222,9 +230,11 @@ struct SkinCyclerRects
     UiRect label;
     UiRect toggle;
 };
-// A labelled cycler right-aligned on `line`, or `centred` on it, its value box `value_w` reference pixels wide.
+// A labelled cycler right-aligned on `line`, or `centred` on it, its value box `value_w` reference pixels wide, or
+// wider so each of `values` shows whole.
 SkinCyclerRects skin_header_cycler_rects(const UiContext& ctx, const UiRect& line, const char* text, float value_w,
-                                         int font, bool centred = false);
+                                         int font, bool centred = false,
+                                         std::initializer_list<const char*> values = {});
 // "Label < value >": the label is part of the control, a click on it stepping forward. `lit` / `idle` colour it;
 // disabled, it is dimmed. Returns the step taken: -1, 0 or +1.
 int skin_labeled_cycler(UiContext& ctx, const UiRect& label, const UiRect& toggle, const char* text, const char* value,
@@ -277,12 +287,14 @@ bool skin_field(UiContext& ctx, const UiRect& r, UiId id, std::string& text, siz
                 bool invalid = false, const char* warn_text = nullptr);
 bool skin_search_box(UiContext& ctx, const UiRect& r, UiId id, std::string& text, int font,
                      const char* hint = "Search options...");
+// Width for a search box of `ref_w` reference pixels, widened so its hint shows whole.
+int skin_search_box_width(const UiContext& ctx, float ref_w, int font, const char* hint = "Search options...");
 // A text field's look alone, for a box whose typing the engine owns. Draw pass only.
 void skin_field_face(const UiContext& ctx, const UiRect& r, std::string_view text, int font, bool caret);
 
 // One key or mouse cap of a binding row. `activated` starts a capture, `cleared` unbinds; the
 // small x only appears while the cap is hovered or focused and something is bound. `inherited`
-// is the context view's `Global: F` state: still clearable, but drawn in skin::txt_hint.
+// is the context view's Global value: still clearable, drawn behind a globe in skin::txt_hint.
 struct SkinKeyCapResult
 {
     bool activated = false;

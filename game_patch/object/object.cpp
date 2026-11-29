@@ -592,6 +592,25 @@ CodeInjection object_find_room_optimization{
     },
 };
 
+// Emitters are drawn with their room, so a moved one has to follow its position into a new room.
+// The room lookup mirrors obj_find_room, including the faster path from object_find_room_optimization.
+static void anchor_move_particle_emitter(rf::ParticleEmitter* emitter, const rf::Vector3& pos)
+{
+    if (emitter->pos == pos) {
+        return;
+    }
+    if (rf::g_level_solid) {
+        const bool in_room = emitter->room
+            && rf::ix_point_in_box(pos, emitter->room->bbox_min, emitter->room->bbox_max);
+        rf::GRoom* hint = in_room ? emitter->room : nullptr;
+        const rf::Vector3* from = in_room ? &emitter->pos : &pos;
+        if (rf::GRoom* room = rf::g_level_solid->find_room(hint, from, &pos, nullptr)) {
+            emitter->room = room;
+        }
+    }
+    emitter->pos = pos;
+}
+
 CodeInjection mover_process_post_patch{
     0x0046A98C,
     [](auto& regs) {
@@ -620,7 +639,7 @@ CodeInjection mover_process_post_patch{
                     // check for a particle emitter
                     if (auto* emitter =
                             static_cast<rf::ParticleEmitter*>(rf::level_get_particle_emitter_from_uid(linked_uid))) {
-                        emitter->pos = anchor_pos;
+                        anchor_move_particle_emitter(emitter, anchor_pos);
                     }
 
                     // check for a push region
@@ -675,7 +694,7 @@ CodeInjection mover_process_post_patch{
                     // check for a particle emitter
                     if (auto* emitter =
                             static_cast<rf::ParticleEmitter*>(rf::level_get_particle_emitter_from_uid(linked_uid))) {
-                        emitter->pos = anchor_pos;
+                        anchor_move_particle_emitter(emitter, anchor_pos);
 
                         emitter->dir = event->orient.fvec;
                     }

@@ -1092,7 +1092,8 @@ inline void editor_new_object_pose(Vector3& pos, Matrix3& orient)
 constexpr int editor_num_views = 4;
 inline void* editor_view_at(int i)
 {
-    return g_main_frame && i >= 0 && i < editor_num_views ? g_main_frame->views[i] : nullptr;
+    return editor_main_frame_alive() && g_main_frame && i >= 0 && i < editor_num_views ? g_main_frame->views[i]
+                                                                                       : nullptr;
 }
 inline bool editor_is_view(const void* view)
 {

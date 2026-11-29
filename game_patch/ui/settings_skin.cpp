@@ -475,12 +475,10 @@ int shrink_font(int font, float min_ratio, int min_px, const std::function<bool(
     return fitted;
 }
 
-// `text` centered on `cx` and in the band `y`..`y + h`: on one line when it fits `max_w`, else on two broken at the
-// space that leaves the wider line narrowest. Both lines share the largest size they fit at, down to the smallest
-// font rather than skin_fit_text's floor, since a cut name is no use; a line that still doesn't fit is cut.
-void draw_two_line_label(std::string_view text, int font, int max_w, int cx, int y, int h)
+// `text` as draw_two_line_label lays it out at `font`: one line when it fits `max_w`, else two broken at the space
+// that leaves the wider line narrowest.
+std::vector<std::string_view> two_line_parts(std::string_view text, int font, int max_w)
 {
-    std::vector<std::string_view> parts;
     std::size_t split = std::string_view::npos;
     if (rf::gr::get_string_size(text, font).first > max_w) {
         int best = std::numeric_limits<int>::max();
@@ -494,12 +492,29 @@ void draw_two_line_label(std::string_view text, int font, int max_w, int cx, int
         }
     }
     if (split == std::string_view::npos) {
-        parts.push_back(text);
+        return {text};
     }
-    else {
-        parts.push_back(text.substr(0, split));
-        parts.push_back(text.substr(split + 1));
-    }
+    return {text.substr(0, split), text.substr(split + 1)};
+}
+
+// The smallest size draw_two_line_label takes `font` down to.
+int two_line_min_font(int font)
+{
+    return shrink_font(font, 0.0f, 8, [](int) { return false; });
+}
+
+// A picker tile's caption inset, both sides; a few pixels at least, so a caption that fills it clears the border.
+int picker_caption_pad(const UiContext& ctx)
+{
+    return std::max(6, skin_px(ctx, 8.0f));
+}
+
+// `text` centered on `cx` and in the band `y`..`y + h`, laid out by two_line_parts. Both lines share the largest size
+// they fit at, down to two_line_min_font rather than skin_fit_text's floor, since a cut name is no use; a line that
+// still doesn't fit is cut.
+void draw_two_line_label(std::string_view text, int font, int max_w, int cx, int y, int h)
+{
+    const std::vector<std::string_view> parts = two_line_parts(text, font, max_w);
     const int fitted = max_w <= 0 ? font : shrink_font(font, 0.0f, 8, [&](int f) {
         return std::ranges::all_of(parts, [&](std::string_view part) {
             return rf::gr::get_string_size(part, f).first <= max_w;
@@ -508,7 +523,7 @@ void draw_two_line_label(std::string_view text, int font, int max_w, int cx, int
     const int line_h = font_h(fitted);
     int ly = y + (h - static_cast<int>(parts.size()) * line_h) / 2;
     for (const std::string_view part : parts) {
-        const std::string line = ui_fit_middle(part, max_w, fitted);
+        const std::string line = ui_fit_end(part, max_w, fitted);
         rf::gr::string_aligned(rf::gr::ALIGN_CENTER, cx, ly, line.c_str(), fitted);
         ly += line_h;
     }
@@ -622,6 +637,12 @@ bool header_label(const UiContext& ctx, const UiRect& label, const char* text, i
     return hovered;
 }
 
+// The search box's edges, icons and gaps around its text.
+int search_box_chrome(const UiContext& ctx)
+{
+    return 2 * skin_px(ctx, 12.0f) + 2 * skin_px(ctx, 20.0f) + skin_px(ctx, 20.0f);
+}
+
 } // namespace
 
 void skin_icon(const char* name, int x, int y, int size, rf::Color tint)
@@ -668,13 +689,31 @@ SkinText skin_fit_text(const UiContext& ctx, std::string_view text, int font, in
     }
     const int fitted =
         skin_fit_font_to(ctx, font, [&](int f) { return rf::gr::get_string_size(text, f).first <= max_w; });
-    // ui_fit_middle passes through text the fitted size already holds.
-    return SkinText{ui_fit_middle(text, max_w, fitted), fitted};
+    // ui_fit_end passes through text the fitted size already holds.
+    return SkinText{ui_fit_end(text, max_w, fitted), fitted};
 }
 
 int skin_fit_font_to(const UiContext& ctx, int font, const std::function<bool(int)>& fits)
 {
     return shrink_font(font, fit_min_ratio, fit_min_px(ctx), fits);
+}
+
+int skin_fit_min_width(const UiContext& ctx, std::string_view text, int font)
+{
+    return rf::gr::get_string_size(text, skin_fit_font_to(ctx, font, [](int) { return false; })).first;
+}
+
+int skin_text_box_px(const UiContext& ctx, float ref_w, int font)
+{
+    const int w = skin_px(ctx, ref_w);
+    bool bold = false;
+    int px = 0;
+    if (!ui_ttf_font_info(font, bold, px)) {
+        return w;
+    }
+    const float shrunk_px = static_cast<float>(px) * fit_min_ratio;
+    const float floor_px = static_cast<float>(std::max(fit_min_px(ctx), static_cast<int>(std::lround(shrunk_px))));
+    return static_cast<int>(static_cast<float>(w) * std::max(1.0f, floor_px / shrunk_px));
 }
 
 int skin_button_width(const UiContext& ctx, const char* text, int font, float min_ref_w)
@@ -687,6 +726,12 @@ int skin_cycler_width(const UiContext& ctx, int value_w)
 {
     // As skin_cycler lays it out: an arrow and a gap at each end, the value inset in the plate.
     return 2 * (skin_px(ctx, skin::cycler_arrow) + skin_px(ctx, skin::cycler_gap)) + skin_px(ctx, 20.0f) + value_w;
+}
+
+int skin_inline_icon_px(const UiContext& ctx)
+{
+    // Below 9 px the icon sheets stop reading as their shapes.
+    return std::max(9, skin_px(ctx, skin::icon_size));
 }
 
 void skin_draw_text(int x, int y, const std::string& text, int font, rf::Color color)
@@ -955,10 +1000,13 @@ bool skin_icon_button(UiContext& ctx, const UiRect& r, const char* icon, rf::Col
 }
 
 SkinCyclerRects skin_header_cycler_rects(const UiContext& ctx, const UiRect& line, const char* text, float value_w,
-                                         int font, bool centred)
+                                         int font, bool centred, std::initializer_list<const char*> values)
 {
     const int text_w = rf::gr::get_string_size(text, font).first;
-    const int toggle_w = skin_px(ctx, 2.0f * (skin::cycler_arrow + skin::cycler_gap) + value_w);
+    int toggle_w = skin_px(ctx, 2.0f * (skin::cycler_arrow + skin::cycler_gap) + value_w);
+    for (const char* value : values) {
+        toggle_w = std::max(toggle_w, skin_cycler_width(ctx, skin_fit_min_width(ctx, value, font)));
+    }
     const int toggle_h = skin_px(ctx, skin::widget_h);
     const int gap = skin_px(ctx, 14.0f);
     const int right = centred ? line.x + (line.w + text_w + gap + toggle_w) / 2 : line.x + line.w;
@@ -1823,12 +1871,16 @@ void skin_field_face(const UiContext& ctx, const UiRect& r, std::string_view tex
     }
 }
 
+int skin_search_box_width(const UiContext& ctx, float ref_w, int font, const char* hint)
+{
+    return std::max(skin_px(ctx, ref_w), skin_fit_min_width(ctx, hint, font) + search_box_chrome(ctx));
+}
+
 bool skin_search_box(UiContext& ctx, const UiRect& r, UiId id, std::string& text, int font, const char* hint)
 {
     const int icon = skin_px(ctx, 20.0f);
     const int pad = skin_px(ctx, 12.0f);
-    const UiRect inner{r.x + pad + icon + skin_px(ctx, 10.0f), r.y,
-                       std::max(0, r.w - 2 * pad - 2 * icon - skin_px(ctx, 20.0f)), r.h};
+    const UiRect inner{r.x + pad + icon + skin_px(ctx, 10.0f), r.y, std::max(0, r.w - search_box_chrome(ctx)), r.h};
     const UiRect clear{r.x + r.w - pad - icon, r.y + (r.h - icon) / 2, icon, icon};
 
     bool changed = false;
@@ -1951,6 +2003,11 @@ SkinKeyCapResult skin_key_cap(UiContext& ctx, const UiRect& r, const char* text,
     }
     else if (enabled && bound) {
         color = lit ? skin::txt_hi : skin::txt;
+    }
+    if (inherited && !capturing && text && text[0] != '\0') {
+        const int icon = skin_inline_icon_px(ctx);
+        skin_icon("af_globe_icon", tx, d.y + (d.h - icon) / 2, icon, color);
+        tx += icon + skin_px(ctx, 6.0f);
     }
     rf::gr::set_color(color);
     const int text_w = std::max(0, d.w - (tx - d.x) - pad - (show_clear ? clear_size + pad : 0));
@@ -2101,10 +2158,23 @@ void skin_scroll_list(UiContext& ctx, const UiRect& well, const SkinScrollList& 
 
 int skin_picker_grid(UiContext& ctx, const UiRect& view, const SkinPickerGrid& grid, float& scroll, UiId& scrolled_to)
 {
-    const int tile_w = skin_px(ctx, grid.tile_w);
     const int tile_h = skin_px(ctx, grid.tile_h) + (grid.caption_line ? skin_picker_caption_h(ctx, grid.font) : 0);
     const int gap = skin_px(ctx, 12.0f);
     const int gutter = ui_scrollbar_width(ctx);
+    int tile_w = skin_px(ctx, grid.tile_w);
+    if (grid.caption_line && grid.caption) {
+        // Wide enough for every caption at the smallest size it shrinks to, as long as min_cols still fit.
+        const int min_font = two_line_min_font(grid.font);
+        int need = tile_w;
+        for (int i = 0; i < grid.count; ++i) {
+            const char* caption = grid.caption(i);
+            for (const std::string_view part : two_line_parts(caption ? caption : "", grid.font, 0)) {
+                need = std::max(need, rf::gr::get_string_size(part, min_font).first + picker_caption_pad(ctx));
+            }
+        }
+        const int min_cols = std::max(1, grid.min_cols);
+        tile_w = std::max(tile_w, std::min(need, (view.w - gutter - (min_cols - 1) * gap) / min_cols));
+    }
     // The columns keep clear of the scrollbar; the grid then centres in the whole view.
     const int fit_cols = (view.w - gutter + gap) / std::max(1, tile_w + gap);
     const int max_cols = grid.max_cols > 0 ? grid.max_cols : fit_cols;
@@ -2228,7 +2298,7 @@ bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, bool selected
     const UiRect d = ui_draw_rect(ctx, r);
     const bool lit = hovered || focus_shown(ctx, id);
     const int cap_h = caption_line ? skin_picker_caption_h(ctx, font) : 0;
-    const int caption_w = d.w - skin_px(ctx, 8.0f);
+    const int caption_w = d.w - picker_caption_pad(ctx);
     const int img_h = std::max(1, d.h - cap_h);
     fill(d.x, d.y, d.w, d.h, skin::field);
     if (bitmap >= 0) {
@@ -2238,7 +2308,7 @@ bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, bool selected
     else if (caption && !caption_line) {
         rf::gr::set_color(skin::txt_hint);
         rf::gr::string_aligned(rf::gr::ALIGN_CENTER, d.x + d.w / 2, d.y + (img_h - font_h(font)) / 2,
-                               ui_fit_middle(caption, caption_w, font).c_str(), font);
+                               ui_fit_end(caption, caption_w, font).c_str(), font);
     }
 
     if (caption_line) {

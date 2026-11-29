@@ -31,6 +31,7 @@ Version 1.5.1 (Trillium): Not yet released
 - Ask before binding a key or mouse button that another action already uses
 - Show the key bindings column captions on each group
 - Remove the duplicate reset button at the end of the key bindings list
+- Mark vehicle, spectator and demo bindings inherited from Global with a globe icon instead of a `Global:` prefix
 - Name the category on the Options reset button
 - Rename the Options `Revert` button to `Revert all changes`
 - Make server browser auto refresh re-ping the current tab every 30 seconds, with a countdown
@@ -46,6 +47,9 @@ Version 1.5.1 (Trillium): Not yet released
 - Keep the `Host Game` map preview card a constant size while it loads
 - Redraw the `Host Game` edit icon as a pencil
 - Use sentence case for the `Host Game` option labels
+- Add `Scoreboard when dead` option (`ui_scoreboard_on_death` console command) to stop the scoreboard opening automatically while dead
+- Add spinners to more numeric fields in the level editor, including those in `Level Properties` and on the `Mesh`, `Weather Region` and `Ambience Region` object dialogs
+- Add a vclip dropdown to the `Explode` event properties in the level editor, like the one in `Play_Vclip`
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -63,6 +67,13 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix clicks at the edge of a menu dropdown list selecting the wrong entry
 - Fix menu help text sitting too high in its strip
 - Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
+- Fix particle emitters moved by an `Anchor_Marker` event vanishing or drawing in the wrong room after crossing into another room
+- Fix deleting a mover's brush in the level editor leaving its keyframes behind, invisible but still selectable
+- Fix the level editor's `Select Objects` and `Show/Hide Objects` lists showing and counting each keyframe twice
+- Fix possible level editor crash after importing a group over an existing group of the same name
+- Fix level editor group `Duplicate` failing with a file not found error the first time it is used
+- Fix possible level editor crash when closing the editor
+- Fix number fields in level editor object dialogs lagging behind while dragging their spinners
 
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------

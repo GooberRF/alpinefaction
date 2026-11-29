@@ -1201,13 +1201,64 @@ void __fastcall level_destroy_object_hooked(CDedLevel* level, int edx, DedObject
     level_destroy_object_hook.call_target(level, edx, obj);
 }
 
-// Delete and Cut (FUN_0041bd00) never take the sun arrow.
-CodeInjection alpine_delete_strip_sun_arrow_patch{
+// Delete and Cut (FUN_0041bd00): never take the sun arrow, and also delete the keyframes of movers they retire.
+void __fastcall level_delete_selection_hooked(CDedLevel* level, int edx, char delete_keyframes);
+FunHook<decltype(level_delete_selection_hooked)> level_delete_selection_hook{
     0x0041bd00,
-    [](auto& regs) {
-        auto* level = reinterpret_cast<CDedLevel*>(static_cast<uintptr_t>(regs.ecx));
-        if (level->edit_mode == DedEditMode::Object || level->edit_mode == DedEditMode::Group) {
-            sun_arrow_remove_from_selection(level);
+    level_delete_selection_hooked,
+};
+void __fastcall level_delete_selection_hooked(CDedLevel* level, int edx, char delete_keyframes)
+{
+    if (level->edit_mode == DedEditMode::Object || level->edit_mode == DedEditMode::Group) {
+        sun_arrow_remove_from_selection(level);
+    }
+
+    std::vector<GroupEntry*> movers;
+    for (int i = 0; i < level->moving_groups.size; i++) {
+        if (level->moving_groups.data_ptr[i]->is_moving_group()) {
+            movers.push_back(level->moving_groups.data_ptr[i]);
+        }
+    }
+    UndoEntry* prev_top = undo_stack_top(level->undo_stack);
+    level_delete_selection_hook.call_target(level, edx, delete_keyframes);
+    UndoEntry* entry = undo_stack_top(level->undo_stack);
+    if (!entry || entry == prev_top) {
+        return;
+    }
+
+    // Emptying a mover's brushes and objects retires its group but leaves its keyframes in master_objects,
+    // unseen yet still selectable. They go into the delete's record, as Group mode deletes them.
+    const auto& dead = level->dead_moving_groups;
+    bool took_keyframes = false;
+    for (GroupEntry* group : movers) {
+        if (std::find(dead.data_ptr, dead.data_ptr + dead.size, group) == dead.data_ptr + dead.size) {
+            continue;
+        }
+        const auto& kfs = group->keyframes->objects;
+        const std::vector<DedObject*> keyframes(kfs.data_ptr, kfs.data_ptr + kfs.size);
+        for (DedObject* kf : keyframes) {
+            const auto& master = level->master_objects;
+            if (std::find(master.data_ptr, master.data_ptr + master.size, kf) != master.data_ptr + master.size) {
+                entry->objects.push_back(kf);
+                level->delete_object(kf);
+                took_keyframes = true;
+            }
+        }
+    }
+    // A brush-only record would leak them when it ages out of the undo stack
+    if (took_keyframes && entry->type == undo_delete_brushes) {
+        entry->type = undo_delete_objects_and_brushes;
+    }
+}
+
+// Replacing an existing group on import (FUN_004365c0) deletes the old group's members, which can already retire it,
+// then retires it again. Skip the second retire if the group is gone.
+CallHook<void __fastcall(CDedLevel*, int, GroupEntry*)> group_import_retire_hook{
+    0x00436e16,
+    [](CDedLevel* level, int edx, GroupEntry* group) FASTCALL_LAMBDA {
+        const auto& groups = level->moving_groups;
+        if (std::find(groups.data_ptr, groups.data_ptr + groups.size, group) != groups.data_ptr + groups.size) {
+            group_import_retire_hook.call_target(level, edx, group);
         }
     },
 };
@@ -1826,7 +1877,7 @@ struct TypeFilterDialogData {
     bool conversion_buttons_queued = false;
 };
 
-// Collect all objects from master_objects + moving_groups
+// Collect all objects from master_objects, which also holds every mover's keyframes
 static void collect_all_objects(CDedLevel* level, bool include_hidden,
     std::vector<ObjectEntry>& out)
 {
@@ -1860,15 +1911,6 @@ static void collect_all_objects(CDedLevel* level, bool include_hidden,
     auto& master = level->master_objects;
     for (int i = 0; i < master.size; i++)
         add_obj(master.data_ptr[i]);
-
-    auto& mg = level->moving_groups;
-    for (int i = 0; i < mg.size; i++) {
-        auto* group = mg.data_ptr[i];
-        if (!group || !group->keyframes) continue;
-        auto& kfs = group->keyframes->objects;
-        for (int j = 0; j < kfs.size; j++)
-            add_obj(kfs.data_ptr[j]);
-    }
 }
 
 static void count_objects_by_type(CDedLevel* level, int counts[])
@@ -1889,15 +1931,6 @@ static void count_objects_by_type(CDedLevel* level, int counts[])
     auto& master = level->master_objects;
     for (int i = 0; i < master.size; i++)
         bump(master.data_ptr[i]);
-
-    auto& mg = level->moving_groups;
-    for (int i = 0; i < mg.size; i++) {
-        auto* group = mg.data_ptr[i];
-        if (!group || !group->keyframes) continue;
-        auto& kfs = group->keyframes->objects;
-        for (int j = 0; j < kfs.size; j++)
-            bump(kfs.data_ptr[j]);
-    }
 }
 
 // Plural group label for a type, matching the "Show In List" filter labels.
@@ -3024,6 +3057,21 @@ void __fastcall group_write(CDedLevel* level, int edx, rf::File* file, GroupEntr
     group_write_hook.call_target(level, edx, file, group);
 }
 
+// Duplicate's open of temp.rfg for writing in FUN_0041ce20. A bare name is only found through the loose file hash,
+// which the startup scan (0x004CF800) fills, so the read back in FUN_0041d160 misses a temp.rfg this write created.
+// Register it in the slot it was written to, as a rescan would; the name is already lowercase.
+int __fastcall group_duplicate_temp_open(rf::File* file, int edx, const char* filename, int mode, int path_id);
+CallHook<int __fastcall(rf::File*, int, const char*, int, int)> group_duplicate_temp_open_hook{
+    0x0041CEFF, group_duplicate_temp_open};
+int __fastcall group_duplicate_temp_open(rf::File* file, int edx, const char* filename, int mode, int path_id)
+{
+    const int result = group_duplicate_temp_open_hook.call_target(file, edx, filename, mode, path_id);
+    if (result == 0 && !file->packfile_entry && file->dir_id >= 0) {
+        file_add_loose_file(filename, file->dir_id);
+    }
+    return result;
+}
+
 // Hook at 0x004358af: inside FUN_00435630's brush serialization loop.
 // At this point ECX = BrushNode* (loaded at 0x004358ad from VArray element).
 // EBP = loop index. Captures each brush's UID in serialization order.
@@ -3740,7 +3788,8 @@ void ApplyAlpineObjectPatches()
     alpine_copy_begin_hook.install();
     alpine_copy_hook.install();
     AsmWriter(0x00448659).jmp(alpine_paste_wrapper);
-    alpine_delete_strip_sun_arrow_patch.install();
+    level_delete_selection_hook.install();
+    group_import_retire_hook.install();
     alpine_paste_finalize_patch.install();
     alpine_undo_readd_patch.install();
     level_undo_apply_hook.install();
@@ -3759,6 +3808,7 @@ void ApplyAlpineObjectPatches()
     vfx_part_render_hook.install();
     alpine_group_save_clear_hook.install();
     group_write_hook.install();
+    group_duplicate_temp_open_hook.install();
     alpine_group_brush_save_capture_hook.install();
     alpine_group_type_collect_hook.install();
     alpine_group_save_hook.install();

@@ -290,7 +290,7 @@ void ui_draw_line_block(const UiRect& r, const std::vector<std::string>& lines, 
     rf::gr::set_color(red, green, blue, 255);
     for (const auto& line : out) {
         // ui_wrap_text can only break on spaces, so a single long token stays over-wide.
-        rf::gr::string(r.x, y, ui_fit_middle(line, r.w, font).c_str(), font);
+        rf::gr::string(r.x, y, ui_fit_end(line, r.w, font).c_str(), font);
         y += line_h;
     }
 }

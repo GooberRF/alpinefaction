@@ -653,7 +653,7 @@ void CreateGameMapsPanel::build_modal(UiContext& ctx)
     create_game_mutator_rows(ctx, scroll, view.x, y, scope, fonts);
     form_scroll_end(ctx, scroll, edit_scrolled_to_);
 
-    const int btn_w = s(200.0f);
+    const int btn_w = skin_button_width(ctx, "RESET ALL", fonts.body_bold, 200.0f);
     const int btn_gap = s(16.0f);
     const UiRect copy{dialog.x + s(24.0f), btn_y, btn_w, btn_h};
     const UiRect paste{copy.x + btn_w + btn_gap, btn_y, btn_w, btn_h};

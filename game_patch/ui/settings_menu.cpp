@@ -1672,16 +1672,24 @@ int strip_tab_chrome(const UiContext& ctx)
         + skin_px(ctx, strip_tab_pad);
 }
 
-// The active tab's LED is always reserved, so selecting a tab never resizes the strip.
-int strip_tab_width(const UiContext& ctx, const char* label, int font)
+// An icon before a tab's label, and the gap after it.
+int strip_tab_icon_w(const UiContext& ctx, const char* icon)
 {
-    return rf::gr::get_string_size(std::string_view{label}, font).first + strip_tab_chrome(ctx);
+    return icon ? skin_inline_icon_px(ctx) + skin_px(ctx, 6.0f) : 0;
+}
+
+// The active tab's LED is always reserved, so selecting a tab never resizes the strip.
+int strip_tab_width(const UiContext& ctx, const char* label, int font, const char* icon = nullptr)
+{
+    return rf::gr::get_string_size(std::string_view{label}, font).first + strip_tab_chrome(ctx)
+        + strip_tab_icon_w(ctx, icon);
 }
 
 struct StripTab
 {
     const char* label;
     const char* description;
+    const char* icon = nullptr;
 };
 
 // Returns the tab clicked this pass, or -1. `widths` holds one measured width per tab and must
@@ -1728,11 +1736,17 @@ int do_segment_strip(UiContext& ctx, const UiRect& r, const StripTab* tabs, cons
             const int inset = skin_px(ctx, 2.0f);
             skin_selection_bar(ctx, d.x, d.y + inset, d.w, d.h - 2 * inset);
         }
-        const int tx = d.x + skin_px(ctx, strip_tab_pad) + skin_px(ctx, strip_tab_dot) + skin_px(ctx, strip_tab_gap);
-        const int label_w = std::max(0, d.w - strip_tab_chrome(ctx));
-        rf::gr::set_color(is_active || hovered ? skin::txt_hi : skin::txt);
+        int tx = d.x + skin_px(ctx, strip_tab_pad) + skin_px(ctx, strip_tab_dot) + skin_px(ctx, strip_tab_gap);
+        const int label_w = std::max(0, d.w - strip_tab_chrome(ctx) - strip_tab_icon_w(ctx, tabs[i].icon));
+        const rf::Color color = is_active || hovered ? skin::txt_hi : skin::txt;
+        if (tabs[i].icon) {
+            const int icon = skin_inline_icon_px(ctx);
+            skin_icon(tabs[i].icon, tx, d.y + (d.h - icon) / 2, icon, color);
+            tx += strip_tab_icon_w(ctx, tabs[i].icon);
+        }
+        rf::gr::set_color(color);
         rf::gr::string(tx, d.y + (d.h - rf::gr::get_font_height(font)) / 2,
-                       ui_fit_middle(tabs[i].label, label_w, font).c_str(), font);
+                       ui_fit_end(tabs[i].label, label_w, font).c_str(), font);
         if (ctx.focus_visible() && ctx.focus_id() == id) {
             skin_focus_ring(ctx, d.x, d.y, d.w, d.h);
         }
@@ -1829,7 +1843,7 @@ void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
         rf::gr::set_color(form_label_color(true, hovered, focused));
         const int label_w = std::max(0, (key_x - r.x) - pad - skin_px(ctx, 12.0f));
         rf::gr::string(d.x + pad, d.y + (d.h - rf::gr::get_font_height(fonts.body)) / 2,
-                       ui_fit_middle(bind_action_name(index), label_w, fonts.body).c_str(),
+                       ui_fit_end(bind_action_name(index), label_w, fonts.body).c_str(),
                        fonts.body);
     }
 
@@ -1875,16 +1889,18 @@ void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
         key_name = bind_key_name(values.scan_codes[0]);
         mouse_name = bind_mouse_cap_name(values);
     }
-    const std::string key_text = key_inherited
-        ? std::format("Global: {}", key_name.empty() ? "-" : key_name)
-        : (key_name.empty() ? std::string{"-"} : key_name);
-    const std::string mouse_text = mouse_inherited
-        ? std::format("Global: {}", mouse_name.empty() ? "-" : mouse_name)
-        : (mouse_name.empty() ? std::string{"-"} : mouse_name);
+    // An inherited cap shows the Global value behind a globe, and nothing when Global has none.
+    const std::string key_text = key_name.empty() && !key_inherited ? std::string{"-"} : key_name;
+    const std::string mouse_text = mouse_name.empty() && !mouse_inherited ? std::string{"-"} : mouse_name;
 
     // A listening cap takes both columns and the sibling stands down: the prompt is far wider
     // than one column, and the sibling could otherwise start a second capture underneath it.
     const int span_w = mouse_x + col_w - key_x;
+    if (!ctx.draw && g_capture.row < 0
+        && ((key_inherited && ui_hover(ctx, UiRect{key_x, cap_y, cap_w, cap_h}))
+            || (mouse_inherited && ui_hover(ctx, UiRect{mouse_x, cap_y, cap_w, cap_h})))) {
+        g_desc_custom = "Inherited from Global. Bind here to override it.";
+    }
 
     if (!capturing_mouse) {
         const UiRect key_rect{key_x, cap_y, capturing_key ? span_w : cap_w, cap_h};
@@ -2612,7 +2628,8 @@ int build_header_controls(UiContext& ctx, const UiRect& line, const Fonts& fonts
     const char* adv_text = "Show advanced";
     // A short On / Off cycler: the rows' column width does not fit beside the search box.
     const SkinCyclerRects adv = skin_header_cycler_rects(ctx, line, adv_text, 80.0f, fonts.body);
-    const UiRect search{adv.label.x - s(28.0f) - s(340.0f), line.y + (line.h - s(44.0f)) / 2, s(340.0f), s(44.0f)};
+    const int search_w = skin_search_box_width(ctx, 340.0f, fonts.body);
+    const UiRect search{adv.label.x - s(28.0f) - search_w, line.y + (line.h - s(44.0f)) / 2, search_w, s(44.0f)};
 
     if (!ctx.draw && ui_hover(ctx, search)) {
         g_desc_custom = "Searches all settings, including advanced.";
@@ -2676,8 +2693,10 @@ void build_bindings_header(UiContext& ctx, const UiRect& line, const Fonts& font
     int ctx_total = 0;
     for (int i = 0; i < ctx_count; ++i) {
         const auto id = static_cast<BindContextId>(i);
-        ctx_tabs[i] = StripTab{bind_context_label(id), bind_context_description(id)};
-        ctx_w[i] = strip_tab_width(ctx, ctx_tabs[i].label, fonts.caption_bold);
+        // The globe marks Global here as it marks the values the other contexts inherit from it.
+        ctx_tabs[i] = StripTab{bind_context_label(id), bind_context_description(id),
+                               id == BindContextId::Global ? "af_globe_icon" : nullptr};
+        ctx_w[i] = strip_tab_width(ctx, ctx_tabs[i].label, fonts.caption_bold, ctx_tabs[i].icon);
         ctx_total += ctx_w[i];
     }
 

@@ -580,7 +580,9 @@ void hud_render_00437BC0()
     bool scoreboard_control_pressed = rf::control_config_check_pressed(&cc, rf::CC_ACTION_MP_STATS, nullptr);
     bool is_player_dead = rf::player_is_dead(rf::local_player) || rf::player_is_dying(rf::local_player);
     bool limbo = rf::gameseq_get_state() == rf::GS_MULTI_LIMBO;
-    bool show_scoreboard = scoreboard_control_pressed || (!multi_spectate_is_spectating() && is_player_dead) || limbo;
+    bool show_scoreboard = scoreboard_control_pressed
+        || (!multi_spectate_is_spectating() && is_player_dead && g_alpine_game_config.scoreboard_on_death)
+        || limbo;
 
     scoreboard_maybe_render(show_scoreboard && !g_remote_server_cfg_popup.is_active()
         && !vote_panel_is_gameplay_overlay_active(), scoreboard_control_pressed);

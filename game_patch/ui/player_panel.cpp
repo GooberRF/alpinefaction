@@ -92,7 +92,8 @@ std::vector<MeshPreviewPart> held_weapon(rf::VMesh* mesh, int weapon)
 void build_team_toggle(UiContext& ctx, const UiRect& bar, const MenuFonts& fonts)
 {
     const char* text = "Team";
-    const SkinCyclerRects rects = skin_header_cycler_rects(ctx, bar, text, 130.0f, fonts.body, true);
+    const SkinCyclerRects rects = skin_header_cycler_rects(ctx, bar, text, 130.0f, fonts.body, true,
+                                                             {team_choices[0], team_choices[1], team_choices[2]});
     const int step = skin_labeled_cycler(ctx, rects.label, rects.toggle, text, team_choices[g_team_choice], fonts.body,
                                          !g_portrait_view, ui_id("team_toggle"), skin::txt_hi, skin::txt);
     if (step != 0) {
@@ -105,7 +106,8 @@ void build_team_toggle(UiContext& ctx, const UiRect& bar, const MenuFonts& fonts
 void build_view_toggle(UiContext& ctx, const UiRect& line, const MenuFonts& fonts)
 {
     const char* text = "View";
-    const SkinCyclerRects rects = skin_header_cycler_rects(ctx, line, text, 110.0f, fonts.body);
+    const SkinCyclerRects rects = skin_header_cycler_rects(ctx, line, text, 110.0f, fonts.body, false,
+                                                             {"Portrait", "3D"});
     if (skin_labeled_cycler(ctx, rects.label, rects.toggle, text, g_portrait_view ? "Portrait" : "3D", fonts.body,
                             true, ui_id("view_toggle"), skin::ink_title, skin::ink_status) != 0) {
         g_portrait_view = !g_portrait_view;
