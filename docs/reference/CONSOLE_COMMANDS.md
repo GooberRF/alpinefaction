@@ -134,6 +134,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_hitsounds_streakpitch` | | Toggles hit sounds rising in pitch with consecutive hits. Default: on. |
 | `cl_painsounds` | | Toggles pain sounds. Default: on. |
 | `levelsounds` | `[volume]` | Sets the volume scale of level sounds (0.0-1.0). Default: 1.0. |
+| `cl_mastervolume` | `[volume]` | Sets the master volume of all game audio (0.0-1.0). Default: 1.0. |
 | `mp_join_beep` | | Toggles a beep when a player joins while the game window is out of focus. Default: off. |
 | `mp_taunts` | | Toggles voice lines for taunts used by players in multiplayer. Default: on. |
 | `sound` | `[bool]` | Stock RF command. Toggles sound. |
@@ -255,7 +256,7 @@ Colors are hex `RRGGBB` or `RRGGBBAA`, or comma-separated `R,G,B[,A]` values in 
 | Command | Arguments | Description |
 | --- | --- | --- |
 | `cl_confirm_server_switch` | `[bool]` | Asks before leaving a game to join another server from the server browser or with `connect`. A listen server host is always asked, since leaving ends the game for everyone. Default: on. |
-| `cl_server_browser_auto_refresh` | `[bool]` | Re-queries the server whose details the server browser shows, and re-pings the list when the browser is reopened. Off, server data only changes on Refresh All, Get Servers, a tab switch, Add Server (which pings the server it adds), or a reopen after the browser was closed mid-refresh; the details card still asks a server for its players once as it comes up. Default: on. |
+| `cl_server_browser_auto_refresh` | `[bool]` | Re-pings the server browser's current tab when it opens and every 30 seconds while it is idle (never asking the master server), with a countdown, and keeps re-querying the server whose details are shown. Off, server data only changes on Refresh, Get Servers, a tab switch, Add Server (which pings the server it adds), or a reopen after the browser was closed mid-refresh; the details card still asks a server for its players once as it comes up. Default: on. |
 | `cl_server_browser_details` | `[bool]` | Shows a card with a server's details and players when hovering over or selecting it in the server browser. Default: on. |
 | `cl_sprays` | | Toggles showing players' sprays. Default: on. |
 | `connect` | `<ip[:port]> [password]` | Joins a server (port 7755 when none is given), leaving the multiplayer game in progress after the same mod check and confirmation as the server browser. Refused during a single player game or demo playback. Host names are not accepted. |

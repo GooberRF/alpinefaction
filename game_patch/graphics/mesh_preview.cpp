@@ -29,6 +29,12 @@ namespace
 {
 
 constexpr float turn_rate = 0.5f; // radians per second, about one turn in 12.5 s
+constexpr float drag_turn = std::numbers::pi_v<float>; // radians a drag across the whole picture turns
+// Seconds: the drag's speed is smoothed over a few frames, so a frame the cursor happened not to move in does not
+// stop a fling dead. A let-go spin then settles back to turn_rate.
+constexpr float drag_smoothing = 0.05f;
+constexpr float spin_settle = 0.8f;
+constexpr float max_spin = 4.0f * std::numbers::pi_v<float>;
 constexpr float fov = 40.0f;
 constexpr float camera_pitch = 0.32f; // radians the camera looks down by
 constexpr float frame_margin = 1.08f;
@@ -213,6 +219,9 @@ void MeshPreview::set_mesh(const std::string& filename, const PartsFn& parts, fl
     release_mesh();
     // A mesh faces down its +z, away from the camera.
     yaw_ = face_camera ? std::numbers::pi_v<float> : 0.0f;
+    spin_ = turn_rate;
+    drag_yaw_ = 0.0f;
+    dragged_ = false;
     zoom_ = zoom;
     if (filename.empty()) {
         return;
@@ -281,7 +290,21 @@ void MeshPreview::render(int w, int h)
     }
 
     constexpr float two_pi = 2.0f * std::numbers::pi_v<float>;
-    yaw_ = std::fmod(yaw_ + turn_rate * rf::frametime, two_pi);
+    const float dt = rf::frametime;
+    if (dragged_) {
+        if (dt > 0.0f) {
+            const float follow = 1.0f - std::exp(-dt / drag_smoothing);
+            spin_ += (std::clamp(drag_yaw_ / dt, -max_spin, max_spin) - spin_) * follow;
+        }
+        yaw_ += drag_yaw_;
+        drag_yaw_ = 0.0f;
+        dragged_ = false;
+    }
+    else {
+        spin_ = turn_rate + (spin_ - turn_rate) * std::exp(-dt / spin_settle);
+        yaw_ += spin_ * dt;
+    }
+    yaw_ = std::fmod(yaw_, two_pi);
 
     const bool animated = mesh_->type == rf::MESH_TYPE_ANIM_FX || mesh_->type == rf::MESH_TYPE_CHARACTER;
     const auto pose = [&](rf::Vector3& at, rf::Matrix3& facing, float dt) {
@@ -415,6 +438,13 @@ void MeshPreview::render_in_well(int w, int h)
     else {
         rendered_ = false;
     }
+}
+
+void MeshPreview::drag(int dx, int w)
+{
+    // Dragged right, the near side follows the cursor.
+    drag_yaw_ -= drag_turn * static_cast<float>(dx) / static_cast<float>(std::max(w, 1));
+    dragged_ = true;
 }
 
 void MeshPreview::release()

@@ -456,8 +456,9 @@ void CreateGameMapsPanel::draw_card(const UiContext& ctx, const std::string& fil
     const MenuCard card = menu_card(ctx, bounds);
     const int inner = card.inner;
     const int cap_h = rf::gr::get_font_height(font) + s(8.0f);
-    // A level known to have no image keeps only the caption band.
-    const int thumb_h = map_thumbnail_missing(filename) ? cap_h : inner * 9 / 16;
+    // The image area and the author line are kept whether or not their data has arrived, so the card never resizes
+    // under the cursor; a missing or pending image is the preview's dark fill.
+    const int thumb_h = inner * 9 / 16;
 
     struct Line
     {
@@ -465,9 +466,8 @@ void CreateGameMapsPanel::draw_card(const UiContext& ctx, const std::string& fil
         rf::Color color;
     };
     std::vector<Line> lines;
-    if (const MapLevelInfo* info = map_level_info_get(filename); info && !info->author.empty()) {
-        lines.push_back({"by " + info->author, skin::txt});
-    }
+    const MapLevelInfo* info = map_level_info_get(filename);
+    lines.push_back({info && !info->author.empty() ? "by " + info->author : std::string{}, skin::txt});
     const std::string types = "Game types: " + type_list(listen_server_game_types_for_level(filename));
     for (std::string& text : ui_wrap_text(types, inner, font)) {
         lines.push_back({std::move(text), skin::txt_hint});
@@ -518,9 +518,8 @@ void CreateGameMapsPanel::build(UiContext& ctx, const MenuPanel& panel, const Me
         const char* text = "Random order";
         const bool random = create_game_setup().random_rotation();
         const SkinCyclerRects rects = skin_header_cycler_rects(ctx, panel.header, text, 90.0f, font);
-        if (skin_labeled_cycler(ctx, rects.label, rects.toggle, text, random ? "On" : "Off", font, true,
-                                ui_id("cg_random_rotation"), skin::ink_title, skin::ink_status)
-            != 0) {
+        if (skin_labeled_switch(ctx, rects.label, rects.toggle, text, random, font, ui_id("cg_random_rotation"),
+                                skin::ink_title, skin::ink_status)) {
             create_game_setup().set_random_rotation(!random);
             ui_play_toggle(!random);
         }

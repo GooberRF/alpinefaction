@@ -3,6 +3,7 @@
 #include <common/utils/string-utils.h>
 #include "form_view.h"
 #include "settings_skin.h"
+#include "../graphics/gr.h"
 #include "../graphics/ui_draw.h"
 #include "../rf/gr/gr_font.h"
 
@@ -153,7 +154,8 @@ int form_cycler(UiContext& ctx, const FormLine& line, UiId id, const char* value
 
 bool form_toggle(UiContext& ctx, const FormLine& line, UiId id, bool& on, int font)
 {
-    if (form_cycler(ctx, line, id, on ? "On" : "Off", font) == 0) {
+    const UiRect r = form_control_rect(ctx, line, skin::control_w, skin::widget_h);
+    if (!skin_switch(ctx, r, on, font, line.enabled, id, line.hot)) {
         return false;
     }
     on = !on;
@@ -220,8 +222,11 @@ void form_text(UiContext& ctx, const FormLine& line, UiId id, std::string& text,
                UiId prev_text_focus, const std::function<void()>& on_commit)
 {
     const UiRect r = form_control_rect(ctx, line, skin::control_w, 32.0f);
+    // A key refused for the length says why, until the text changes again.
+    const std::string limit_hint = spec.warn ? std::string{} : ui_text_limit_hint(ctx, id, spec.max_len);
+    const char* warn = spec.warn ? spec.warn : limit_hint.c_str();
     skin_field(ctx, r, id, text, spec.max_len, spec.filter, spec.hint, font, line.enabled,
-               line.enabled && spec.warn != nullptr, spec.warn);
+               line.enabled && spec.warn != nullptr, line.enabled ? warn : nullptr);
     // Committed when the box lets the focus go, never per keystroke.
     if (!ctx.draw && line.enabled && ctx.focused_text_id() == id && prev_text_focus != id) {
         ctx.set_text_commit_callback([on_commit](bool commit) {
@@ -262,16 +267,35 @@ void form_draw_description(const UiContext& ctx, const UiRect& strip, const std:
 {
     const auto s = [&](float v) { return ctx.scaled(v); };
     skin_slot(ctx, strip.x, strip.y, strip.w, strip.h);
-    const int line_h = std::max(1, rf::gr::get_font_height(font) + s(6.0f));
+    // A TTF line box is ~1.5 em (tall ascender), so pitch lines tighter than it for two to fit the strip. A
+    // bitmap font's height has no such slack.
+    const auto line_h_of = [&](int f) {
+        bool bold = false;
+        int px = 0;
+        const int h = rf::gr::get_font_height(f);
+        return std::max(1, ui_ttf_font_info(f, bold, px) ? h * 4 / 5 : h + s(6.0f));
+    };
+    // Two lines at most, also for a shrunk font.
+    const auto max_lines_of = [&](int f) {
+        return std::clamp(1 + (strip.h - 2 * s(8.0f) - rf::gr::get_font_height(f)) / line_h_of(f), 1, 2);
+    };
     // In line with the row labels above, which start a row inset into a view 16 left of the strip.
     const int text_x = strip.x + s(form_row_inset - 16.0f);
     const int text_w = std::max(1, strip.x + strip.w - s(18.0f) - text_x);
-    const int max_lines = std::max(1, (strip.h - 2 * s(12.0f)) / line_h);
-    const int lines = std::clamp(static_cast<int>(ui_wrap_text(text, text_w, font).size()), 1, max_lines);
-    const int block_h = lines * line_h;
-    const int text_y = strip.y + (strip.h - block_h) / 2;
-    rf::gr::set_color(skin::txt);
-    ui_draw_wrapped(ctx, UiRect{text_x, text_y, text_w, block_h}, text, font, line_h);
+    // A smaller size before any cut, so a description reads whole.
+    const int fitted = skin_fit_font_to(ctx, font, [&](int f) {
+        const std::vector<std::string> wrapped = ui_wrap_text(text, text_w, f);
+        return static_cast<int>(wrapped.size()) <= max_lines_of(f)
+            && std::ranges::all_of(wrapped, [&](const std::string& line) {
+                   return rf::gr::get_string_size(line, f).first <= text_w;
+               });
+    });
+    const int font_h = rf::gr::get_font_height(fitted);
+    const int line_h = line_h_of(fitted);
+    const int lines =
+        std::clamp(static_cast<int>(ui_wrap_text(text, text_w, fitted).size()), 1, max_lines_of(fitted));
+    const int text_y = strip.y + (strip.h - ((lines - 1) * line_h + font_h)) / 2;
+    ui_draw_wrapped(ctx, UiRect{text_x, text_y, text_w, lines * line_h}, text, fitted, line_h);
 }
 
 FormPanelAreas form_panel_areas(const UiContext& ctx, const MenuPanel& panel, bool with_desc, bool with_footer)

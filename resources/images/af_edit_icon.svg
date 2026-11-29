@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Alpine Faction: shipped copy is drawn in white so the engine can tint it to any palette color at draw time. -->
+<!-- Alpine Faction settings chrome: edit_icon - a white pencil, tinted at draw time, nib to the lower left. Authored 24x24. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-  <line x1="16.8" y1="7.2" x2="8.64" y2="15.36" stroke="#ffffff" stroke-width="3.6"/>
-  <line x1="8.64" y1="15.36" x2="6" y2="18" stroke="#ffffff" stroke-width="1.68"/>
-  <line x1="19.2" y1="4.8" x2="18" y2="6" stroke="#ffffff" stroke-width="3.6"/>
+  <g transform="rotate(45 12 12)" fill="#ffffff">
+    <rect x="9" y="1" width="6" height="3" rx="1"/>
+    <rect x="9" y="5.5" width="6" height="10.5"/>
+    <polygon points="9,17.5 15,17.5 12,23"/>
+  </g>
 </svg>

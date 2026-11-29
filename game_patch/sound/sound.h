@@ -54,6 +54,8 @@ void snd_ds_prepare_looping_speed(int buf_id, float speed);
 void snd_ds_set_new_channel_unscaled(bool unscaled);
 void snd_ds_set_global_rate(float rate);
 void snd_ds_clear_stretch_cache();
+// Applies a changed master volume to the playing channels
+void snd_ds_apply_master_volume();
 int play_local_sound_2d(uint16_t sound_id, int group, float volume);
 void play_local_sound_3d(uint16_t sound_id, rf::Vector3 pos, int group, float volume);
 void play_chat_sound(std::string_view msg, bool is_taunt);

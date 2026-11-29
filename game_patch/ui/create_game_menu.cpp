@@ -52,6 +52,7 @@ enum class Action
 enum CustomDescription
 {
     desc_setup = 1000,
+    desc_setup_load,
     desc_server_name,
     desc_password_text,
     desc_max_players,
@@ -64,12 +65,13 @@ enum CustomDescription
 
 constexpr std::pair<int, const char*> custom_descriptions[] = {
     {desc_setup, "Setups saved in saved\\servers, in the dedicated server's config format."},
+    {desc_setup_load, "Replaces the current setup."},
     {desc_server_name, "The name the server list shows."},
     {desc_password_text, "The password players type to join, up to 16 characters; none leaves the server open."},
     {desc_max_players, "The most players the server takes, the host included."},
     {desc_lan_only, "Keep the server off the internet server list."},
-    {desc_game_type, "The game type a map added to the rotation next runs, and the map list's filter."},
-    {desc_bots, "Server bots that join the game; BOTS sets each one up."},
+    {desc_game_type, "Game type for maps you add. Also filters the map list."},
+    {desc_bots, "Number of bots that join. Set them up under BOTS."},
 };
 
 constexpr int max_warnings_shown = 5;
@@ -627,8 +629,7 @@ void ask_save_name()
             const std::string name{trim(text)};
             if (!listen_server_setup_name_valid(name)) {
                 create_game_notice("Save Setup",
-                                   "A name takes letters, digits, spaces, - and _, and cannot be a device name such as "
-                                   "CON or NUL.");
+                                   "Use letters, digits, spaces, - and _. Names like CON or NUL are reserved.");
                 return;
             }
             const auto there = std::find_if(g_saved_setups.begin(), g_saved_setups.end(),
@@ -1168,6 +1169,7 @@ void CreateGameRowsPanel::build_options(UiContext& ctx, FormScroll& scroll, int 
                 ask_save_name();
             }
             const bool picked = g_saved_index >= 0;
+            ui_describe(ctx, load, load_id, desc_setup_load);
             if (skin_button(ctx, load, "LOAD", ff.body, SkinButton::Secondary, picked, load_id) && picked) {
                 ui_play_click();
                 load_saved_setup(g_saved_setups[g_saved_index]);
@@ -1191,7 +1193,7 @@ void CreateGameRowsPanel::build_options(UiContext& ctx, FormScroll& scroll, int 
             g_name_text = s.server_name();
         }
         if (const auto rect = form_scroll_row(ctx, scroll, x, y, row_h, id, UiFocusKind::Text)) {
-            const FormLine line = line_for(*rect, id, rf::strings::server_name, desc_server_name);
+            const FormLine line = line_for(*rect, id, "Server name", desc_server_name);
             const FormTextSpec spec{.max_len = 30, .filter = ui_char_filter_printable, .hint = ""};
             form_text(ctx, line, id, g_name_text, spec, ff.body, prev_focus,
                       [] { create_game_setup().set_server_name(g_name_text); });
@@ -1215,7 +1217,7 @@ void CreateGameRowsPanel::build_options(UiContext& ctx, FormScroll& scroll, int 
     {
         const UiId id = ui_id("cg_max_players");
         if (const auto rect = form_scroll_row(ctx, scroll, x, y, row_h, id, UiFocusKind::Adjustable)) {
-            const FormLine line = line_for(*rect, id, rf::strings::max_players, desc_max_players);
+            const FormLine line = line_for(*rect, id, "Max players", desc_max_players);
             number_row(ctx, line, id, static_cast<float>(s.max_players()), 1.0f, 32.0f, 1.0f, UiNumberFormat{}, true,
                        ff.body, [](float v) { create_game_setup().set_max_players(static_cast<int>(std::lround(v))); });
         }
@@ -1224,7 +1226,7 @@ void CreateGameRowsPanel::build_options(UiContext& ctx, FormScroll& scroll, int 
     {
         const UiId id = ui_id("cg_lan_only");
         if (const auto rect = form_scroll_row(ctx, scroll, x, y, row_h, id, UiFocusKind::Adjustable)) {
-            const FormLine line = line_for(*rect, id, rf::strings::lan_only, desc_lan_only);
+            const FormLine line = line_for(*rect, id, "LAN only", desc_lan_only);
             if (form_toggle(ctx, line, id, g_alpine_game_config.create_game_lan_only, ff.body)) {
                 alpine_core_config_save();
             }
@@ -1240,7 +1242,7 @@ void CreateGameRowsPanel::build_options(UiContext& ctx, FormScroll& scroll, int 
     {
         const UiId id = ui_id("cg_game_type");
         if (const auto rect = form_scroll_row(ctx, scroll, x, y, row_h, id, UiFocusKind::Activate)) {
-            const FormLine line = line_for(*rect, id, rf::strings::game_type, desc_game_type);
+            const FormLine line = line_for(*rect, id, "Game type", desc_game_type);
             int type = g_state.game_type;
             if (form_choice(ctx, line, id, game_type_names(), type, ff.body)) {
                 g_state.game_type = static_cast<rf::NetGameType>(type);

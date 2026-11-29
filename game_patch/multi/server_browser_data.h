@@ -60,11 +60,13 @@ enum class TrackerResult : uint8_t
     none,
     timed_out,   // the list stopped arriving; what came is kept
     unreachable, // the tracker's name did not resolve
+    no_answer,   // nothing came for the request
 };
 
 struct ServerBrowserStatus
 {
     ServerBrowserActivity activity = ServerBrowserActivity::idle;
+    bool automatic = false; // pinging or searching_lan for server_browser_auto_refresh
     int pinged = 0;  // pinging: answered or given up
     int to_ping = 0; // pinging: the batch's size
     TrackerResult tracker = TrackerResult::none; // the latest Get Servers
@@ -98,10 +100,14 @@ void server_browser_frame();
 
 // ─── Queries (while open) ───
 
-// Ignored while busy.
+// Ignored unless server_browser_can_get_servers().
 void server_browser_get_servers();
+// Not busy and not within a few seconds of the last Get Servers' end.
+bool server_browser_can_get_servers();
 // Favorites first; a broadcast for LAN. Queued while busy.
 void server_browser_refresh(ServerTab tab);
+// As server_browser_refresh when idle, else ignored. It does not count as busy, so a manual query takes over.
+void server_browser_auto_refresh(ServerTab tab);
 // At most every 5 s, without touching the status. Call freely for the hovered or selected server.
 void server_browser_refresh_quiet(const rf::NetAddr& addr);
 // At most every 3 s.
@@ -109,6 +115,7 @@ void server_browser_request_roster(const rf::NetAddr& addr);
 ServerRosterState server_browser_roster_state(const rf::NetAddr& addr);
 
 ServerBrowserStatus server_browser_status();
+// Any activity but an automatic one.
 bool server_browser_busy();
 
 // ─── The list ───

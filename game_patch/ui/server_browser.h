@@ -35,6 +35,7 @@ private:
     using Clock = std::chrono::steady_clock;
     // Longer than the shared delay: sweeping the cursor down the list would otherwise flash a card on every row.
     static constexpr std::chrono::milliseconds card_delay{600};
+    static constexpr std::chrono::seconds auto_refresh_interval{30};
 
     enum class Action
     {
@@ -50,6 +51,8 @@ private:
     [[nodiscard]] int selected_row() const;
     // The server the details card shows, -1 for none.
     [[nodiscard]] int card_entry() const;
+    // Under a popup or a join, which the auto refresh countdown waits out.
+    [[nodiscard]] bool held() const;
     void move_selection(int to_row);
     void run(Action action);
     void request_join(int entry);
@@ -73,6 +76,9 @@ private:
     MenuHoverRest<int> hover_{-1, card_delay};
     // card_entry() at the last frame(), -1 for none: a card coming up asks for its players.
     int card_shown_ = -1;
+    // Until auto refresh re-pings the tab.
+    Clock::duration auto_refresh_left_{};
+    Clock::time_point auto_refresh_last_{};
     // Taken by the hit-test pass: the cursor is on the panel's controls rather than the list.
     bool pointer_on_controls_ = false;
     // Taken by the hit-test pass, run after it.

@@ -194,6 +194,18 @@ ConsoleCommand2 level_sounds_cmd{
     "levelsounds <volume>",
 };
 
+ConsoleCommand2 master_volume_cmd{
+    "cl_mastervolume",
+    [](std::optional<float> volume) {
+        if (volume.has_value()) {
+            setting_console_set("master_volume", std::to_string(volume.value()));
+        }
+        rf::console::print("Master volume: {:.2f}", g_alpine_game_config.master_volume);
+    },
+    "Sets the master volume of all game audio",
+    "cl_mastervolume <volume>",
+};
+
 ConsoleCommand2 sound_enabled_cmd{
     "dbg_togglesound",
     [] {
@@ -1220,6 +1232,7 @@ void apply_sound_patches()
 void register_sound_commands()
 {
     level_sounds_cmd.register_cmd();
+    master_volume_cmd.register_cmd();
     sound_enabled_cmd.register_cmd();
 #ifdef DEBUG
     sound_stress_test_cmd.register_cmd();

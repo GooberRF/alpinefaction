@@ -59,7 +59,10 @@ constexpr UiId slider_edit_salt = 0x5D1E0001u;
 constexpr UiId stepper_up_salt = 0x57E9A001u;
 constexpr UiId stepper_down_salt = 0x57E9A002u;
 constexpr UiId stepper_edit_salt = 0x57E9A003u;
-constexpr UiId swatch_edit_salt = 0xC0107001u;
+constexpr UiId preview_drag_salt = 0x9E71D001u;
+constexpr UiId switch_slide_salt = 0x5A1D0001u;
+
+constexpr float switch_slide_seconds = 0.1f;
 
 UiId sub_id(UiId id, UiId salt)
 {
@@ -440,6 +443,77 @@ void draw_select_box(const UiContext& ctx, const UiRect& d, std::string_view tex
     rf::gr::string(d.x + tp, d.y + (d.h - font_h(fitted.font)) / 2, fitted.text.c_str(), fitted.font);
 }
 
+// skin_fit_text's floor. menu_font already clamps to 8 px; below that the atlas is unreadable anyway.
+constexpr float fit_min_ratio = 0.70f;
+
+int fit_min_px(const UiContext& ctx)
+{
+    return std::max(8, static_cast<int>(std::lround(12.0f * ctx.scale())));
+}
+
+// The largest size of TTF `font` at which `fits` holds, stepping down no lower than the larger of `min_px` and
+// `min_ratio` of its size; if none fits, the smallest tried. A bitmap font is returned as is.
+int shrink_font(int font, float min_ratio, int min_px, const std::function<bool(int)>& fits)
+{
+    bool bold = false;
+    int px = 0;
+    if (fits(font) || !ui_ttf_font_info(font, bold, px)) {
+        return font;
+    }
+    int fitted = font;
+    const int floor_px = std::max(min_px, static_cast<int>(std::lround(px * min_ratio)));
+    for (int size = px - 1; size >= floor_px; --size) {
+        const int candidate = ui_ttf_font(bold, size);
+        if (candidate < 0) {
+            break;
+        }
+        fitted = candidate;
+        if (fits(candidate)) {
+            break;
+        }
+    }
+    return fitted;
+}
+
+// `text` centered on `cx` and in the band `y`..`y + h`: on one line when it fits `max_w`, else on two broken at the
+// space that leaves the wider line narrowest. Both lines share the largest size they fit at, down to the smallest
+// font rather than skin_fit_text's floor, since a cut name is no use; a line that still doesn't fit is cut.
+void draw_two_line_label(std::string_view text, int font, int max_w, int cx, int y, int h)
+{
+    std::vector<std::string_view> parts;
+    std::size_t split = std::string_view::npos;
+    if (rf::gr::get_string_size(text, font).first > max_w) {
+        int best = std::numeric_limits<int>::max();
+        for (std::size_t i = text.find(' '); i != std::string_view::npos; i = text.find(' ', i + 1)) {
+            const int wider = std::max(rf::gr::get_string_size(text.substr(0, i), font).first,
+                                       rf::gr::get_string_size(text.substr(i + 1), font).first);
+            if (wider < best) {
+                best = wider;
+                split = i;
+            }
+        }
+    }
+    if (split == std::string_view::npos) {
+        parts.push_back(text);
+    }
+    else {
+        parts.push_back(text.substr(0, split));
+        parts.push_back(text.substr(split + 1));
+    }
+    const int fitted = max_w <= 0 ? font : shrink_font(font, 0.0f, 8, [&](int f) {
+        return std::ranges::all_of(parts, [&](std::string_view part) {
+            return rf::gr::get_string_size(part, f).first <= max_w;
+        });
+    });
+    const int line_h = font_h(fitted);
+    int ly = y + (h - static_cast<int>(parts.size()) * line_h) / 2;
+    for (const std::string_view part : parts) {
+        const std::string line = ui_fit_middle(part, max_w, fitted);
+        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, cx, ly, line.c_str(), fitted);
+        ly += line_h;
+    }
+}
+
 constexpr int ramp_texels = 256;
 
 uint32_t ramp_alpha(int i)
@@ -535,6 +609,19 @@ bool picker_adjust(UiContext& ctx, UiId id, float& value, float step)
 
 constexpr float picker_key_step = 0.02f;
 
+// A header control's label, which is part of the control and lit with it. True when hovered.
+bool header_label(const UiContext& ctx, const UiRect& label, const char* text, int font, bool enabled, UiId id,
+                  rf::Color lit, rf::Color idle)
+{
+    const bool hovered = enabled && ui_hover(ctx, label);
+    if (ctx.draw) {
+        const bool hot = hovered || focus_shown(ctx, id);
+        rf::gr::set_color(!enabled ? skin::txt_dim : hot ? lit : idle);
+        rf::gr::string(label.x, label.y + (label.h - font_h(font)) / 2, text, font);
+    }
+    return hovered;
+}
+
 } // namespace
 
 void skin_icon(const char* name, int x, int y, int size, rf::Color tint)
@@ -579,26 +666,15 @@ SkinText skin_fit_text(const UiContext& ctx, std::string_view text, int font, in
     if (text.empty() || max_w <= 0 || rf::gr::get_string_size(text, font).first <= max_w) {
         return SkinText{std::string{text}, font};
     }
-
-    int fitted = font;
-    bool bold = false;
-    int px = 0;
-    if (ui_ttf_font_info(font, bold, px)) {
-        // menu_font already clamps to 8 px; below that the atlas is unreadable anyway.
-        const int floor_px = std::max(8, std::max(static_cast<int>(std::lround(px * 0.70f)),
-                                                  static_cast<int>(std::lround(12.0f * ctx.scale()))));
-        for (int size = px - 1; size >= floor_px; --size) {
-            const int candidate = ui_ttf_font(bold, size);
-            if (candidate < 0) {
-                break;
-            }
-            fitted = candidate;
-            if (rf::gr::get_string_size(text, candidate).first <= max_w) {
-                return SkinText{std::string{text}, candidate};
-            }
-        }
-    }
+    const int fitted =
+        skin_fit_font_to(ctx, font, [&](int f) { return rf::gr::get_string_size(text, f).first <= max_w; });
+    // ui_fit_middle passes through text the fitted size already holds.
     return SkinText{ui_fit_middle(text, max_w, fitted), fitted};
+}
+
+int skin_fit_font_to(const UiContext& ctx, int font, const std::function<bool(int)>& fits)
+{
+    return shrink_font(font, fit_min_ratio, fit_min_px(ctx), fits);
 }
 
 int skin_button_width(const UiContext& ctx, const char* text, int font, float min_ref_w)
@@ -842,38 +918,9 @@ bool skin_menu_button(UiContext& ctx, const UiRect& r, int hidden_w, const char*
             skin_focus_ring(ctx, face_x, d.y, d.x + d.w - face_x, d.h);
         }
 
-        const int well_cx = (face_x + cap_x) / 2;
-        const int max_w = skin_menu_button_label_w(ctx, d.w);
-        const std::string_view text{label ? label : ""};
         rf::gr::set_color(!enabled ? skin::txt_dim : lit ? skin::txt_hi : skin::txt);
-        if (rf::gr::get_string_size(text, font).first <= max_w) {
-            rf::gr::string_aligned(rf::gr::ALIGN_CENTER, well_cx, d.y + (d.h - font_h(font)) / 2,
-                                   std::string{text}.c_str(), font);
-            return false;
-        }
-        // Two lines, broken at the space that leaves the wider half narrowest.
-        std::size_t split = std::string_view::npos;
-        int best = std::numeric_limits<int>::max();
-        for (std::size_t i = text.find(' '); i != std::string_view::npos; i = text.find(' ', i + 1)) {
-            const int wider = std::max(rf::gr::get_string_size(text.substr(0, i), font).first,
-                                       rf::gr::get_string_size(text.substr(i + 1), font).first);
-            if (wider < best) {
-                best = wider;
-                split = i;
-            }
-        }
-        if (split == std::string_view::npos) {
-            const SkinText fitted = skin_fit_text(ctx, text, font, max_w);
-            rf::gr::string_aligned(rf::gr::ALIGN_CENTER, well_cx, d.y + (d.h - font_h(fitted.font)) / 2,
-                                   fitted.text.c_str(), fitted.font);
-            return false;
-        }
-        const SkinText top = skin_fit_text(ctx, text.substr(0, split), font, max_w);
-        const SkinText bottom = skin_fit_text(ctx, text.substr(split + 1), font, max_w);
-        const int line_h = std::max(font_h(top.font), font_h(bottom.font));
-        const int y0 = d.y + (d.h - 2 * line_h) / 2;
-        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, well_cx, y0, top.text.c_str(), top.font);
-        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, well_cx, y0 + line_h, bottom.text.c_str(), bottom.font);
+        draw_two_line_label(label ? label : "", font, skin_menu_button_label_w(ctx, d.w), (face_x + cap_x) / 2, d.y,
+                            d.h);
         return false;
     }
 
@@ -922,12 +969,7 @@ SkinCyclerRects skin_header_cycler_rects(const UiContext& ctx, const UiRect& lin
 int skin_labeled_cycler(UiContext& ctx, const UiRect& label, const UiRect& toggle, const char* text, const char* value,
                         int font, bool enabled, UiId id, rf::Color lit, rf::Color idle)
 {
-    const bool label_hovered = enabled && ui_hover(ctx, label);
-    if (ctx.draw) {
-        const bool hot = label_hovered || (ctx.focus_visible() && ctx.focus_id() == id);
-        rf::gr::set_color(!enabled ? skin::txt_dim : hot ? lit : idle);
-        rf::gr::string(label.x, label.y + (label.h - font_h(font)) / 2, text, font);
-    }
+    const bool label_hovered = header_label(ctx, label, text, font, enabled, id, lit, idle);
     int step = skin_cycler(ctx, toggle, value, font, enabled, id, label_hovered);
     if (!ctx.draw && step == 0 && ctx.click && label_hovered) {
         step = 1;
@@ -986,6 +1028,80 @@ int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bo
     return (hr || hm) ? 1 : 0;
 }
 
+bool skin_switch(UiContext& ctx, const UiRect& r, bool on, int font, bool enabled, UiId id, bool hot)
+{
+    const bool hovered = enabled && ui_hover(ctx, r, id);
+    if (hovered) {
+        ctx.note_hovered(id);
+    }
+    if (enabled) {
+        ctx.register_focusable(id, UiFocusKind::Adjustable);
+    }
+
+    if (!ctx.draw) {
+        if (!enabled) {
+            return false;
+        }
+        if (const int adjust = ctx.consume_adjust(id); adjust != 0) {
+            return (adjust > 0) != on;
+        }
+        return ctx.consume_activation(id) || ((ctx.click || ctx.rclick) && hovered);
+    }
+
+    // The plate's position, 0 (off) to 1 (on), stored as 1 + pos so an id not yet seen (0) starts at its state.
+    float& stored = ctx.scroll_offset(sub_id(id, switch_slide_salt));
+    const float target = on ? 1.0f : 0.0f;
+    float pos = stored >= 1.0f ? stored - 1.0f : target;
+    const float step = ui_animation_step(switch_slide_seconds);
+    pos = pos < target ? std::min(target, pos + step) : std::max(target, pos - step);
+    stored = 1.0f + pos;
+
+    const UiRect d = ui_draw_rect(ctx, r);
+    const bool focused = enabled && focus_shown(ctx, id);
+    const int edge = std::max(1, skin_px(ctx, 1.0f));
+    skin_slot(ctx, d.x, d.y, d.w, d.h);
+    const UiRect well{d.x + edge, d.y + edge, d.w - 2 * edge, d.h - 2 * edge};
+    const UiRect left{well.x, well.y, well.w / 2, well.h};
+    const UiRect right{well.x + well.w / 2, well.y, well.w - well.w / 2, well.h};
+    const auto centered = [&](const UiRect& box, const char* text, rf::Color color) {
+        rf::gr::set_color(color);
+        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, box.x + box.w / 2, box.y + (box.h - font_h(font)) / 2, text,
+                               font);
+    };
+    // Both states sit under a plate covering half the well, so its slide uncovers one as it hides the other.
+    red_glow(right);
+    centered(left, "OFF", value_color(enabled, hot || hovered || focused));
+    centered(right, "ON", enabled ? skin::txt_hi : skin::txt_dim);
+    const int plate_w = well.w / 2;
+    const int plate_x = well.x + static_cast<int>((1.0f - pos) * static_cast<float>(well.w - plate_w) + 0.5f);
+    // The darker steel, so the plate stands off the panel around it.
+    skin_brushed_plate(ctx, plate_x, well.y, plate_w, well.h, true);
+    const int groove_h = well.h / 2;
+    const int groove_y = well.y + (well.h - groove_h) / 2;
+    const int pitch = skin_px(ctx, 5.0f);
+    for (int i = -1; i <= 1; ++i) {
+        const int gx = plate_x + plate_w / 2 + i * pitch;
+        fill(gx - edge, groove_y, edge, groove_h, skin::steel_dark);
+        fill(gx, groove_y, edge, groove_h, skin::steel_hi);
+    }
+
+    if (!enabled) {
+        fill(d.x, d.y, d.w, d.h, rf::Color{0, 0, 0, 140});
+    }
+    if (hovered || focused) {
+        frame(d.x, d.y, d.w, d.h, skin_px(ctx, 2.0f), skin::txt_hi);
+    }
+    return false;
+}
+
+bool skin_labeled_switch(UiContext& ctx, const UiRect& label, const UiRect& toggle, const char* text, bool on, int font,
+                         UiId id, rf::Color lit, rf::Color idle)
+{
+    const bool label_hovered = header_label(ctx, label, text, font, true, id, lit, idle);
+    const bool flip = skin_switch(ctx, toggle, on, font, true, id, label_hovered);
+    return flip || (!ctx.draw && ctx.click && label_hovered);
+}
+
 bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id)
 {
     const bool hovered = ui_hover(ctx, r, id);
@@ -996,11 +1112,13 @@ bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool o
     if (ctx.draw) {
         const UiRect d = ui_draw_rect(ctx, r);
         const bool focused = focus_shown(ctx, id);
-        skin_led(ctx, d.x + skin_px(ctx, 8.0f), d.y + d.h / 2, 7.0f, 16.0f, on);
-        const int text_x = d.x + skin_px(ctx, 20.0f);
+        // A box like the select boxes', so it reads as a control rather than a heading's lamp.
+        skin_slot(ctx, d.x, d.y, d.w, d.h);
+        skin_led(ctx, d.x + skin_px(ctx, 12.0f), d.y + d.h / 2, 7.0f, 16.0f, on);
+        const int text_x = d.x + skin_px(ctx, 24.0f);
         skin_draw_text(text_x, d.y + (d.h - font_h(font)) / 2,
-                       ui_fit_end(label, d.x + d.w - skin_px(ctx, 8.0f) - text_x, font), font,
-                       hovered || focused || on ? skin::ink_title : skin::ink_status);
+                       ui_fit_end(label, d.x + d.w - skin_px(ctx, 12.0f) - text_x, font), font,
+                       value_color(true, hovered || focused));
         if (focused) {
             skin_focus_ring(ctx, d.x, d.y, d.w, d.h);
         }
@@ -1015,7 +1133,7 @@ bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool o
 
 int skin_lamp_toggle_width(const UiContext& ctx, const char* label, int font)
 {
-    return skin_px(ctx, 20.0f) + rf::gr::get_string_size(label, font).first + skin_px(ctx, 8.0f);
+    return skin_px(ctx, 24.0f) + rf::gr::get_string_size(label, font).first + skin_px(ctx, 12.0f);
 }
 
 bool skin_dropdown(UiContext& ctx, const UiRect& r, const std::vector<std::string>& items, int& sel,
@@ -1066,14 +1184,15 @@ bool skin_dropdown(UiContext& ctx, const UiRect& r, const std::vector<std::strin
         list_scroll = static_cast<float>(std::clamp(sel - shown_rows / 2, 0, max_first));
     };
 
-    // The scrollbar, grabbed anywhere in a strip wider than the bar itself.
+    // The scrollbar, grabbed anywhere in a strip wider than the bar itself, out to the list's edges.
     const bool scrollable = count > shown_rows;
     const UiId bar_id = sub_id(id, dropdown_bar_salt);
     const int bar_w = skin_px(ctx, 6.0f);
     const int strip_w = skin_px(ctx, 16.0f);
-    const UiRect bar_strip{list.x + list.w - pad - strip_w, list.y + pad, strip_w, list.h - 2 * pad};
-    const int track_y = bar_strip.y;
-    const int track_h = bar_strip.h;
+    const UiRect bar_strip{list.x + list.w - pad - strip_w, list.y, strip_w + pad, list.h};
+    const UiRect track{bar_strip.x, list.y + pad, strip_w, list.h - 2 * pad};
+    const int track_y = track.y;
+    const int track_h = track.h;
     const int thumb_h = std::min(track_h, std::max(bar_w * 2, track_h * shown_rows / std::max(1, count)));
     const auto thumb_y = [&] {
         const int first = std::clamp(static_cast<int>(list_scroll), 0, max_first);
@@ -1110,7 +1229,8 @@ bool skin_dropdown(UiContext& ctx, const UiRect& r, const std::vector<std::strin
         else if (ctx.click && !bar_clicked) {
             if (open) {
                 if (ui_point_in(ctx.mx, ctx.my, list)) {
-                    const int index = (ctx.my - list.y - pad) / row_h
+                    // The frame's pad belongs to the row beside it, not to one scrolled out of view.
+                    const int index = std::clamp((ctx.my - list.y - pad) / row_h, 0, shown_rows - 1)
                         + std::clamp(static_cast<int>(list_scroll), 0, max_first);
                     if (index >= 0 && index < count) {
                         sel = index;
@@ -1127,7 +1247,7 @@ bool skin_dropdown(UiContext& ctx, const UiRect& r, const std::vector<std::strin
             }
         }
         if (open && scrollable) {
-            if (const std::optional<float> t = ui_scrollbar_drag(ctx, bar_id, bar_strip, thumb_y(), thumb_h)) {
+            if (const std::optional<float> t = ui_scrollbar_drag(ctx, bar_id, bar_strip, track, thumb_y(), thumb_h)) {
                 list_scroll = std::round(*t * static_cast<float>(max_first));
             }
         }
@@ -1158,11 +1278,13 @@ bool skin_dropdown(UiContext& ctx, const UiRect& r, const std::vector<std::strin
                 int save_x = 0, save_y = 0, save_w = 0, save_h = 0;
                 rf::gr::get_clip(&save_x, &save_y, &save_w, &save_h);
                 rf::gr::set_clip(list.x + pad, list.y + pad, list.w - 2 * pad, list.h - 2 * pad);
+                // Clamped as the click is, so the pad lights the row it picks.
+                const int hovered_row = !on_bar && ui_point_in(mx, my, list)
+                    ? std::clamp((my - list.y - pad) / row_h, 0, static_cast<int>(rows.size()) - 1)
+                    : -1;
                 for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
-                    const int iy = list.y + pad + i * row_h;
                     const int dy = i * row_h;
-                    const bool row_hovered =
-                        !on_bar && ui_point_in(mx, my, UiRect{list.x, iy, list.w, row_h});
+                    const bool row_hovered = i == hovered_row;
                     const bool row_selected = first + i == selected;
                     if (row_selected) {
                         selection_bar(scale, 0, dy, list.w - 2 * pad, row_h);
@@ -1235,7 +1357,8 @@ bool skin_slider(UiContext& ctx, const UiRect& r, float& value, float min_value,
     const UiRect grab{track.x, r.y + (r.h - grab_h) / 2, track.w, grab_h};
 
     const bool hovered = enabled && ui_hover(ctx, grab, id);
-    if (hovered) {
+    const bool readout_hovered = enabled && ui_hover(ctx, readout, id);
+    if (hovered || readout_hovered) {
         ctx.note_hovered(id);
     }
     if (enabled) {
@@ -1314,7 +1437,7 @@ bool skin_slider(UiContext& ctx, const UiRect& r, float& value, float min_value,
         else {
             skin_slot(ctx, dro.x, dro.y, dro.w, dro.h);
         }
-        rf::gr::set_color(editing ? skin::txt_hi : value_color(enabled, hot || hovered || dragging));
+        rf::gr::set_color(editing ? skin::txt_hi : value_color(enabled, hot || hovered || readout_hovered || dragging));
         const int text_pad = skin_px(ctx, 8.0f);
         const SkinText shown = skin_fit_text(ctx, editing ? ctx.text_buffer() + "_" : ui_format_number(value, fmt),
                                              font, std::max(0, dro.w - 2 * text_pad));
@@ -1337,7 +1460,8 @@ bool skin_stepper(UiContext& ctx, const UiRect& r, float& value, float min_value
     const UiId down_id = sub_id(id, stepper_down_salt);
     const bool hu = enabled && ui_hover(ctx, up, id);
     const bool hd = enabled && ui_hover(ctx, down, id);
-    if (hu || hd) {
+    const bool hw = enabled && ui_hover(ctx, well, id);
+    if (hu || hd || hw) {
         ctx.note_hovered(id);
     }
     if (enabled) {
@@ -1409,7 +1533,7 @@ bool skin_stepper(UiContext& ctx, const UiRect& r, float& value, float min_value
     }
     const bool active = focus_shown(ctx, id);
     draw_cycler_arrows(ctx, ui_draw_rect(ctx, down), ui_draw_rect(ctx, up), enabled, hd || active, hu || active);
-    rf::gr::set_color(editing ? skin::txt_hi : value_color(enabled, hot || hu || hd));
+    rf::gr::set_color(editing ? skin::txt_hi : value_color(enabled, hot || hu || hd || hw));
     const std::string text = editing ? ctx.text_buffer() + "_" : shown;
     // Large values (connection rate, max FPS) would run out of the well; shrink them to fit.
     const int text_pad = skin_px(ctx, 10.0f);
@@ -1419,79 +1543,44 @@ bool skin_stepper(UiContext& ctx, const UiRect& r, float& value, float min_value
     return false;
 }
 
-bool skin_swatch(UiContext& ctx, const UiRect& r, std::optional<uint32_t>& rgba, int font, bool enabled,
-                 UiId id, bool hot)
+bool skin_swatch(UiContext& ctx, const UiRect& r, std::optional<uint32_t> rgba, int font, bool enabled, UiId id,
+                 bool hot)
 {
-    const int sw = skin_px(ctx, skin::swatch_size);
-    const int gap = skin_px(ctx, 12.0f);
-    // The box takes the rest of `r`, but always holds RRGGBBAA plus the edit caret.
-    const int hw = std::max(r.w - sw - gap,
-                            rf::gr::get_string_size("DDDDDDDD_", font).first + 2 * skin_px(ctx, 8.0f));
-    const int hh = skin_px(ctx, skin::readout_h);
-    const int x0 = r.x + r.w - (sw + gap + hw);
-    const UiRect swatch{x0, r.y + (r.h - sw) / 2, sw, sw};
-    const UiRect box{x0 + sw + gap, r.y + (r.h - hh) / 2, hw, hh};
-
-    const UiId box_id = sub_id(id, swatch_edit_salt);
-    const bool editing = text_focused(ctx, box_id);
-    const bool swatch_hot = enabled && ui_hover(ctx, swatch, id);
-    std::string shown = rgba ? format_hex_color_string(*rgba) : std::string{};
-
+    const bool hovered = enabled && ui_hover(ctx, r, id);
+    if (hovered) {
+        ctx.note_hovered(id);
+    }
+    if (enabled) {
+        ctx.register_focusable(id, UiFocusKind::Activate);
+    }
     if (!ctx.draw) {
-        if (swatch_hot) {
-            ctx.note_hovered(id);
-        }
-        if (enabled) {
-            ctx.register_focusable(id, UiFocusKind::Activate);
-        }
-        const UiTextInputResult res = ui_text_input(ctx, box, box_id,
-            editing ? ctx.text_buffer() : shown, 8, ui_char_filter_hex, "RRGGBB", font, enabled);
-        if (res.gained_focus) {
-            ctx.text_buffer() = shown;
-            std::optional<uint32_t>* const target = &rgba;
-            ctx.set_text_commit_callback([c = &ctx, target](bool commit) {
-                if (!commit) {
-                    return;
-                }
-                if (const std::optional<uint32_t> parsed = parse_hex_color_string(c->text_buffer())) {
-                    *target = parsed;
-                }
-            });
-            ui_play_click();
-        }
-        return (enabled && ctx.consume_activation(id)) || (swatch_hot && ctx.click);
+        return (enabled && ctx.consume_activation(id)) || (hovered && ctx.click);
     }
 
-    const UiRect ds = ui_draw_rect(ctx, swatch);
-    skin_slot(ctx, ds.x, ds.y, ds.w, ds.h);
-    const int inset = skin_px(ctx, 5.0f);
-    const UiRect chip{ds.x + inset, ds.y + inset, ds.w - 2 * inset, ds.h - 2 * inset};
-    if (rgba) {
-        fill(chip.x, chip.y, chip.w, chip.h, rf::Color::from_hex(*rgba, true));
+    const UiRect d = ui_draw_rect(ctx, r);
+    draw_select_box(ctx, d, "", font, enabled, hovered || focus_shown(ctx, id), hot);
+    if (!rgba) {
+        // An unset optional color uses the game's own color. Dimmed so it does not read as a stored value.
+        rf::gr::set_color(enabled ? skin::txt_hint : skin::txt_dim);
+        rf::gr::string(d.x + skin_px(ctx, 12.0f), d.y + (d.h - font_h(font)) / 2, "Default", font);
+        return false;
     }
-    else {
-        fill(chip.x, chip.y, chip.w, chip.h, rf::Color{0x30, 0x30, 0x34, 255});
-        ui_aa_line(static_cast<float>(chip.x + 1), static_cast<float>(chip.y + chip.h - 1),
-                   static_cast<float>(chip.x + chip.w - 1), static_cast<float>(chip.y + 1),
-                   2.0f * ctx.scale(), skin::txt);
+    const int inset = skin_px(ctx, 4.0f);
+    const UiRect chip{r.x + inset, r.y + inset, std::max(0, r.w - skin_px(ctx, skin::dropdown_cap) - inset),
+                      std::max(0, r.h - 2 * inset)};
+    skin_color_preview(ctx, chip, rgba, font);
+    const UiRect dc = ui_draw_rect(ctx, chip);
+    // The label is dark or light by what shows under it: the color over the checks' mid gray by its alpha.
+    const rf::Color c = rf::Color::from_hex(*rgba, true);
+    const float alpha = static_cast<float>(c.alpha) / 255.0f;
+    const float luma = (0.299f * c.red + 0.587f * c.green + 0.114f * c.blue) * alpha + 0x7B * (1.0f - alpha);
+    rf::gr::set_color(luma > 140.0f ? skin::ink_title : skin::txt_hi);
+    const SkinText hex = skin_fit_text(ctx, format_hex_color_string(*rgba), font, dc.w - 2 * skin_px(ctx, 6.0f));
+    rf::gr::string_aligned(rf::gr::ALIGN_CENTER, dc.x + dc.w / 2, dc.y + (dc.h - font_h(hex.font)) / 2,
+                           hex.text.c_str(), hex.font);
+    if (!enabled) {
+        fill(dc.x, dc.y, dc.w, dc.h, rf::Color{0, 0, 0, 150});
     }
-    if (swatch_hot) {
-        frame(ds.x, ds.y, ds.w, ds.h, skin_px(ctx, 2.0f), skin::txt_hi);
-    }
-
-    const UiRect db = ui_draw_rect(ctx, box);
-    if (editing) {
-        skin_bevel_field(ctx, db.x, db.y, db.w, db.h);
-    }
-    else {
-        skin_slot(ctx, db.x, db.y, db.w, db.h);
-    }
-    // An unset optional colour uses the game's own colour. The placeholder says so, dimmed so it
-    // does not read as a stored value.
-    rf::gr::set_color(editing ? skin::txt_hi : (rgba ? value_color(enabled, hot) : skin::txt_hint));
-    const std::string text = editing ? ctx.text_buffer() + "_" : (rgba ? shown : std::string{"Default"});
-    rf::gr::string_aligned(rf::gr::ALIGN_CENTER, db.x + db.w / 2, db.y + (db.h - font_h(font)) / 2,
-                           text.c_str(), font);
     return false;
 }
 
@@ -1661,6 +1750,10 @@ bool skin_field(UiContext& ctx, const UiRect& r, UiId id, std::string& text, siz
                 const char* warn_text)
 {
     const bool editing = text_focused(ctx, id);
+    const bool hovered = enabled && ui_hover(ctx, r, id);
+    if (hovered) {
+        ctx.note_hovered(id);
+    }
 
     if (!ctx.draw) {
         if (enabled) {
@@ -1676,14 +1769,18 @@ bool skin_field(UiContext& ctx, const UiRect& r, UiId id, std::string& text, siz
 
     const UiRect d = ui_draw_rect(ctx, r);
     skin_bevel_field(ctx, d.x, d.y, d.w, d.h);
+    if (hovered) {
+        frame(d.x, d.y, d.w, d.h, skin_px(ctx, 2.0f), skin::txt_hi);
+    }
     if (invalid) {
         frame(d.x, d.y, d.w, d.h, skin_px(ctx, 2.0f), skin::lamp_red);
-        if (warn_text && *warn_text) {
-            // Fields sit at the right edge of their row, so the message goes on the label side.
-            rf::gr::set_color(skin::warn);
-            rf::gr::string_aligned(rf::gr::ALIGN_RIGHT, d.x - skin_px(ctx, 12.0f),
-                                   d.y + (d.h - font_h(font)) / 2, warn_text, font);
-        }
+    }
+    if (warn_text && *warn_text) {
+        // Fields sit at the right edge of their row, so the message goes on the label side: on the steel, or on the
+        // selection glow of a focused form row.
+        rf::gr::set_color(focus_shown(ctx, id) ? skin::warn : skin::ink_alert);
+        rf::gr::string_aligned(rf::gr::ALIGN_RIGHT, d.x - skin_px(ctx, 12.0f), d.y + (d.h - font_h(font)) / 2,
+                               warn_text, font);
     }
     const int pad = skin_px(ctx, 10.0f);
     const int ty = d.y + (d.h - font_h(font)) / 2;
@@ -1692,8 +1789,11 @@ bool skin_field(UiContext& ctx, const UiRect& r, UiId id, std::string& text, siz
         rf::gr::string(d.x + pad, ty, hint ? hint : "", font);
     }
     else {
-        rf::gr::set_color(editing ? skin::txt_hi : value_color(enabled, false));
-        const std::string shown = hud_fit_string(text, d.w - 2 * pad, nullptr, font);
+        rf::gr::set_color(value_color(enabled, editing || hovered));
+        // Typing goes on at the end, so an edit keeps the end in view.
+        const int max_w = d.w - 2 * pad;
+        const std::string shown =
+            editing ? ui_fit_tail(text, max_w - skin_px(ctx, 4.0f), font) : hud_fit_string(text, max_w, nullptr, font);
         rf::gr::string(d.x + pad, ty, shown.c_str(), font);
         if (editing) {
             const int tw = rf::gr::get_string_size(shown, font).first;
@@ -1712,7 +1812,9 @@ void skin_field_face(const UiContext& ctx, const UiRect& r, std::string_view tex
     skin_bevel_field(ctx, d.x, d.y, d.w, d.h);
     const int pad = skin_px(ctx, 10.0f);
     const int ty = d.y + (d.h - font_h(font)) / 2;
-    const std::string shown = hud_fit_string(text, d.w - 2 * pad, nullptr, font);
+    const int max_w = d.w - 2 * pad;
+    const std::string shown =
+        caret ? ui_fit_tail(text, max_w - skin_px(ctx, 4.0f), font) : hud_fit_string(text, max_w, nullptr, font);
     rf::gr::set_color(skin::txt_hi);
     rf::gr::string(d.x + pad, ty, shown.c_str(), font);
     if (caret) {
@@ -1731,10 +1833,14 @@ bool skin_search_box(UiContext& ctx, const UiRect& r, UiId id, std::string& text
 
     bool changed = false;
     const bool editing = text_focused(ctx, id);
+    const bool hovered = ui_hover(ctx, r, id);
+    if (hovered) {
+        ctx.note_hovered(id);
+    }
 
     if (!ctx.draw) {
         ctx.register_focusable(id, UiFocusKind::Text);
-        if (!text.empty() && ctx.click && ui_hover(ctx, r, id) && ui_point_in(ctx.mx, ctx.my, clear)) {
+        if (!text.empty() && ctx.click && hovered && ui_point_in(ctx.mx, ctx.my, clear)) {
             if (editing) {
                 ctx.release_text_focus(false);
             }
@@ -1753,6 +1859,9 @@ bool skin_search_box(UiContext& ctx, const UiRect& r, UiId id, std::string& text
     const UiRect d = ui_draw_rect(ctx, r);
     const UiRect di = ui_draw_rect(ctx, inner);
     skin_bevel_field(ctx, d.x, d.y, d.w, d.h);
+    if (hovered) {
+        frame(d.x, d.y, d.w, d.h, skin_px(ctx, 2.0f), skin::txt_hi);
+    }
     skin_icon("af_search_icon", d.x + pad, d.y + (d.h - icon) / 2, icon,
               editing || !text.empty() ? skin::txt : skin::txt_dim);
     if (text.empty() && !editing) {
@@ -1944,7 +2053,17 @@ void skin_scroll_list(UiContext& ctx, const UiRect& well, const SkinScrollList& 
         list.empty_text ? string_split(list.empty_text, '\n') : std::vector<std::string_view>{};
     const int content_h = (list.count + static_cast<int>(note.size())) * list.row_h;
     const UiId list_id = ui_id(list.id_name);
-    UiScrollRegion region = ui_scroll_begin(ctx, view, content_h, scroll, list.row_h, list_id, true);
+    // Three rows a notch, as the form screens scroll, but never a whole short well's worth.
+    const int row_h = std::max(1, list.row_h);
+    const int wheel_step = std::clamp(view.h / row_h - 1, 1, 3) * row_h;
+    const float before = scroll;
+    UiScrollRegion region = ui_scroll_begin(ctx, view, content_h, scroll, wheel_step, list_id, true);
+    // A notch lands on a row boundary, whatever a drag of the scrollbar left, except at the bottom, which
+    // needn't be one.
+    if (!ctx.draw && ctx.wheel != 0 && scroll != before && scroll < region.max_scroll) {
+        const float row = static_cast<float>(row_h);
+        scroll = std::min(std::round(scroll / row) * row, region.max_scroll);
+    }
     std::optional<UiRect> focus_rect;
     for (int i = 0; i < list.count; ++i) {
         SkinScrollListRow row{
@@ -2011,8 +2130,8 @@ int skin_picker_grid(UiContext& ctx, const UiRect& view, const SkinPickerGrid& g
             }
             continue;
         }
-        if (skin_picker_tile(ctx, r, grid.bitmap(i), i, i == grid.selected, grid.caption(i), grid.caption_line,
-                             grid.font, id, grid.cut_end, grid.enabled)) {
+        if (skin_picker_tile(ctx, r, grid.bitmap(i), i == grid.selected, grid.caption(i), grid.caption_line,
+                             grid.font, id, grid.enabled)) {
             picked = i;
         }
     }
@@ -2028,7 +2147,7 @@ int skin_picker_grid(UiContext& ctx, const UiRect& view, const SkinPickerGrid& g
 
 int skin_picker_caption_h(const UiContext& ctx, int font)
 {
-    return font_h(font) + skin_px(ctx, 6.0f);
+    return 2 * font_h(font) + skin_px(ctx, 6.0f);
 }
 
 void skin_draw_fitted_bitmap(int bitmap, const UiRect& r)
@@ -2054,6 +2173,28 @@ void skin_preview_well(const UiContext& ctx, const UiRect& well, int bitmap, int
     skin_preview_well(ctx, well, UiRect{well.x + 1, well.y + 1, well.w - 2, well.h - 2}, bitmap, font);
 }
 
+std::optional<int> skin_preview_drag(UiContext& ctx, const UiRect& r, UiId id)
+{
+    if (ctx.draw) {
+        return std::nullopt;
+    }
+    float& last_x = ctx.scroll_offset(sub_id(id, preview_drag_salt));
+    if (ctx.click && ui_hover(ctx, r, id)) {
+        ctx.capture(id);
+        last_x = static_cast<float>(ctx.mx);
+    }
+    if (ctx.captured_id() != id) {
+        return std::nullopt;
+    }
+    if (!ctx.lmb_down) {
+        ctx.release_capture();
+        return std::nullopt;
+    }
+    const int dx = ctx.mx - static_cast<int>(last_x);
+    last_x = static_cast<float>(ctx.mx);
+    return dx;
+}
+
 void skin_preview_well(const UiContext& ctx, const UiRect& well, const UiRect& image, int bitmap, int font)
 {
     skin_slot(ctx, well.x, well.y, well.w, well.h);
@@ -2066,8 +2207,8 @@ void skin_preview_well(const UiContext& ctx, const UiRect& well, const UiRect& i
                            "No preview", font);
 }
 
-bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, int index, bool selected,
-                      const char* caption, bool caption_line, int font, UiId id, bool cut_end, bool enabled)
+bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, bool selected, const char* caption,
+                      bool caption_line, int font, UiId id, bool enabled)
 {
     const bool hovered = enabled && ui_hover(ctx, r, id);
     if (hovered) {
@@ -2087,11 +2228,7 @@ bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, int index, bo
     const UiRect d = ui_draw_rect(ctx, r);
     const bool lit = hovered || focus_shown(ctx, id);
     const int cap_h = caption_line ? skin_picker_caption_h(ctx, font) : 0;
-    const auto fitted_caption = [&] {
-        const int max_w = d.w - skin_px(ctx, 8.0f);
-        return cut_end ? ui_fit_end(caption ? caption : "", max_w, font)
-                       : ui_fit_middle(caption ? caption : "", max_w, font);
-    };
+    const int caption_w = d.w - skin_px(ctx, 8.0f);
     const int img_h = std::max(1, d.h - cap_h);
     fill(d.x, d.y, d.w, d.h, skin::field);
     if (bitmap >= 0) {
@@ -2101,13 +2238,12 @@ bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, int index, bo
     else if (caption && !caption_line) {
         rf::gr::set_color(skin::txt_hint);
         rf::gr::string_aligned(rf::gr::ALIGN_CENTER, d.x + d.w / 2, d.y + (img_h - font_h(font)) / 2,
-                               fitted_caption().c_str(), font);
+                               ui_fit_middle(caption, caption_w, font).c_str(), font);
     }
 
     if (caption_line) {
         rf::gr::set_color(selected || lit ? skin::txt_hi : skin::txt);
-        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, d.x + d.w / 2,
-                               d.y + img_h + (cap_h - font_h(font)) / 2, fitted_caption().c_str(), font);
+        draw_two_line_label(caption ? caption : "", font, caption_w, d.x + d.w / 2, d.y + img_h, cap_h);
     }
 
     if (selected) {
@@ -2126,16 +2262,6 @@ bool skin_picker_tile(UiContext& ctx, const UiRect& r, int bitmap, int index, bo
         const int in = skin_px(ctx, 4.0f);
         frame(d.x + in, d.y + in, d.w - 2 * in, d.h - 2 * in, skin_px(ctx, 1.0f), skin::txt_hi);
     }
-
-    const std::string tag = std::to_string(index);
-    const int tag_w = rf::gr::get_string_size(tag, font).first + skin_px(ctx, 8.0f);
-    const int tag_h = font_h(font) + skin_px(ctx, 2.0f);
-    fill(d.x + d.w - tag_w - skin_px(ctx, 5.0f), d.y + img_h - tag_h - skin_px(ctx, 5.0f), tag_w,
-         tag_h, rf::Color{0, 0, 0, 179});
-    rf::gr::set_color(selected ? skin::txt_hi : skin::txt);
-    rf::gr::string_aligned(rf::gr::ALIGN_CENTER,
-                           d.x + d.w - skin_px(ctx, 5.0f) - tag_w / 2,
-                           d.y + img_h - tag_h - skin_px(ctx, 4.0f), tag.c_str(), font);
     if (!enabled) {
         fill(d.x, d.y, d.w, d.h, rf::Color{0, 0, 0, 150});
     }

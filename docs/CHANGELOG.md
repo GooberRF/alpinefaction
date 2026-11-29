@@ -16,6 +16,36 @@ Version 1.5.1 (Trillium): Not yet released
 - Add `MP level` menu background, which runs a chosen multiplayer level behind the main menu and cycles through its cutscene cameras (Direct3D 11 renderer only)
 - Make the scrollbar of long dropdown lists in the menus draggable
 - Add `Item bobbing` option (`mp_itembob` console command) to make spinning items in multiplayer also bob up and down
+- Add `Master volume` option (`cl_mastervolume` console command) to scale all game audio without changing the balance between sound types
+- Replace the menus' On/Off cyclers with sliding switches
+- Allow rotating the 3D model previews in `Multiplayer > Player` and `Extras > Reference` by dragging them
+- Open the Options character picker in a popup with the 3D preview, view and team toggles from `Multiplayer > Player`
+- Show color options as a single color box that opens the color picker
+- Show up to two lines of option descriptions in menu help strips, shrinking long ones rather than cutting them
+- Rewrite unclear option and menu descriptions
+- Add descriptions to more menu controls
+- Show spray names instead of file names in the spray picker and the `spray` console command
+- Wrap long names onto two lines in character and spray picker tiles
+- Remove index numbers from character and spray picker tiles
+- Add a reset button to each key bindings group
+- Ask before binding a key or mouse button that another action already uses
+- Show the key bindings column captions on each group
+- Remove the duplicate reset button at the end of the key bindings list
+- Name the category on the Options reset button
+- Rename the Options `Revert` button to `Revert all changes`
+- Make server browser auto refresh re-ping the current tab every 30 seconds, with a countdown
+- Show descriptions of every server browser control on hover, shrinking long ones rather than cutting them
+- Remove the selected server's client count from the server browser status line
+- Show `Unfavorite` on the server browser's Favorite button for favorite servers
+- Rename the server browser's `Refresh all` button to `Refresh`
+- Enlarge the server browser's sort arrow
+- Highlight only TC mod servers in the server browser list, not every modded server
+- Highlight menu text fields on hover
+- Make menu filter toggles look clickable
+- Make menu lists scroll three rows per mouse wheel notch
+- Keep the `Host Game` map preview card a constant size while it loads
+- Redraw the `Host Game` edit icon as a pencil
+- Use sentence case for the `Host Game` option labels
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -28,6 +58,11 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix a fatal error when returning to the game in fullscreen on systems that refuse exclusive fullscreen, such as some laptops with switchable graphics (Direct3D 11 renderer only)
 - Fix terrain without calculated lighting getting half the sunlight that `Calculate Lighting` bakes into it, and getting twice the sunlight when drawing lightmaps without textures
 - Fix `Box` `Apply Map` in level editor texture mode taking an excessive amount of time on levels with a lot of geometry
+- Fix player name fields accepting more than 20 characters, and show why typing stops
+- Fix menu text fields hiding the end of the text while typing
+- Fix clicks at the edge of a menu dropdown list selecting the wrong entry
+- Fix menu help text sitting too high in its strip
+- Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
 
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------

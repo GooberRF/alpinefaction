@@ -100,6 +100,8 @@ float menu_screen_scale();
 // Also sets the context's scale.
 MenuFrame menu_frame(UiContext& ctx, float slide);
 int menu_font(bool bold, float ref_px, float scale);
+// The fonts menu_frame gives a screen's panels, for a panel shown outside the frame.
+MenuFonts menu_fonts(float scale);
 MenuLayout menu_layout(const UiContext& ctx);
 // A small slot's height.
 int menu_button_h(const UiContext& ctx);
