@@ -10,6 +10,7 @@
 #include <patch_common/MemUtils.h>
 #include <xlog/xlog.h>
 #include <common/decal_clip.h>
+#include "alpine_spinner.h"
 #include "geometry.h"
 #include "gizmo.h"
 #include "level.h"
@@ -755,14 +756,18 @@ static int split_face(GSolid* solid, GFace* face, int num_splits, bool along_x, 
 static int g_split_count = 1;
 static bool g_split_along_u = true;
 
-static INT_PTR CALLBACK SplitDlgProc(HWND hdlg, UINT msg, WPARAM wParam, LPARAM)
+static INT_PTR CALLBACK SplitDlgProc(HWND hdlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg) {
         case WM_INITDIALOG:
             SetDlgItemInt(hdlg, IDC_SPLIT_AMOUNT, g_split_count, FALSE);
+            alpine_spinner_init_int(hdlg, IDC_SPLIT_AMOUNT, IDC_SPLIT_AMOUNT_SPIN, 1, 1, 999);
             CheckRadioButton(hdlg, IDC_SPLIT_ALONG_U, IDC_SPLIT_ALONG_V,
                              g_split_along_u ? IDC_SPLIT_ALONG_U : IDC_SPLIT_ALONG_V);
             return TRUE;
+        case WM_NOTIFY:
+            if (alpine_spinner_handle_notify(hdlg, lParam)) return TRUE;
+            break;
         case WM_COMMAND:
             if (LOWORD(wParam) == IDOK) {
                 g_split_count = GetDlgItemInt(hdlg, IDC_SPLIT_AMOUNT, nullptr, FALSE);

@@ -16,6 +16,7 @@
 #include <common/terrain/alpine_terrain.h>
 #include <common/utils/string-utils.h>
 #include "alpine_obj.h"
+#include "alpine_spinner.h"
 #include "editor_settings.h"
 #include "graphics/editor_gr.h"
 #include "level.h"
@@ -121,6 +122,7 @@ constexpr const char* camera_aimed_types[] = {
 constexpr int layout_ids[] = {
     IDC_PLACEMENT_COLLAPSE, IDC_PLACEMENT_TABS,         IDC_PLACEMENT_CLASS,  IDC_PLACEMENT_BROWSE,
     IDC_PLACEMENT_PREVIEW,  IDC_PLACEMENT_HEIGHT_LABEL, IDC_PLACEMENT_HEIGHT, IDC_PLACEMENT_HEIGHT_OVERRIDE,
+    IDC_PLACEMENT_HEIGHT_SPIN,
 };
 constexpr std::size_t layout_count = std::size(layout_ids);
 
@@ -986,6 +988,7 @@ void update_height_controls()
     CheckDlgButton(hdlg, IDC_PLACEMENT_HEIGHT_OVERRIDE, s.override_height ? BST_CHECKED : BST_UNCHECKED);
     alpine_dlg_set_float_field(hdlg, IDC_PLACEMENT_HEIGHT, tab_height(g_tab));
     EnableWindow(GetDlgItem(hdlg, IDC_PLACEMENT_HEIGHT), s.override_height);
+    EnableWindow(GetDlgItem(hdlg, IDC_PLACEMENT_HEIGHT_SPIN), s.override_height);
     g_panel.updating = false;
 }
 
@@ -1050,7 +1053,8 @@ int panel_layout(int width)
     r = rect(IDC_PLACEMENT_PREVIEW);
     SetWindowPos(GetDlgItem(p.hwnd, IDC_PLACEMENT_PREVIEW), nullptr, r.left, r.top, r.right - r.left + dx,
                  r.bottom - r.top, flags);
-    for (int id : {IDC_PLACEMENT_HEIGHT_LABEL, IDC_PLACEMENT_HEIGHT, IDC_PLACEMENT_HEIGHT_OVERRIDE}) {
+    for (int id : {IDC_PLACEMENT_HEIGHT_LABEL, IDC_PLACEMENT_HEIGHT, IDC_PLACEMENT_HEIGHT_SPIN,
+                   IDC_PLACEMENT_HEIGHT_OVERRIDE}) {
         r = rect(id);
         SetWindowPos(GetDlgItem(p.hwnd, id), nullptr, r.left, r.top, 0, 0, flags | SWP_NOSIZE);
     }
@@ -1098,7 +1102,7 @@ void show_panel_controls()
     const HWND hdlg = g_panel.hwnd;
     const int content = g_collapsed ? SW_HIDE : SW_SHOW;
     for (int id : {IDC_PLACEMENT_TABS, IDC_PLACEMENT_CLASS, IDC_PLACEMENT_PREVIEW, IDC_PLACEMENT_HEIGHT_LABEL,
-                   IDC_PLACEMENT_HEIGHT, IDC_PLACEMENT_HEIGHT_OVERRIDE}) {
+                   IDC_PLACEMENT_HEIGHT, IDC_PLACEMENT_HEIGHT_SPIN, IDC_PLACEMENT_HEIGHT_OVERRIDE}) {
         ShowWindow(GetDlgItem(hdlg, id), content);
     }
     ShowWindow(GetDlgItem(hdlg, IDC_PLACEMENT_BROWSE), !g_collapsed && g_tab == tab_mesh ? SW_SHOW : SW_HIDE);
@@ -1240,6 +1244,8 @@ void init_panel(HWND hdlg)
     SendMessageA(tabs, TCM_SETCURSEL, g_tab, 0);
     SendDlgItemMessageA(hdlg, IDC_PLACEMENT_CLASS, CB_LIMITTEXT, rfl_mesh_name_max_len, 0);
     SendDlgItemMessageA(hdlg, IDC_PLACEMENT_HEIGHT, EM_SETLIMITTEXT, 16, 0);
+    alpine_spinner_init(hdlg, IDC_PLACEMENT_HEIGHT, IDC_PLACEMENT_HEIGHT_SPIN, 0.1f, -alpine_spinner_unbounded,
+                        alpine_spinner_unbounded, 2);
     update_timer();
 }
 
@@ -1356,6 +1362,7 @@ INT_PTR panel_message(HWND hdlg, UINT msg, WPARAM wparam, LPARAM lparam)
             select_tab(static_cast<int>(SendMessageA(nm->hwndFrom, TCM_GETCURSEL, 0, 0)));
             return TRUE;
         }
+        if (alpine_spinner_handle_notify(hdlg, lparam)) return TRUE;
         break;
     }
     case WM_COMMAND:

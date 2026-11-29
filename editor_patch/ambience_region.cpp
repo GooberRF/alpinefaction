@@ -167,6 +167,11 @@ INT_PTR CALLBACK AmbienceRegionDialogProc(HWND hdlg, UINT msg, WPARAM wp, LPARAM
         alpine_spinner_init(hdlg, IDC_AMBIENCE_HEIGHT, IDC_AMBIENCE_HEIGHT_SPIN, dim_step, dim_min, dim_max, 2);
         alpine_spinner_init(hdlg, IDC_AMBIENCE_DEPTH, IDC_AMBIENCE_DEPTH_SPIN, dim_step, dim_min, dim_max, 2);
         alpine_spinner_init(hdlg, IDC_AMBIENCE_RADIUS, IDC_AMBIENCE_RADIUS_SPIN, dim_step, dim_min, dim_max, 2);
+        alpine_spinner_init(hdlg, IDC_AMBIENCE_VOLUME, IDC_AMBIENCE_VOLUME_SPIN, 0.05f, 0.0f, 1.0f, 2);
+        alpine_spinner_init(hdlg, IDC_AMBIENCE_FADE_DISTANCE, IDC_AMBIENCE_FADE_DISTANCE_SPIN, 0.1f, 0.0f, aar::max_dim,
+                            2);
+        alpine_spinner_init(hdlg, IDC_AMBIENCE_FADE_TIME, IDC_AMBIENCE_FADE_TIME_SPIN, 0.1f, 0.0f, aar::max_fade_time,
+                            2);
 
         CheckDlgButton(hdlg, IDC_AMBIENCE_ALWAYS_SHOW_RANGE, region->always_show_range ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hdlg, IDC_AMBIENCE_INITIALLY_ENABLED, region->initially_enabled ? BST_CHECKED : BST_UNCHECKED);
