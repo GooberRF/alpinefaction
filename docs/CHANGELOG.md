@@ -16,6 +16,9 @@ Version 1.5.1 (Trillium): Not yet released
 - Add `MP level` menu background, which runs a chosen multiplayer level behind the main menu and cycles through its cutscene cameras (Direct3D 11 renderer only)
 - Make the scrollbar of long dropdown lists in the menus draggable
 - Add `Item bobbing` option (`mp_itembob` console command) to make spinning items in multiplayer also bob up and down
+- Add `Scoreboard when dead` option (`ui_scoreboard_on_death` console command) to stop the scoreboard opening automatically while dead
+- Add spinners to more numeric fields in the level editor, including those in `Level Properties` and on the `Mesh`, `Weather Region` and `Ambience Region` object dialogs
+- Add a vclip dropdown to the `Explode` event properties in the level editor, like the one in `Play_Vclip`
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -28,6 +31,13 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix a fatal error when returning to the game in fullscreen on systems that refuse exclusive fullscreen, such as some laptops with switchable graphics (Direct3D 11 renderer only)
 - Fix terrain without calculated lighting getting half the sunlight that `Calculate Lighting` bakes into it, and getting twice the sunlight when drawing lightmaps without textures
 - Fix `Box` `Apply Map` in level editor texture mode taking an excessive amount of time on levels with a lot of geometry
+- Fix particle emitters moved by an `Anchor_Marker` event vanishing or drawing in the wrong room after crossing into another room
+- Fix deleting a mover's brush in the level editor leaving its keyframes behind, invisible but still selectable
+- Fix the level editor's `Select Objects` and `Show/Hide Objects` lists showing and counting each keyframe twice
+- Fix possible level editor crash after importing a group over an existing group of the same name
+- Fix level editor group `Duplicate` failing with a file not found error the first time it is used
+- Fix possible level editor crash when closing the editor
+- Fix number fields in level editor object dialogs lagging behind while dragging their spinners
 
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------
