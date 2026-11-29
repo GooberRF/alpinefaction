@@ -3026,7 +3026,7 @@ void build_reticle_editor_modal(UiContext& ctx, const Fonts& fonts, bool sync_st
             form_draw_sub_header(ctx, rect, entry.header, fonts.body_bold);
         }
         else {
-            do_row(ctx, *entry.row, rect, nullptr, fonts, readout_w, sync_state);
+            do_row(ctx, *entry.row, rect, nullptr, entry.tree, fonts, readout_w, sync_state);
         }
     }
     form_scroll_end(ctx, rows, g_reticle_rows_scrolled_to);
