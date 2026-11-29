@@ -342,6 +342,12 @@ int rule_index(const ListenServerRule& rule)
     return static_cast<int>(&rule - listen_server_rules().data());
 }
 
+// The toggle a sub-option is listed under. A row with an off value stands for its toggle, so it has none.
+const ListenServerRule* sub_option_gate(const ListenServerRule& rule)
+{
+    return rule.enabled_by && !rule.off_value ? listen_server_find_rule(rule.enabled_by) : nullptr;
+}
+
 bool rule_row_enabled(int scope, const ListenServerRule& rule)
 {
     const ListenServerRule* gate = rule.enabled_by ? listen_server_find_rule(rule.enabled_by) : nullptr;
@@ -368,8 +374,11 @@ bool rule_listed(int scope, const ListenServerRule& rule)
 
 bool rule_modified(int scope, const ListenServerRule& rule)
 {
+    const ListenServerSetup& setup = create_game_setup();
     const ListenServerRule* gate = rule.off_value ? listen_server_find_rule(rule.enabled_by) : nullptr;
-    return create_game_setup().own_rule(scope, rule) || (gate && create_game_setup().own_rule(scope, *gate));
+    // A value that matches what a reset gives is not shown as changed.
+    return (setup.own_rule(scope, rule) || (gate && setup.own_rule(scope, *gate)))
+        && setup.effective_rule(scope, rule) != setup.inherited_rule(scope, rule);
 }
 
 const std::vector<MutatorOptionChoice>& rule_choices(const ListenServerRule& rule)
@@ -402,9 +411,10 @@ float rule_number(const ListenServerRuleValue& value)
 template<typename Fn>
 void for_each_shown_rule(int scope, CreateGameRuleFilter shown, bool basic_groups_first, Fn&& fn)
 {
+    // A sub-option is left out while its toggle is off.
     std::vector<const ListenServerRule*> rows;
     for (const ListenServerRule& rule : listen_server_rules()) {
-        if (rule_listed(scope, rule) && shown(rule, scope)) {
+        if (rule_listed(scope, rule) && shown(rule, scope) && rule_row_enabled(scope, rule)) {
             rows.push_back(&rule);
         }
     }
@@ -423,18 +433,28 @@ void for_each_shown_rule(int scope, CreateGameRuleFilter shown, bool basic_group
             }
         }
     }
-    std::ranges::stable_sort(rows, std::less{},
-                             [&](const ListenServerRule* rule) { return std::pair{group_rank(rule), !rule->basic}; });
+    // A sub-option sorts as its toggle, so it stays right under it.
+    std::ranges::stable_sort(rows, std::less{}, [&](const ListenServerRule* rule) {
+        const ListenServerRule* gate = sub_option_gate(*rule);
+        return std::pair{group_rank(rule), !(gate ? gate : rule)->basic};
+    });
     const char* group = nullptr;
-    for (const ListenServerRule* rule : rows) {
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const ListenServerRule* rule = rows[i];
         const bool heading = !group || std::strcmp(group, rule->group) != 0;
         group = rule->group;
-        fn(*rule, heading);
+        FormTree tree = FormTree::None;
+        const ListenServerRule* gate = sub_option_gate(*rule);
+        if (gate && i > 0 && (rows[i - 1] == gate || sub_option_gate(*rows[i - 1]) == gate)) {
+            const bool more = i + 1 < rows.size() && sub_option_gate(*rows[i + 1]) == gate;
+            tree = more ? FormTree::Branch : FormTree::Last;
+        }
+        fn(*rule, heading, tree);
     }
 }
 
 void build_rule_row(UiContext& ctx, FormScroll& scroll, int x, int& y, int scope, const ListenServerRule& rule,
-                    const FormFonts& fonts)
+                    FormTree tree, const FormFonts& fonts)
 {
     const int index = rule_index(rule);
     const int key = (scope + 1) * 1000 + index;
@@ -482,6 +502,7 @@ void build_rule_row(UiContext& ctx, FormScroll& scroll, int x, int& y, int scope
         .modified = rule_modified(scope, rule),
         .reset_id = ui_id("cg_rule_reset", key),
         .desc_id = index,
+        .tree = tree,
     };
     const FormLine line = form_row(ctx, row, fonts);
     if (line.reset) {
@@ -853,15 +874,22 @@ int create_game_bots_limit()
     return std::clamp(create_game_setup().max_players() - 1, 0, k_max_server_bots);
 }
 
+// The options list also follows the picked game type, so it shows what the maps you add will use.
+static bool option_type_in(uint32_t game_type_mask)
+{
+    return mutator_gametype_mask_allows(game_type_mask, static_cast<uint8_t>(g_state.game_type))
+        || create_game_any_type_in(game_type_mask);
+}
+
 bool create_game_rule_in_play(const ListenServerRule& rule)
 {
-    return create_game_any_type_in(rule.game_type_mask);
+    return option_type_in(rule.game_type_mask);
 }
 
 int create_game_rules_height(const UiContext& ctx, int scope, CreateGameRuleFilter shown, bool basic_groups_first)
 {
     int h = 0;
-    for_each_shown_rule(scope, shown, basic_groups_first, [&](const ListenServerRule&, bool heading) {
+    for_each_shown_rule(scope, shown, basic_groups_first, [&](const ListenServerRule&, bool heading, FormTree) {
         h += skin_px(ctx, skin::row_h) + (heading ? ctx.scaled(form_sub_header_h) : 0);
     });
     return h;
@@ -870,15 +898,16 @@ int create_game_rules_height(const UiContext& ctx, int scope, CreateGameRuleFilt
 void create_game_rule_rows(UiContext& ctx, FormScroll& scroll, int x, int& y, int scope, CreateGameRuleFilter shown,
                            const FormFonts& fonts, bool basic_groups_first)
 {
-    for_each_shown_rule(scope, shown, basic_groups_first, [&](const ListenServerRule& rule, bool heading) {
+    const auto row = [&](const ListenServerRule& rule, bool heading, FormTree tree) {
         if (heading) {
             if (const auto rect =
                     form_scroll_row(ctx, scroll, x, y, ctx.scaled(form_sub_header_h), 0, UiFocusKind::Activate)) {
                 form_draw_sub_header(ctx, *rect, rule.group, fonts.body_bold);
             }
         }
-        build_rule_row(ctx, scroll, x, y, scope, rule, fonts);
-    });
+        build_rule_row(ctx, scroll, x, y, scope, rule, tree, fonts);
+    };
+    for_each_shown_rule(scope, shown, basic_groups_first, row);
 }
 
 int create_game_mutators_height(const UiContext& ctx, int scope)
@@ -894,7 +923,7 @@ int create_game_mutators_height(const UiContext& ctx, int scope)
             options.push_back(MutatorEditorOption{option.label.c_str(), option.type, nullptr, false});
         }
         const MutatorEditor editor{
-            .enabled = scope != ListenServerSetup::base_scope || create_game_any_type_in(info.valid_gametype_mask),
+            .enabled = scope != ListenServerSetup::base_scope || option_type_in(info.valid_gametype_mask),
             .options = options,
         };
         h += mutator_editor_height(ctx, editor, mutator_on(scope, info));
@@ -917,7 +946,7 @@ void create_game_mutator_rows(UiContext& ctx, FormScroll& scroll, int x, int& y,
             .key = key,
             .label = info.label.c_str(),
             .desc_id = desc_mutators + static_cast<int>(i),
-            .enabled = scope != ListenServerSetup::base_scope || create_game_any_type_in(info.valid_gametype_mask),
+            .enabled = scope != ListenServerSetup::base_scope || option_type_in(info.valid_gametype_mask),
             .modified = create_game_setup().own_mutator(scope, info.name).has_value(),
             .options = options,
         };
@@ -1235,7 +1264,7 @@ void CreateGameRowsPanel::build_options(UiContext& ctx, FormScroll& scroll, int 
 
     for (const ListenServerRule& rule : listen_server_rules()) {
         if (options_server_rule(rule)) {
-            build_rule_row(ctx, scroll, x, y, ListenServerSetup::base_scope, rule, ff);
+            build_rule_row(ctx, scroll, x, y, ListenServerSetup::base_scope, rule, FormTree::None, ff);
         }
     }
 

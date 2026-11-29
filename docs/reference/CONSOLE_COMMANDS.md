@@ -234,20 +234,21 @@ Colors are hex `RRGGBB` or `RRGGBBAA`, or comma-separated `R,G,B[,A]` values in 
 
 | Command | Arguments | Description |
 | --- | --- | --- |
-| `ui_color_ar_ammo` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the assault rifle ammo digit color override. Ignored if a client-side mod sets it. |
+| `ui_color_ar_ammo` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Assault Rifle ammo digit color override. Ignored if a client-side mod sets it. |
 | `ui_color_console` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the console background color. Default: `274E69C0`. |
 | `ui_color_damage_notify` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the damage notification color override. |
 | `ui_color_location_ping` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the location ping color override. |
 | `ui_color_multi_timer` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the multiplayer timer color override. Ignored if a client-side mod sets it. |
-| `ui_color_precision_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the precision rifle scope color override. Ignored if a client-side mod sets it. |
-| `ui_color_rail_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the rail driver scope color override. Ignored if a client-side mod sets it. |
+| `ui_color_precision_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Precision Rifle scope color override. Ignored if a client-side mod sets it. |
+| `ui_color_rail_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Rail Driver scope color override. Ignored if a client-side mod sets it. |
 | `ui_color_reticle` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the reticle color override. |
 | `ui_color_reticle_locked` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the locked reticle color override (single player). |
-| `ui_color_sniper_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the sniper scope color override. Ignored if a client-side mod sets it. |
+| `ui_color_sniper_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Sniper Rifle scope color override. Ignored if a client-side mod sets it. |
 | `ui_color_team_label` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the teammate world label color override. |
 | `ui_color_thermal` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the thermal (IR) entity color override for the Rail Driver scanner. D3D11 only. |
 | `ui_colorize_custom_reticles` | | Toggles applying reticle color overrides to custom reticles (looks wrong on non-greyscale reticle textures). Default: off. |
 | `ui_scale_damage_notify` | `[scale\|clear]` | Scales damage notification text (0.5-3). Default: 1.0. |
+| `ui_scale_objective_countdown` | `[scale\|clear]` | Scales objective countdown text, such as a dropped bag's return timer (0.5-3). Default: 1.0. |
 | `ui_scale_ping_label` | `[scale\|clear]` | Scales location ping label text (0.5-3). Default: 1.0. |
 | `ui_scale_player_label` | `[scale\|clear]` | Scales player label text (0.5-3). Default: 1.0. |
 | `ui_scale_reticle` (`ui_reticlescale`) | `[scale\|clear]` | Scales the reticle (0-100). Default: 1.0. |

@@ -2207,7 +2207,7 @@ void revert_session(UiContext& ctx)
 bool category_has_resettable_rows(SettingCategory category)
 {
     for (const SettingRow* row : settings_in_category(category)) {
-        if (!(row->flags & SF_READ_ONLY) && !setting_hidden_in_menu(*row) && setting_has_setter(*row)
+        if (!(row->flags & SF_READ_ONLY) && !setting_hidden_by_flags(*row) && setting_has_setter(*row)
             && setting_is_enabled(*row)) {
             return true;
         }

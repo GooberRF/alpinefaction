@@ -66,17 +66,17 @@ ConsoleCommand2 sniper_scope_color_cmd{
     [](std::optional<std::string> color_opt) {
         bool set_opt = handle_hex_color_console_command(
             color_opt,
-            "Sniper scope color override",
+            "Sniper Rifle scope color override",
             "sniper_scope_color",
             g_alpine_game_config.sniper_scope_color_override);
 
         if (set_opt) {
             warn_if_overridden_by_alpine_option(
-                "Sniper scope color override",
+                "Sniper Rifle scope color override",
                 AlpineOptionID::SniperRifleScopeColor);
         }
     },
-    "Set sniper scope color override.",
+    "Set Sniper Rifle scope color override.",
     "ui_color_sniper_scope <RRGGBB|RRGGBBAA|clear>",
 };
 
@@ -85,17 +85,17 @@ ConsoleCommand2 precision_scope_color_cmd{
     [](std::optional<std::string> color_opt) {
         bool set_opt = handle_hex_color_console_command(
             color_opt,
-            "Precision rifle scope color override",
+            "Precision Rifle scope color override",
             "precision_scope_color",
             g_alpine_game_config.precision_scope_color_override);
 
         if (set_opt) {
             warn_if_overridden_by_alpine_option(
-                "Precision rifle scope color override",
+                "Precision Rifle scope color override",
                 AlpineOptionID::PrecisionRifleScopeColor);
         }
     },
-    "Set precision rifle scope color override.",
+    "Set precision Rifle scope color override.",
     "ui_color_precision_scope <RRGGBB|RRGGBBAA|clear>",
 };
 
@@ -104,17 +104,17 @@ ConsoleCommand2 rail_scope_color_cmd{
     [](std::optional<std::string> color_opt) {
         bool set_opt = handle_hex_color_console_command(
             color_opt,
-            "Rail driver scope color override",
+            "Rail Driver scope color override",
             "rail_scope_color",
             g_alpine_game_config.rail_scope_color_override);
 
         if (set_opt) {
             warn_if_overridden_by_alpine_option(
-                "Rail driver scope color override",
+                "Rail Driver scope color override",
                 AlpineOptionID::RailDriverScannerColor);
         }
     },
-    "Set rail driver scope color override.",
+    "Set Rail Driver scope color override.",
     "ui_color_rail_scope <RRGGBB|RRGGBBAA|clear>",
 };
 
@@ -123,17 +123,17 @@ ConsoleCommand2 ar_ammo_color_cmd{
     [](std::optional<std::string> color_opt) {
         bool set_opt = handle_hex_color_console_command(
             color_opt,
-            "Assault rifle ammo digit color override",
+            "Assault Rifle ammo digit color override",
             "ar_ammo_digit_color",
             g_alpine_game_config.ar_ammo_digit_color_override);
 
         if (set_opt) {
             warn_if_overridden_by_alpine_option(
-                "Assault rifle ammo digit color override",
+                "Assault Rifle ammo digit color override",
                 AlpineOptionID::AssaultRifleAmmoColor);
         }
     },
-    "Set assault rifle ammo digit color override.",
+    "Set assault Rifle ammo digit color override.",
     "ui_color_ar_ammo <RRGGBB|RRGGBBAA|clear>",
 };
 

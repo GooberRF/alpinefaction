@@ -11,6 +11,11 @@ void apply_vehicle_effects()
     }
 }
 
+bool tracers_shown()
+{
+    return g_alpine_game_config.vehicle_tracers;
+}
+
 const SettingRow rows[] = {
     {
         .id = "vehicle_driver_third_person",
@@ -94,6 +99,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::vehicle_debris_flames},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_vehicledebrisflames",
+        .sub_option_shown = [] { return g_alpine_game_config.vehicle_debris; },
     },
     {
         .id = "vehicle_tracers",
@@ -119,6 +125,7 @@ const SettingRow rows[] = {
             AGS::min_vehicle_tracer_frequency, AGS::max_vehicle_tracer_frequency},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_vehicletracers_frequency",
+        .sub_option_shown = tracers_shown,
     },
     {
         .id = "vehicle_tracer_length",
@@ -137,6 +144,7 @@ const SettingRow rows[] = {
         .ui_step = 0.5f,
         .ui_decimals = 1,
         .ui_suffix = " m",
+        .sub_option_shown = tracers_shown,
     },
     {
         .id = "vehicle_tracer_color",
@@ -149,6 +157,7 @@ const SettingRow rows[] = {
         .access = AccColor{&AGS::vehicle_tracer_color},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_vehicletracers_color",
+        .sub_option_shown = tracers_shown,
     },
     {
         .id = "vehicle_cam_recenter",

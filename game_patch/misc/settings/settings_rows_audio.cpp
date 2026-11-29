@@ -12,6 +12,16 @@ void apply_sound_enabled()
     set_sound_enabled(g_alpine_game_config.sound_enabled);
 }
 
+bool hit_sounds_shown()
+{
+    return g_alpine_game_config.play_hit_sounds;
+}
+
+bool sound_shown()
+{
+    return g_alpine_game_config.sound_enabled;
+}
+
 const SettingRow rows[] = {
     {
         .id = "sound_enabled",
@@ -44,6 +54,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "effects_volume",
@@ -62,6 +73,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "music_volume",
@@ -80,6 +92,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "messages_volume",
@@ -98,6 +111,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "level_sound_volume",
@@ -118,6 +132,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "play_hit_sounds",
@@ -145,6 +160,7 @@ const SettingRow rows[] = {
         .console_cmd = "cl_hitsounds_min_interval",
         .ui_step = 10.0f,
         .ui_suffix = " ms",
+        .sub_option_shown = hit_sounds_shown,
     },
     {
         .id = "hit_sound_streak_pitch",
@@ -157,6 +173,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::hit_sound_streak_pitch},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_hitsounds_streakpitch",
+        .sub_option_shown = hit_sounds_shown,
     },
     {
         .id = "play_taunt_sounds",

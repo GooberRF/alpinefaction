@@ -164,6 +164,7 @@ const SettingRow rows[] = {
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::discord_join_button},
         .console_cmd = "cl_discord_join_button",
+        .sub_option_shown = [] { return g_alpine_game_config.discord_rich_presence; },
     },
     {
         .id = "autodl_blur_background",

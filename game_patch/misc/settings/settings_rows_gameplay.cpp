@@ -7,6 +7,27 @@ namespace
 const char* const labels_difficulty[] = {"Easy", "Medium", "Hard", "Impossible"};
 const char* const labels_gore[] = {"None", "Low", "Full"};
 
+// Gibs spawn only at full gore.
+bool gibs_shown()
+{
+    return rf::game_get_gore_level() >= 2;
+}
+
+bool fpgun_shown()
+{
+    return !rf::local_player || rf::local_player->settings.render_fpgun;
+}
+
+bool autoswitch_shown()
+{
+    return !rf::local_player || rf::local_player->settings.autoswitch_weapons;
+}
+
+bool shell_casings_shown()
+{
+    return g_alpine_game_config.shell_casings;
+}
+
 const SettingRow rows[] = {
     {
         .id = "difficulty",
@@ -22,6 +43,22 @@ const SettingRow rows[] = {
         ENUM_LABELS(labels_difficulty),
         .console_cmd = "sp_difficulty",
         .default_str = "1",
+    },
+    {
+        .id = "horz_fov",
+        .key = "HorizontalFOV",
+        .label = "Field of view",
+        .tooltip = "Horizontal field of view. Auto scales to your aspect ratio.",
+        .category = Cat::Gameplay,
+        .subcategory = "View",
+        .widget = Wid::Slider,
+        .access = AccFloat{&AGS::horz_fov, &AGS::set_horz_fov},
+        .console_cmd = "r_fov",
+        .ui_min = AGS::min_fov,
+        .ui_max = AGS::max_fov,
+        .ui_step = 5.0f,
+        .ui_decimals = 0,
+        .ui_zero_label = "Auto",
     },
     {
         .id = "render_fpgun",
@@ -49,22 +86,7 @@ const SettingRow rows[] = {
         .ui_max = 1.5f,
         .ui_step = 0.05f,
         .ui_decimals = 2,
-    },
-    {
-        .id = "horz_fov",
-        .key = "HorizontalFOV",
-        .label = "Field of view",
-        .tooltip = "Horizontal field of view. Auto scales to your aspect ratio; reset the row to return to it.",
-        .category = Cat::Gameplay,
-        .subcategory = "View",
-        .widget = Wid::Slider,
-        .access = AccFloat{&AGS::horz_fov, &AGS::set_horz_fov},
-        .console_cmd = "r_fov",
-        .ui_min = AGS::min_fov,
-        .ui_max = AGS::max_fov,
-        .ui_step = 5.0f,
-        .ui_decimals = 0,
-        .ui_zero_label = "Auto",
+        .sub_option_shown = fpgun_shown,
     },
     {
         .id = "weapon_sway",
@@ -76,6 +98,7 @@ const SettingRow rows[] = {
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::weapon_sway},
         .console_cmd = "cl_weaponsway",
+        .sub_option_shown = fpgun_shown,
     },
     {
         .id = "legacy_bob",
@@ -88,6 +111,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::legacy_bob},
         .flags = SF_ADVANCED,
         .console_cmd = "cl_legacy_bob",
+        .sub_option_shown = fpgun_shown,
     },
     {
         .id = "weapon_shake",
@@ -127,6 +151,33 @@ const SettingRow rows[] = {
         .default_str = "1",
     },
     {
+        .id = "suppress_autoswitch_fire_wait",
+        .key = "AutoswitchFireWait",
+        .label = "Autoswitch delay",
+        .tooltip = "Time after firing before autoswitch may happen, in milliseconds.",
+        .category = Cat::Gameplay,
+        .subcategory = "Autoswitch",
+        .widget = Wid::Stepper,
+        .access = AccInt{&AGS::suppress_autoswitch_fire_wait, &AGS::set_suppress_autoswitch_fire_wait,
+            AGS::min_suppress_autoswitch_fire_wait, AGS::max_suppress_autoswitch_fire_wait},
+        .console_cmd = "cl_autoswitchfirewait",
+        .ui_step = 50.0f,
+        .ui_suffix = " ms",
+        .sub_option_shown = autoswitch_shown,
+    },
+    {
+        .id = "suppress_autoswitch_alias",
+        .key = "SuppressAutoswitchBindAlias",
+        .label = "Block autoswitch key",
+        .tooltip = "Hold this action's key to prevent automatic weapon switching.",
+        .category = Cat::Gameplay,
+        .subcategory = "Autoswitch",
+        .widget = Wid::Enum,
+        .access = AccInt{&AGS::suppress_autoswitch_alias, nullptr, -1, 127},
+        .flags = SF_ACTION_CHOICE,
+        .sub_option_shown = autoswitch_shown,
+    },
+    {
         .id = "autoswitch_explosives",
         .key = "NeverAutoswitchExplosives",
         .label = "Autoswitch to explosives",
@@ -161,31 +212,6 @@ const SettingRow rows[] = {
         .console_cmd = "cl_autoswitchempty",
     },
     {
-        .id = "suppress_autoswitch_fire_wait",
-        .key = "AutoswitchFireWait",
-        .label = "Autoswitch delay",
-        .tooltip = "Time after firing before autoswitch may happen, in milliseconds.",
-        .category = Cat::Gameplay,
-        .subcategory = "Autoswitch",
-        .widget = Wid::Stepper,
-        .access = AccInt{&AGS::suppress_autoswitch_fire_wait, &AGS::set_suppress_autoswitch_fire_wait,
-            AGS::min_suppress_autoswitch_fire_wait, AGS::max_suppress_autoswitch_fire_wait},
-        .console_cmd = "cl_autoswitchfirewait",
-        .ui_step = 50.0f,
-        .ui_suffix = " ms",
-    },
-    {
-        .id = "suppress_autoswitch_alias",
-        .key = "SuppressAutoswitchBindAlias",
-        .label = "Block autoswitch key",
-        .tooltip = "Hold this action's key to prevent automatic weapon switching.",
-        .category = Cat::Gameplay,
-        .subcategory = "Autoswitch",
-        .widget = Wid::Enum,
-        .access = AccInt{&AGS::suppress_autoswitch_alias, nullptr, -1, 127},
-        .flags = SF_ACTION_CHOICE,
-    },
-    {
         .id = "gore_level",
         .key = "GoreLevel",
         .label = "Gore level",
@@ -211,6 +237,7 @@ const SettingRow rows[] = {
             AGS::min_gib_chunk_count, AGS::max_gib_chunk_count},
         .flags = SF_ADVANCED,
         .console_cmd = "cl_gibchunks",
+        .sub_option_shown = gibs_shown,
     },
     {
         .id = "gib_velocity_scale",
@@ -228,6 +255,7 @@ const SettingRow rows[] = {
         .ui_max = 100.0f,
         .ui_step = 1.0f,
         .ui_decimals = 0,
+        .sub_option_shown = gibs_shown,
     },
     {
         .id = "gib_lifetime_ms",
@@ -243,6 +271,7 @@ const SettingRow rows[] = {
         .console_cmd = "cl_giblifetimems",
         .ui_step = 250.0f,
         .ui_suffix = " ms",
+        .sub_option_shown = gibs_shown,
     },
     {
         .id = "gib_flames",
@@ -254,6 +283,7 @@ const SettingRow rows[] = {
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::gib_flames},
         .console_cmd = "cl_gibflames",
+        .sub_option_shown = gibs_shown,
     },
     {
         .id = "ragdolls",
@@ -278,6 +308,7 @@ const SettingRow rows[] = {
             AGS::min_ragdolls_max, AGS::max_ragdolls_max},
         .flags = SF_ADVANCED,
         .console_cmd = "cl_ragdolls_max",
+        .sub_option_shown = [] { return g_alpine_game_config.ragdolls; },
     },
     {
         .id = "show_enemy_bullets",
@@ -325,6 +356,7 @@ const SettingRow rows[] = {
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::shell_casings_collide},
         .console_cmd = "cl_shellcollide",
+        .sub_option_shown = shell_casings_shown,
     },
     {
         .id = "shell_casing_lifetime_ms",
@@ -339,6 +371,7 @@ const SettingRow rows[] = {
         .console_cmd = "cl_shelllifetime",
         .ui_step = 500.0f,
         .ui_suffix = " ms",
+        .sub_option_shown = shell_casings_shown,
     },
     {
         .id = "ejected_magazines",

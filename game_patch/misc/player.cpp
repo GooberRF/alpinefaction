@@ -467,7 +467,7 @@ ConsoleCommand2 swap_assault_rifle_controls_cmd{
     "cl_swaparcontrols",
     []() {
         setting_console_set("swap_ar_controls", "toggle");
-        rf::console::print("Swap assault rifle controls: {}", g_alpine_game_config.swap_ar_controls ? "enabled" : "disabled");
+        rf::console::print("Swap Assault Rifle controls: {}", g_alpine_game_config.swap_ar_controls ? "enabled" : "disabled");
     },
     "Swap Assault Rifle controls",
 };
@@ -476,18 +476,18 @@ ConsoleCommand2 swap_grenade_controls_cmd{
     "cl_swapgrenadecontrols",
     []() {
         setting_console_set("swap_gn_controls", "toggle");
-        rf::console::print("Swap grenade controls: {}", g_alpine_game_config.swap_gn_controls ? "enabled" : "disabled"); 
+        rf::console::print("Swap Grenade controls: {}", g_alpine_game_config.swap_gn_controls ? "enabled" : "disabled"); 
     },
-    "Swap grenade controls",
+    "Swap Grenade controls",
 };
 
 ConsoleCommand2 swap_shotgun_controls_cmd{
     "cl_swapsgcontrols",
     []() {
         setting_console_set("swap_sg_controls", "toggle");
-        rf::console::print("Swap shotgun controls: {}", g_alpine_game_config.swap_sg_controls ? "enabled" : "disabled"); 
+        rf::console::print("Swap Shotgun controls: {}", g_alpine_game_config.swap_sg_controls ? "enabled" : "disabled"); 
     },
-    "Swap shotgun controls",
+    "Swap Shotgun controls",
 };
 
 ConsoleCommand2 mp_join_beep_cmd{
