@@ -243,6 +243,52 @@ void ui_draw_wrapped(const UiContext& ctx, const UiRect& r, std::string_view tex
     }
 }
 
+std::vector<std::string> ui_split_paragraphs(std::string_view text)
+{
+    std::vector<std::string> paragraphs;
+    std::string current;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        const std::string_view line = trim(text.substr(0, end));
+        text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+        if (line.empty()) {
+            if (!current.empty()) {
+                paragraphs.push_back(std::move(current));
+                current.clear();
+            }
+            continue;
+        }
+        if (!current.empty()) {
+            current += ' ';
+        }
+        current += line;
+    }
+    if (!current.empty()) {
+        paragraphs.push_back(std::move(current));
+    }
+    return paragraphs;
+}
+
+void ui_draw_text_lines(const UiContext& ctx, const std::vector<UiTextLine>& lines, int x, int y, const UiRect& view,
+                        int rule_h)
+{
+    for (const UiTextLine& line : lines) {
+        const int line_y = y + line.y;
+        const int line_h = line.rule ? rule_h : rf::gr::get_font_height(line.font);
+        if (line_y > view.y + view.h || line_y + line_h < view.y) {
+            continue;
+        }
+        const UiRect d = ui_draw_rect(ctx, UiRect{x + line.x, line_y, line.w, 0});
+        rf::gr::set_color(line.color);
+        if (line.rule) {
+            rf::gr::rect(d.x, d.y, d.w, rule_h);
+        }
+        else {
+            rf::gr::string_aligned(line.align, d.x, d.y, line.text.c_str(), line.font);
+        }
+    }
+}
+
 int ui_line_block_height(const std::vector<std::string>& lines, int max_w, int font, int line_h, int max_h)
 {
     const int max_lines = std::max(1, max_h / line_h);

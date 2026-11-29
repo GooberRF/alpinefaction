@@ -389,11 +389,11 @@ void draw_path_strip(const UiContext& ctx, std::span<const std::string> path, co
     }
 }
 
-// A column label breaks at its spaces, so its widest word is what has to fit.
+// A column label breaks at its spaces and line breaks, so its widest word is what has to fit.
 void note_widest_word(std::string_view text, int font, std::string_view& widest, int& widest_w)
 {
     while (!text.empty()) {
-        const std::size_t end = text.find(' ');
+        const std::size_t end = text.find_first_of(" \n");
         const std::string_view word = text.substr(0, end);
         const int w = rf::gr::get_string_size(word, font).first;
         if (w > widest_w) {

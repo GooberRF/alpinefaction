@@ -2,10 +2,8 @@
 #include <array>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
-#include <common/utils/string-utils.h>
 #include "reference_menu.h"
 #include "column_menu.h"
 #include "menu_shell.h"
@@ -89,44 +87,6 @@ void select_row(int row)
 // Detail pane
 // ---------------------------------------------------------------------------
 
-// A description is plain text: a blank line starts a paragraph, a single line break is a space.
-std::vector<std::string> split_paragraphs(std::string_view text)
-{
-    std::vector<std::string> paragraphs;
-    std::string current;
-    while (!text.empty()) {
-        const std::size_t end = text.find('\n');
-        const std::string_view line = trim(text.substr(0, end));
-        text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
-        if (line.empty()) {
-            if (!current.empty()) {
-                paragraphs.push_back(std::move(current));
-                current.clear();
-            }
-            continue;
-        }
-        if (!current.empty()) {
-            current += ' ';
-        }
-        current += line;
-    }
-    if (!current.empty()) {
-        paragraphs.push_back(std::move(current));
-    }
-    return paragraphs;
-}
-
-struct DetailLine
-{
-    std::string text;
-    int x = 0;
-    int y = 0;
-    int font = 0;
-    rf::Color color{};
-    bool rule = false; // a divider `x`..`x + w`, drawn instead of text
-    int w = 0;
-};
-
 // The scrolling half of the pane, relative to its top-left. Wrapping every word is too slow to redo
 // twice a frame, so it is kept until the entry, the width or the fonts change.
 struct DetailLayout
@@ -134,7 +94,7 @@ struct DetailLayout
     const ReferenceEntry* entry = nullptr;
     int width = 0;
     int body_font = -1;
-    std::vector<DetailLine> lines;
+    std::vector<UiTextLine> lines;
     int height = 0;
 };
 DetailLayout g_detail_layout;
@@ -148,7 +108,7 @@ const DetailLayout& layout_detail(const UiContext& ctx, const ReferenceEntry& en
     lay = DetailLayout{&entry, w, fonts.body, {}, 0};
     const auto s = [&](float v) { return skin_px(ctx, v); };
     const auto push = [&](std::string text, int x, int y, int font, rf::Color color) {
-        lay.lines.push_back(DetailLine{std::move(text), x, y, font, color});
+        lay.lines.push_back(UiTextLine{std::move(text), x, y, font, color});
     };
     const int body_h = rf::gr::get_font_height(fonts.body);
     const int caption_h = rf::gr::get_font_height(fonts.caption);
@@ -211,10 +171,10 @@ const DetailLayout& layout_detail(const UiContext& ctx, const ReferenceEntry& en
         y += static_cast<int>(rows) * body_h + row_gap;
     }
 
-    const std::vector<std::string> paragraphs = split_paragraphs(entry.description);
+    const std::vector<std::string> paragraphs = ui_split_paragraphs(entry.description);
     if (!paragraphs.empty()) {
         y += s(12.0f);
-        lay.lines.push_back(DetailLine{{}, 0, y, 0, skin::border_dim, true, w});
+        lay.lines.push_back(UiTextLine{{}, 0, y, 0, skin::border_dim, true, w});
         y += s(16.0f);
     }
     for (std::size_t p = 0; p < paragraphs.size(); ++p) {
@@ -281,21 +241,7 @@ void build_detail(UiContext& ctx, const UiRect& pane, const Fonts& fonts)
     const UiId id = ui_id("reference_detail");
     UiScrollRegion region = ui_scroll_begin(ctx, view, lay.height, g_detail_scroll, line_step * 2, id, true);
     if (ctx.draw) {
-        for (const DetailLine& line : lay.lines) {
-            const int y = region.start_y() + line.y;
-            const int line_h = line.rule ? 1 : rf::gr::get_font_height(line.font);
-            if (y > view.y + view.h || y + line_h < view.y) {
-                continue;
-            }
-            const UiRect d = ui_draw_rect(ctx, UiRect{text_x + line.x, y, line.w, 0});
-            rf::gr::set_color(line.color);
-            if (line.rule) {
-                rf::gr::rect(d.x, d.y, d.w, std::max(1, s(1.0f)));
-            }
-            else {
-                rf::gr::string(d.x, d.y, line.text.c_str(), line.font);
-            }
-        }
+        ui_draw_text_lines(ctx, lay.lines, text_x, region.start_y(), view, std::max(1, s(1.0f)));
     }
     ui_scroll_end(ctx, region);
     if (ctx.draw) {
