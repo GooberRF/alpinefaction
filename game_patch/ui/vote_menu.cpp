@@ -52,8 +52,9 @@ constexpr int desc_extend_manual = 1005;
 constexpr int desc_preserve = 1006;
 constexpr int desc_current_mutators = 1007;
 constexpr int desc_base_mutators = 1008;
+constexpr int desc_save = 1009;
 // Plus the rotation action's index; kept last.
-constexpr int desc_rotation_actions = 1009;
+constexpr int desc_rotation_actions = 1010;
 
 // The tabs, SAVED and BACK: more than the large buttons hold.
 static_assert(vote_form_max_tabs + 2 <= menu_panel_slots);
@@ -122,14 +123,13 @@ const char* row_description(int id, const VoteOptionsData* options, const char* 
         case desc_team_size:
             return "Players on each team of the match.";
         case desc_gametype:
-            return "The game type the vote runs under. It follows the picked level until you change it; the reset "
-                   "icon puts it back.";
+            return "The vote's game type. Follows the picked level until you change it; the reset icon restores it.";
         case desc_filter:
             return options && options->gametype_prefix_restricted
                 ? "This server only accepts levels made for the game type, so only those are listed."
                 : "List only the levels made for the chosen game type.";
         case desc_manual:
-            return "Vote for a level by its file name, for one the list does not show.";
+            return "Vote for a level not in the list by its file name.";
         case desc_level_name:
             return "The file name of the level to vote for.";
         case desc_extend_manual: {
@@ -139,11 +139,13 @@ const char* row_description(int id, const VoteOptionsData* options, const char* 
             return text.c_str();
         }
         case desc_preserve:
-            return "Keep the game type and mutators the session runs now.";
+            return "Keep the current game type and mutators.";
         case desc_current_mutators:
-            return "Back to the mutators the session runs now. The list follows them again until you change it.";
+            return "Reset to the current mutators. The list follows them until you change it.";
         case desc_base_mutators:
             return "The mutators of the server's base rules.";
+        case desc_save:
+            return "Save this vote to call again from SAVED.";
         default:
             break;
     }
@@ -165,6 +167,7 @@ struct FooterButton
 {
     const char* label;
     bool enabled;
+    int desc = -1;
 };
 
 // Returns the button pressed, -1 for none.
@@ -176,8 +179,11 @@ int build_footer(UiContext& ctx, const UiRect& line, std::span<const FooterButto
         const FooterButton& button = buttons[i];
         const int w = skin_button_width(ctx, button.label, fonts.column, 150.0f);
         const UiRect r{x - w, line.y, w, line.h};
-        if (skin_button(ctx, r, button.label, fonts.column, SkinButton::Secondary, button.enabled,
-                        ui_id("vote_footer", i))
+        const UiId id = ui_id("vote_footer", i);
+        if (button.desc >= 0) {
+            ui_describe(ctx, r, id, button.desc);
+        }
+        if (skin_button(ctx, r, button.label, fonts.column, SkinButton::Secondary, button.enabled, id)
             && button.enabled) {
             pressed = i;
         }
@@ -218,7 +224,7 @@ void build_vote_footer(UiContext& ctx, const UiRect& line, const VoteOptionsData
     std::vector<FooterButton> buttons;
     const bool savable = saved_vote_type_is_savable(type);
     if (savable) {
-        buttons.push_back({"SAVE", vote_form_can_save(options)});
+        buttons.push_back({"SAVE", vote_form_can_save(options), desc_save});
     }
     buttons.push_back({"CANCEL VOTE", vote_form_can_cancel()});
     buttons.push_back({"CALL VOTE", vote_form_can_call(options)});
@@ -289,14 +295,6 @@ void center_row(float& scroll, int row, int row_h, const UiRect& well, const UiC
 
 // ─── Level and Match ───
 
-// Shows `desc` in the strip while the cursor is on `r` or the keyboard on `id`.
-void describe(UiContext& ctx, const UiRect& r, UiId id, int desc)
-{
-    if (!ctx.draw && (ui_hover(ctx, r) || (ctx.focus_visible() && ctx.focus_id() == id))) {
-        ctx.description().hover(desc);
-    }
-}
-
 std::string level_filter_label(bool on, uint8_t gametype)
 {
     if (on && gametype >= rf::NG_TYPE_UNK) {
@@ -325,7 +323,7 @@ void build_level_search(UiContext& ctx, const UiRect& line, const VoteOptionsDat
     const UiRect filter{line.x + line.w - filter_w, line.y, filter_w, line.h};
     const bool forced = options.gametype_prefix_restricted;
     const bool on = vote_form_gametype_filter_active(options);
-    describe(ctx, filter, id, desc_filter);
+    ui_describe(ctx, filter, id, desc_filter);
     const std::string label = level_filter_label(on, gametype);
     if (skin_cycler(ctx, filter, label.c_str(), fonts.body, !forced, id, ui_hover(ctx, filter)) != 0) {
         vote_form_set_gametype_filter(!on);
@@ -340,13 +338,13 @@ void build_manual_level(UiContext& ctx, const UiRect& box, const UiRect& field, 
     const char* label = "Enter level name manually";
     const UiId box_id = ui_id("vote_manual");
     const UiRect lamp{box.x, box.y, std::min(box.w, skin_lamp_toggle_width(ctx, label, fonts.body)), box.h};
-    describe(ctx, lamp, box_id, desc_manual);
+    ui_describe(ctx, lamp, box_id, desc_manual);
     if (skin_lamp_toggle(ctx, lamp, label, form.manual_level, fonts.body, box_id)) {
         form.manual_level = !form.manual_level;
     }
 
     const UiId field_id = ui_id("vote_level_name");
-    describe(ctx, field, field_id, desc_level_name);
+    ui_describe(ctx, field, field_id, desc_level_name);
     skin_field(ctx, field, field_id, form.manual_level_name, 31, ui_char_filter_filename, "Level file name", fonts.body,
                form.manual_level);
 }
@@ -468,14 +466,8 @@ void build_mutators_header(UiContext& ctx, FormScroll& scroll, int x, int& y, co
     const int base_w = skin_button_width(ctx, "BASE", fonts.caption, 90.0f);
     const UiRect current{rect->x + rect->w - ctx.scaled(form_row_inset) - current_w, by, current_w, h};
     const UiRect base{current.x - ctx.scaled(12.0f) - base_w, by, base_w, h};
-    if (!ctx.draw) {
-        if (ui_hover(ctx, current)) {
-            ctx.description().hover(desc_current_mutators);
-        }
-        else if (ui_hover(ctx, base)) {
-            ctx.description().hover(desc_base_mutators);
-        }
-    }
+    ui_describe(ctx, current, current_id, desc_current_mutators);
+    ui_describe(ctx, base, base_id, desc_base_mutators);
     if (skin_button(ctx, base, "BASE", fonts.caption, SkinButton::Secondary, base_known, base_id) && base_known) {
         vote_form_use_base_mutators(options);
         ui_play_click();
@@ -643,7 +635,7 @@ void build_rotation_tab(UiContext& ctx, const MenuPanel& panel, const VoteOption
             return;
         }
         const SkinListRow r = skin_list_row(ctx, row.rect, row.index == form.rotation_index, row.id);
-        describe(ctx, row.rect, row.id, desc_rotation_actions + row.index);
+        ui_describe(ctx, row.rect, row.id, desc_rotation_actions + row.index);
         if (ctx.draw) {
             draw_row_text(ctx, r, tab.types[row.index]->label, 0, r.lit ? skin::txt_hi : skin::txt, fonts.body);
         }
@@ -659,7 +651,7 @@ void build_rotation_tab(UiContext& ctx, const MenuPanel& panel, const VoteOption
         const UiId id = ui_id("vote_rotation_preserve");
         const UiRect lamp{x, well.y + well.h + ctx.scaled(12.0f), skin_lamp_toggle_width(ctx, label, fonts.body),
                           skin_px(ctx, skin::widget_h)};
-        describe(ctx, lamp, id, desc_preserve);
+        ui_describe(ctx, lamp, id, desc_preserve);
         if (skin_lamp_toggle(ctx, lamp, label, form.rotation_preserve, fonts.body, id)) {
             form.rotation_preserve = !form.rotation_preserve;
         }
@@ -722,7 +714,7 @@ void build_extend_tab(UiContext& ctx, const MenuPanel& panel, const VoteOptionsD
     const char* label = "Enter minutes manually";
     const UiId box_id = ui_id("vote_extend_manual");
     const UiRect lamp{x, box_y, std::min(list_w, skin_lamp_toggle_width(ctx, label, fonts.body)), field_h};
-    describe(ctx, lamp, box_id, desc_extend_manual);
+    ui_describe(ctx, lamp, box_id, desc_extend_manual);
     if (skin_lamp_toggle(ctx, lamp, label, form.extend_manual, fonts.body, box_id)) {
         form.extend_manual = !form.extend_manual;
         // Back on the list, a typed length it does not show would be voted for with no row picked.
@@ -733,7 +725,7 @@ void build_extend_tab(UiContext& ctx, const MenuPanel& panel, const VoteOptionsD
     }
     const UiId field_id = ui_id("vote_extend_minutes");
     const UiRect field{x, box_y + field_h + ctx.scaled(8.0f), list_w, field_h};
-    describe(ctx, field, field_id, desc_extend_manual);
+    ui_describe(ctx, field, field_id, desc_extend_manual);
     // Out of typing, the box shows the length the vote sends: a typed 0 or 99 clamped, an emptied box the last one.
     if (!ctx.draw && ctx.focused_text_id() != field_id) {
         form.extend_text = std::to_string(form.extend_minutes);

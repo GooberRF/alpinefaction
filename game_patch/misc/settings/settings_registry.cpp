@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 #include <xlog/xlog.h>
 #include <common/utils/string-utils.h>
 #include "settings_rows.h"
@@ -18,6 +19,7 @@
 #include "../../rf/multi.h"
 #include "../../rf/player/player.h"
 #include "../../ui/menu_scene.h"
+#include "../../ui/ui_kit.h"
 
 namespace
 {
@@ -647,18 +649,24 @@ void setting_reset_to_default(const SettingRow& row)
 
 bool setting_hidden_in_menu(const SettingRow& row)
 {
-    return (row.flags & SF_HIDDEN) || ((row.flags & SF_ADVANCED) && !g_alpine_game_config.show_advanced_settings);
+    return (row.flags & SF_HIDDEN) || ((row.flags & SF_ADVANCED) && !g_alpine_game_config.show_advanced_settings)
+        || (row.sub_option_shown && !row.sub_option_shown());
 }
 
 void settings_reset_category(SettingCategory category)
 {
+    // Picked before any reset, which could hide a row that depends on an earlier one.
+    std::vector<const SettingRow*> rows;
     for (const auto& row : settings_registry_all()) {
         // Only what the user can see and change: a hidden row would be reset where nobody can see
         // it, and a disabled one would bypass its own gate.
         if (row.category == category && !(row.flags & SF_READ_ONLY) && !setting_hidden_in_menu(row)
             && setting_is_enabled(row)) {
-            setting_reset_to_default(row);
+            rows.push_back(&row);
         }
+    }
+    for (const SettingRow* row : rows) {
+        setting_reset_to_default(*row);
     }
 }
 
@@ -689,7 +697,8 @@ const char* player_name_warning(const std::string& text)
         return "Enter a name";
     }
     if (clean.size() > player_name_max_len) {
-        return "20 characters maximum";
+        static const std::string too_long = ui_text_limit_hint(player_name_max_len);
+        return too_long.c_str();
     }
     return nullptr;
 }

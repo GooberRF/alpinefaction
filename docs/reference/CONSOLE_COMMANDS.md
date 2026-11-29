@@ -121,6 +121,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_showenemybullets` | | Toggles enemy bullet impact effects. Default: on. |
 | `cl_weaponsway` | | Toggles first person weapon aim sway. Default: off. |
 | `cl_weapshake` | | Toggles disabling camera shake from weapon fire. In multiplayer, only applies if the server allows it. Default: off (shake enabled). |
+| `mp_itembob` | | Toggles spinning items also bobbing up and down in multiplayer (visual only). Default: off. |
 | `mp_ricochet` | | Toggles bullet ricochets in multiplayer (visual only, no damage). Default: off. |
 
 ## Audio
@@ -133,6 +134,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_hitsounds_streakpitch` | | Toggles hit sounds rising in pitch with consecutive hits. Default: on. |
 | `cl_painsounds` | | Toggles pain sounds. Default: on. |
 | `levelsounds` | `[volume]` | Sets the volume scale of level sounds (0.0-1.0). Default: 1.0. |
+| `cl_mastervolume` | `[volume]` | Sets the master volume of all game audio (0.0-1.0). Default: 1.0. |
 | `mp_join_beep` | | Toggles a beep when a player joins while the game window is out of focus. Default: off. |
 | `mp_taunts` | | Toggles voice lines for taunts used by players in multiplayer. Default: on. |
 | `sound` | `[bool]` | Stock RF command. Toggles sound. |
@@ -168,7 +170,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_columnsegments` | `[segments]` | Sets the number of segments of control point light columns (3-256). Default: 8. |
 | `cl_dominationmsgs` | | Toggles dominating and revenge server messages in chat. Default: on. |
 | `cl_hud` | `[bool]` | Shows or hides the HUD. Not saved. |
-| `cl_hudelement` | `[element\|all] [bool]` | Shows or hides one HUD element (`health`, `ammo`, `reticle`, `powerups`, `gauges`, `names`, `killfeed`, `chat`, `timer`, `scores`, `messages`, `minimap`) for this session; an element alone toggles it, `all` alone shows all, no arguments lists them. Not saved. |
+| `cl_hudelement` | `[element\|all] [bool]` | Shows or hides one HUD element (`health`, `ammo`, `reticle`, `powerups`, `gauges`, `names`, `nameplate`, `killfeed`, `chat`, `timer`, `scores`, `messages`, `minimap`) for this session; an element alone toggles it, `all` alone shows all, no arguments lists them. Not saved. |
 | `cl_locationpings` | | Toggles location pinging (team game types and RUN only). Default: on. |
 | `cl_minimap` | `[bool]` | Shows the multiplayer minimap on levels that provide one. Default: on. |
 | `cl_minimap_labels` | `[bool]` | Shows control point names on the minimap. Default: on. |
@@ -206,13 +208,14 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `ui_fpsavg` | `[milliseconds]` | Sets the FPS counter averaging window (0-60000 ms, 0 = update every frame). Default: 100. |
 | `ui_gamefeed` | | Toggles showing game event messages in a separate feed instead of chat. Default: off. |
 | `ui_gametype_help` | | Toggles the game type help notification shown when spawning on a server. Default: on. |
-| `ui_menu_background` | `[0-1]` | Sets what the menus show behind them: `0` the Mars backdrop, `1` a live level. Outside a game that is a level running live, chosen by `af_main_menu.toml` (the Mars backdrop when that level cannot be loaded); in a game it is the game itself, frozen in single player (the Mars backdrop while the view is underwater or no level is loaded). D3D11 only. Default: 1. |
+| `ui_menu_background` | `[0-2]` | Sets what the menus show behind them: `0` the Mars backdrop, `1` a live level, `2` an MP level. Outside a game that is a level running live: with `1` chosen by `af_main_menu.toml`, with `2` the multiplayer level chosen in Options > Interface, seen through its cutscene cameras, or from its origin when it has none (the Mars backdrop when that level cannot be loaded); in a game it is the game itself, frozen in single player (the Mars backdrop while the view is underwater or no level is loaded). D3D11 only. Default: 1. |
 | `ui_minisb_dm` | | Toggles the mini scoreboard in Deathmatch. Default: on. |
 | `ui_playernames` | | Toggles names of targeted players. Default: on. |
 | `ui_realarmor` | | Toggles showing armor as real values (1:1 with effective health) instead of classic (2:1). Default: off. |
 | `ui_runtimer` | | Toggles the RUN game type timer. Default: on. |
 | `ui_scoreboard_cursor` | | Toggles the scoreboard cursor, used to hover over players and scroll the player list. Default: on. |
 | `ui_scoreboard_cursor_hint` | | Toggles the scoreboard cursor hint text. Default: on. |
+| `ui_scoreboard_on_death` | | Toggles showing the scoreboard while dead. Default: on. |
 | `ui_scoreboard_simplesplit` | | Toggles whether each scoreboard group is shown individually. Default: on. |
 | `ui_scoreboard_split_bots` | | Toggles grouping bots separately on the scoreboard. Default: off. |
 | `ui_scoreboard_split_browsers` | | Toggles grouping browsers separately on the scoreboard. Default: on. |
@@ -277,7 +280,7 @@ Colors are hex `RRGGBB` or `RRGGBBAA`, or comma-separated `R,G,B[,A]` values in 
 | Command | Arguments | Description |
 | --- | --- | --- |
 | `cl_confirm_server_switch` | `[bool]` | Asks before leaving a game to join another server from the server browser or with `connect`. A listen server host is always asked, since leaving ends the game for everyone. Default: on. |
-| `cl_server_browser_auto_refresh` | `[bool]` | Re-queries the server whose details the server browser shows, and re-pings the list when the browser is reopened. Off, server data only changes on Refresh All, Get Servers, a tab switch, Add Server (which pings the server it adds), or a reopen after the browser was closed mid-refresh; the details card still asks a server for its players once as it comes up. Default: on. |
+| `cl_server_browser_auto_refresh` | `[bool]` | Re-pings the server browser's current tab when it opens and every 30 seconds while it is idle (never asking the master server), with a countdown, and keeps re-querying the server whose details are shown. Off, server data only changes on Refresh, Get Servers, a tab switch, Add Server (which pings the server it adds), or a reopen after the browser was closed mid-refresh; the details card still asks a server for its players once as it comes up. Default: on. |
 | `cl_server_browser_details` | `[bool]` | Shows a card with a server's details and players when hovering over or selecting it in the server browser. Default: on. |
 | `cl_sprays` | | Toggles showing players' sprays. Default: on. |
 | `connect` | `<ip[:port]> [password]` | Joins a server (port 7755 when none is given), leaving the multiplayer game in progress after the same mod check and confirmation as the server browser. Refused during a single player game or demo playback. Host names are not accepted. |

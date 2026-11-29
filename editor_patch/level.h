@@ -1975,7 +1975,10 @@ struct CDedLevel
 
     // --- moving groups (Keyframes) ---
     VArray<GroupEntry*> moving_groups;             // +0x4B4 (0x34-byte GroupEntry structs)
-    char _pad_4C0[0x5CC - 0x4C0];                // +0x4C0 (VArrays, containers, strings)
+    // Moving groups retired by FUN_0041c4a0, e.g. when a delete empties their brushes and objects; never saved and
+    // never restored by undo
+    VArray<GroupEntry*> dead_moving_groups;       // +0x4C0
+    char _pad_4CC[0x5CC - 0x4CC];                // +0x4CC (VArrays, containers, strings)
     VArray<DedObjectClass*> object_classes;       // +0x5CC searched by name when a clutter, entity or item is added
     char _pad_5D8[0x5F0 - 0x5D8];                // +0x5D8
     // Texture mode's Copy (FUN_004132a0): the one selected face's corner UVs from its canonical corner
@@ -2244,6 +2247,9 @@ struct CDedLevel
 
     static CDedLevel* Get()
     {
+        if (!editor_main_frame_alive()) {
+            return nullptr;
+        }
         return AddrCaller{0x004835F0}.c_call<CDedLevel*>();
     }
 };
@@ -2276,6 +2282,7 @@ static_assert(offsetof(CDedLevel, texture_clipboard_u) == 0x5F0);
 static_assert(offsetof(CDedLevel, texture_clipboard_v) == 0x5FC);
 static_assert(offsetof(CDedLevel, geo_regions) == 0x3A0);
 static_assert(offsetof(CDedLevel, dialog_panels) == 0x444);
+static_assert(offsetof(CDedLevel, dead_moving_groups) == 0x4C0);
 static_assert(offsetof(CDedLevel, object_classes) == 0x5CC);
 
 // "No shadow cast" is resolved back to a brush through the face ids CSG carried onto the compiled

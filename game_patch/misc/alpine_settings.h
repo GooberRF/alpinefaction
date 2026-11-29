@@ -145,6 +145,14 @@ struct AlpineGameSettings
         scanner_sensitivity_modifier = std::clamp(mod, min_sens_mod, max_sens_mod);
     }
 
+    static constexpr float min_master_volume = 0.0f;
+    static constexpr float max_master_volume = 1.0f;
+    float master_volume = 1.0f;
+    void set_master_volume(float scale)
+    {
+        master_volume = std::clamp(scale, min_master_volume, max_master_volume);
+    }
+
     static constexpr float min_level_sound_volume = 0.0f;
     static constexpr float max_level_sound_volume = 1.0f;
     float level_sound_volume = 1.0f;
@@ -374,6 +382,7 @@ struct AlpineGameSettings
     bool show_gametype_help = true;
     bool show_mini_scoreboard_dm = true;
     bool multi_ricochet = false;
+    bool multi_item_bob = false;
     bool crit_reticle_flash = true;
     // 0=off, 1=stock red screen flash, 2=screen-edge vignette (d3d11 only)
     static constexpr int min_damage_flash = 0;
@@ -506,6 +515,7 @@ struct AlpineGameSettings
     bool reduced_speed_in_background = false;
     bool direct_input = true;
     bool scoreboard_anim = true;
+    bool scoreboard_on_death = true;
     bool scoreboard_cursor = true;
     bool scoreboard_cursor_hint = true;
     bool legacy_bob = false;
@@ -519,7 +529,13 @@ struct AlpineGameSettings
     bool autosave = true;
     bool af_branding = true;
     int seasonal_effect = 1; // 0=none, 1=auto, 2=always_snow
-    int main_menu_background = 1; // 0=Mars, 1=live level
+    int main_menu_background = 1; // 0=Mars, 1=live level, 2=MP level
+    std::string main_menu_mp_level = "dm04.rfl";
+    static constexpr float min_main_menu_mp_shot_seconds = 1.0f;
+    static constexpr float max_main_menu_mp_shot_seconds = 60.0f;
+    float main_menu_mp_shot_seconds = 12.0f;
+    static constexpr float max_main_menu_mp_fade_seconds = 5.0f;
+    float main_menu_mp_fade_seconds = 1.0f;
     int main_menu_music = 0; // index into main_menu_music_labels, 0=game.tbl's track
     bool player_join_beep = false;
     bool player_join_flash = true;

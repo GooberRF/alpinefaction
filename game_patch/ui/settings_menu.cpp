@@ -16,6 +16,7 @@
 #include "column_menu.h"
 #include "form_view.h"
 #include "menu_shell.h"
+#include "player_panel.h"
 #include "reference_data.h"
 #include "settings_menu.h"
 #include "settings_skin.h"
@@ -74,10 +75,13 @@ enum class Modal
     None,
     ResetCategory,
     ResetBindings,
+    ResetBindGroup,
+    RebindConflict,
     RevertSession,
     GridPicker,
     ColorPicker,
     ReticleEditor,
+    Character,
 };
 
 UiContext g_ui;
@@ -145,34 +149,24 @@ constexpr GridPicker spray_picker{
     .tile_h = skin::spray_tile,
     .count = [] { return spray_count(); },
     .bitmap = [](int i) { return spray_get_bitmap(static_cast<uint16_t>(i)); },
-    .caption = [](int i) { return spray_texture_name(static_cast<uint16_t>(i)); },
-    .caption_line = false,
-};
-
-constexpr GridPicker character_picker{
-    .row_id = "multi_character",
-    .title = "SELECT CHARACTER",
-    .empty_text = "No multiplayer characters are installed.",
-    .tile_w = skin::portrait_tile,
-    .tile_h = skin::portrait_tile,
-    .count = mp_character_count,
-    .bitmap = [](int i) {
-        return i >= 0 && i < mp_character_count() ? rf::mp_characters[i].image_handle : -1;
-    },
-    .caption = mp_character_caption,
+    .caption = [](int i) { return spray_display_name(static_cast<uint16_t>(i)); },
     .caption_line = true,
 };
 
 const GridPicker* picker_for_row(const SettingRow& row)
 {
-    const std::string_view id{row.id};
-    if (id == spray_picker.row_id) {
-        return &spray_picker;
-    }
-    if (id == character_picker.row_id) {
-        return &character_picker;
-    }
-    return nullptr;
+    return std::string_view{row.id} == spray_picker.row_id ? &spray_picker : nullptr;
+}
+
+bool is_character_row(const SettingRow& row)
+{
+    return std::string_view{row.id} == "multi_character";
+}
+
+// Its box opens a modal rather than stepping through its choices.
+bool row_opens_modal(const SettingRow& row)
+{
+    return picker_for_row(row) || is_character_row(row);
 }
 
 // The row the grid modal is editing, and which picker it is showing.
@@ -180,6 +174,9 @@ const SettingRow* g_picker_row = nullptr;
 const GridPicker* g_picker = nullptr;
 float g_picker_scroll = 0.0f;
 UiId g_picker_scrolled_to = 0;
+
+// The character modal: Multi > Player's view and picks, its name box left to the row above.
+PlayerPanel g_player{true};
 
 // The colour modal: the row it edits, the value it opened with and the pick in progress. `rgba`
 // is what APPLY writes; `hsva` keeps the hue through greys, where RGB alone would lose it. An
@@ -210,8 +207,8 @@ struct RowState
     // the focus, which can happen at the top of the pass, so a change is detected against this
     // rather than against the value the widget started the pass with.
     float stored_f = 0.0f;
-    std::optional<uint32_t> stored_color;
     bool held = false; // an SF_COMMIT_ON_RELEASE drag not yet written
+    std::vector<std::string> choices;
 };
 
 std::unordered_map<const SettingRow*, RowState> g_row_state;
@@ -382,15 +379,6 @@ void write_committed_values()
                     write_row(*row, format_row_value(state.f, is_integral_row(*row)));
                 }
                 break;
-            case SettingWidget::Color:
-            case SettingWidget::OptionalColor:
-                if (state.color != state.stored_color) {
-                    state.stored_color = state.color;
-                    if (state.color) {
-                        write_row(*row, format_hex_color_string(*state.color));
-                    }
-                }
-                break;
             default:
                 break;
         }
@@ -414,7 +402,7 @@ FormTextSpec text_row_config(const SettingRow& row, const std::string& text)
     const std::string_view id{row.id};
     if (id == "player_name") {
         cfg.filter = player_name_char_allowed;
-        cfg.max_len = player_name_field_len;
+        cfg.max_len = player_name_max_len;
         cfg.hint = "Player";
         cfg.warn = player_name_warning(text);
     }
@@ -548,6 +536,9 @@ std::vector<BindGroup> bind_groups()
     return groups;
 }
 
+// The group a ResetBindGroup dialog resets.
+BindGroup g_reset_group{};
+
 const char* bind_action_name(int index)
 {
     const rf::ControlConfig* cc = bind_context_controls();
@@ -570,6 +561,21 @@ struct BindCapture
 };
 
 BindCapture g_capture;
+
+// A captured input another action already holds, waiting on the RebindConflict dialog.
+struct BindPending
+{
+    int row = -1;
+    int scan = -1;
+    int mouse_btn = -1;
+    bool mouse = false;
+    int other = -1;
+    // The focus the dialog took, handed back as it closes.
+    UiId focus = 0;
+    bool focus_visible = false;
+};
+
+BindPending g_bind_pending;
 
 // Stock's exclusion set, less Alt and Mouse 4+, which Alpine binds. ESC is the cancel.
 bool bind_scan_excluded(int scan)
@@ -721,6 +727,25 @@ void bind_assign_context(UiContext& ctx, int index, int scan, int mouse_btn)
     bind_toast_unbound(ctx, cleared);
 }
 
+// The first other action in the edited context that assigning this input would unbind, or -1.
+int bind_conflict(int index, int scan, int mouse_btn)
+{
+    if (scan < 0 && mouse_btn < 0) {
+        return -1;
+    }
+    const int total = bind_context_binding_count();
+    for (int i = 0; i < total; ++i) {
+        if (i == index) {
+            continue;
+        }
+        const BindOverride other = bind_effective(i);
+        if (scan >= 0 ? other.scan_codes[0] == scan || other.scan_codes[1] == scan : other.mouse_btn_id == mouse_btn) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 // Exclusive assignment. Unlike stock only the captured cap is written: the key and the mouse bind
 // each have their own cap and clear.
 void bind_assign(UiContext& ctx, int index, int scan, int mouse_btn)
@@ -827,29 +852,89 @@ void bind_clear(int index, bool mouse)
     bind_note_changed();
 }
 
-// Not stock's reset, which leaves scan_codes[1] alone and cannot restore the Alpine rows.
-void bindings_reset_defaults(UiContext& ctx)
+// Puts bindings [first, last) of the edited context back: the factory values on Global, the Global
+// values (no override) in a context. They win: any other action holding an input they take back
+// loses it. Not stock's reset, which leaves scan_codes[1] alone and cannot restore the Alpine rows.
+void bindings_reset_range(UiContext& ctx, int first, int last)
 {
     rf::ControlConfig* cc = bind_context_controls();
     const int total = bind_context_binding_count();
     if (!cc) {
         return;
     }
-    for (int i = 0; i < total; ++i) {
-        rf::ControlConfigItem& item = cc->bindings[i];
-        item.scan_codes[0] = item.default_scan_codes[0];
-        item.scan_codes[1] = item.default_scan_codes[1];
-        item.mouse_btn_id = item.default_mouse_btn_id;
-        item.aux_btn_id = item.default_aux_btn_id;
+    first = std::max(first, 0);
+    last = std::min(last, total);
+    const bool global = g_bind_context == BindContextId::Global;
+    std::vector<BindOverride> restored;
+    for (int i = first; i < last; ++i) {
+        if (global) {
+            rf::ControlConfigItem& item = cc->bindings[i];
+            item.scan_codes[0] = item.default_scan_codes[0];
+            item.scan_codes[1] = item.default_scan_codes[1];
+            item.mouse_btn_id = item.default_mouse_btn_id;
+            item.aux_btn_id = item.default_aux_btn_id;
+        }
+        else {
+            bind_context_clear_override(g_bind_context, i);
+        }
+        restored.push_back(bind_effective(i));
     }
-    // What the ini load path guarantees after applying binds: first row wins, later duplicates
-    // are unbound. The factory table is conflict free, so this only ever runs as a backstop.
-    resolve_scan_code_conflicts(*cc);
-    resolve_mouse_button_conflicts(*cc);
-    if (bind_context_dedupe_against_global()) {
-        ctx.push_toast("CONTEXT OVERRIDES UNBOUND");
+
+    std::vector<std::string> cleared;
+    for (int i = 0; i < total; ++i) {
+        if (i >= first && i < last) {
+            continue;
+        }
+        const BindOverride effective = bind_effective(i);
+        BindOverride value = global ? effective : bind_override_or_inherit(i);
+        bool changed = false;
+        for (const BindOverride& taken : restored) {
+            for (int j = 0; j < 2; ++j) {
+                const int16_t code = effective.scan_codes[j];
+                if (code >= 0 && (code == taken.scan_codes[0] || code == taken.scan_codes[1])) {
+                    value.scan_codes[j] = -1;
+                    changed = true;
+                }
+            }
+            if (effective.mouse_btn_id >= 0 && effective.mouse_btn_id == taken.mouse_btn_id) {
+                value.mouse_btn_id = -1;
+                changed = true;
+            }
+        }
+        if (!changed) {
+            continue;
+        }
+        if (global) {
+            cc->bindings[i].scan_codes[0] = value.scan_codes[0];
+            cc->bindings[i].scan_codes[1] = value.scan_codes[1];
+            cc->bindings[i].mouse_btn_id = value.mouse_btn_id;
+        }
+        else {
+            bind_context_set_override(g_bind_context, i, value);
+        }
+        cleared.push_back(std::string{bind_action_name(i)});
+    }
+
+    if (global) {
+        // What the ini load path guarantees after applying binds: first row wins, later duplicates
+        // are unbound. The factory table is conflict free, so this only ever runs as a backstop.
+        resolve_scan_code_conflicts(*cc);
+        resolve_mouse_button_conflicts(*cc);
+        if (bind_context_dedupe_against_global()) {
+            ctx.push_toast("CONTEXT OVERRIDES UNBOUND");
+        }
     }
     bind_note_changed();
+    bind_toast_unbound(ctx, cleared);
+}
+
+// Hands the focus back to the cap the RebindConflict dialog came from.
+void bind_conflict_close(UiContext& ctx)
+{
+    if (g_bind_pending.row >= 0) {
+        ctx.set_focus(g_bind_pending.focus, g_bind_pending.focus_visible);
+        g_bind_pending = BindPending{};
+    }
 }
 
 void bind_end_capture()
@@ -884,7 +969,16 @@ void bind_poll_capture(UiContext& ctx)
     bool cancelled = false;
     if (ctx.take_key_capture(g_capture.id, scan, mouse, cancelled)) {
         if (!cancelled) {
-            bind_assign(ctx, g_capture.row, scan, mouse);
+            // Taking an input from another action asks first; the dialog seats on CANCEL.
+            if (const int other = bind_conflict(g_capture.row, scan, mouse); other >= 0) {
+                g_bind_pending = BindPending{g_capture.row, scan, mouse, g_capture.mouse, other,
+                                             ctx.focus_id(), ctx.focus_visible()};
+                g_modal = Modal::RebindConflict;
+                ctx.set_focus(ui_id("modal_cancel"), false);
+            }
+            else {
+                bind_assign(ctx, g_capture.row, scan, mouse);
+            }
         }
         bind_end_capture();
     }
@@ -1067,8 +1161,7 @@ enum class EntryKind
 {
     SubHeader,  // subcategory or search group caption
     Row,        // one registry row
-    BindHeader, // ACTION | KEY | MOUSE captions
-    BindGroup,  // caption inside the binding list
+    BindGroup,  // caption inside the binding list, over the KEY | MOUSE columns
     Bind,       // one binding row
     Reorder,    // the weapon autoswitch block: label row, list and its buttons
 };
@@ -1079,11 +1172,11 @@ struct Entry
     const char* header = nullptr;
     const SettingRow* row = nullptr;
     const char* crumb = nullptr;  // "Category > Subcategory", search results only
-    int bind_index = -1;
+    int bind_index = -1;          // a Bind's binding, a BindGroup's index in bind_groups()
     float ref_h = skin::row_h;    // reference-canvas height
+    FormTree tree = FormTree::None;
 };
 
-constexpr float bind_header_ref_h = 30.0f;
 constexpr float bind_group_ref_h = 34.0f;
 
 float reorder_block_ref_h()
@@ -1095,8 +1188,9 @@ float reorder_block_ref_h()
 
 void push_binding_entries(std::vector<Entry>& entries)
 {
-    entries.push_back(Entry{EntryKind::BindHeader, nullptr, nullptr, nullptr, -1, bind_header_ref_h});
-    for (const BindGroup& group : bind_groups()) {
+    const std::vector<BindGroup> groups = bind_groups();
+    for (int g = 0; g < static_cast<int>(groups.size()); ++g) {
+        const BindGroup& group = groups[g];
         bool captioned = false;
         for (int i = group.first; i < group.last; ++i) {
             const char* name = bind_action_name(i);
@@ -1104,7 +1198,7 @@ void push_binding_entries(std::vector<Entry>& entries)
                 continue; // weapon slots the tbl never named have no usable row
             }
             if (!captioned) {
-                entries.push_back(Entry{EntryKind::BindGroup, group.caption, nullptr, nullptr, -1, bind_group_ref_h});
+                entries.push_back(Entry{EntryKind::BindGroup, group.caption, nullptr, nullptr, g, bind_group_ref_h});
                 captioned = true;
             }
             entries.push_back(Entry{EntryKind::Bind, nullptr, nullptr, nullptr, i, skin::bind_row_h});
@@ -1157,7 +1251,16 @@ std::vector<Entry> build_category_entries(SettingCategory category)
             entries.push_back(Entry{EntryKind::Reorder, nullptr, row, nullptr, -1, reorder_block_ref_h()});
             continue;
         }
-        entries.push_back(Entry{EntryKind::Row, nullptr, row, nullptr, -1, skin::row_h});
+        Entry entry{EntryKind::Row, nullptr, row, nullptr, -1, skin::row_h};
+        if (row->sub_option_shown) {
+            entry.tree = FormTree::Branch;
+        }
+        entries.push_back(entry);
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].tree == FormTree::Branch && (i + 1 == entries.size() || entries[i + 1].tree == FormTree::None)) {
+            entries[i].tree = FormTree::Last;
+        }
     }
     return entries;
 }
@@ -1285,14 +1388,20 @@ void commit_row_float(const UiContext& ctx, const SettingRow& row, RowState& sta
     }
 }
 
-// A picture index (spray, character) is picked in the modal grid, not from a list of labels; the
-// row's box names the current pick and opens the grid.
+// A picture index (spray, character) is picked in a modal, not from a list of labels; the row's box names the
+// current pick, and a click on it opens the modal.
+bool picker_row_box(UiContext& ctx, const SettingRow& row, int count, const char* (*caption)(int),
+                    const FormLine& line, const Fonts& fonts, UiId id)
+{
+    const int index = static_cast<int>(std::lround(row_float(row, -1.0f)));
+    const char* text = index >= 0 && index < count ? caption(index) : nullptr;
+    return form_select_box(ctx, line, id, text && text[0] != '\0' ? text : "-", fonts.body);
+}
+
 void do_picker_row_widget(UiContext& ctx, const SettingRow& row, const GridPicker& picker, const FormLine& line,
                           const Fonts& fonts, UiId id)
 {
-    const int index = static_cast<int>(std::lround(row_float(row, -1.0f)));
-    const char* caption = index >= 0 && index < picker.count() ? picker.caption(index) : nullptr;
-    if (form_select_box(ctx, line, id, caption && caption[0] != '\0' ? caption : "-", fonts.body)) {
+    if (picker_row_box(ctx, row, picker.count(), picker.caption, line, fonts, id)) {
         g_picker = &picker;
         g_picker_row = &row;
         g_picker_scroll = 0.0f;
@@ -1406,8 +1515,32 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
             break;
         }
         case SettingWidget::Enum: {
+            if (row.string_choices) {
+                // Listed once a visit to the menu, as the list can take a packfile search.
+                if (first_seen) {
+                    state.choices = row.string_choices();
+                }
+                const std::string value = setting_get_as_string(row);
+                const auto it = std::ranges::find_if(state.choices, [&](const std::string& choice) {
+                    return string_iequals(choice, value);
+                });
+                int pos = it == state.choices.end() ? -1 : static_cast<int>(it - state.choices.begin());
+                if (form_choice(ctx, line, id, state.choices, pos, font)) {
+                    write_row(row, state.choices[pos]);
+                }
+                break;
+            }
             if (const GridPicker* picker = picker_for_row(row)) {
                 do_picker_row_widget(ctx, row, *picker, line, fonts, id);
+                break;
+            }
+            if (is_character_row(row)) {
+                if (picker_row_box(ctx, row, mp_character_count(), mp_character_caption, line, fonts, id)) {
+                    g_player.reset();
+                    g_player.open();
+                    g_modal = Modal::Character;
+                    ui_play_click();
+                }
                 break;
             }
             if (row.flags & SF_ACTION_CHOICE) {
@@ -1454,10 +1587,9 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
         case SettingWidget::OptionalColor: {
             if (sync_state) {
                 state.color = parse_hex_color_string(setting_get_as_string(row));
-                state.stored_color = state.color;
             }
             // An optional colour is cleared back to "no override" by the row's reset icon.
-            const UiRect r = form_control_rect(ctx, line, skin::control_w, 0.0f);
+            const UiRect r = form_control_rect(ctx, line, skin::control_w, skin::widget_h);
             if (skin_swatch(ctx, r, state.color, fonts.caption, enabled, id, line.hot)) {
                 // An optional colour with no override has nothing to start from; white is neutral.
                 const uint32_t start = state.color.value_or(0xFFFFFFFFu);
@@ -1467,12 +1599,6 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
                 g_color_return = g_modal;
                 g_modal = Modal::ColorPicker;
                 ui_play_click();
-            }
-            if (!ctx.draw && enabled && state.color != state.stored_color) {
-                state.stored_color = state.color;
-                if (state.color) {
-                    write_row(row, format_hex_color_string(*state.color));
-                }
             }
             break;
         }
@@ -1505,19 +1631,7 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
         }
         case SettingWidget::Action: {
             const std::string_view action{row.id};
-            if (action == "bindings_reset") {
-                // The control column's width, or the label plus the danger button's LED if wider.
-                const int w = skin_button_width(ctx, "RESET BINDINGS", fonts.body_bold, skin::control_w - 30.0f)
-                            + skin_px(ctx, 30.0f);
-                const int h = skin_px(ctx, 44.0f);
-                const UiRect r{line.ctl_right - w, line.rect.y + (line.rect.h - h) / 2, w, h};
-                if (skin_button(ctx, r, "RESET BINDINGS", fonts.body_bold, SkinButton::Danger,
-                                enabled && bind_device_live(), id)) {
-                    g_modal = Modal::ResetBindings;
-                    ui_play_click();
-                }
-            }
-            else if (action == "reticle_editor") {
+            if (action == "reticle_editor") {
                 const UiRect r = form_control_rect(ctx, line, skin::control_w, 44.0f);
                 if (skin_button(ctx, r, "EDIT", fonts.body_bold, SkinButton::Secondary, enabled, id)) {
                     g_modal = Modal::ReticleEditor;
@@ -1537,6 +1651,9 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
             // Both expand into a block of their own inside their category; a search hit just
             // offers the jump.
             const UiRect r = form_control_rect(ctx, line, skin::control_w, 44.0f);
+            if (!ctx.draw && ui_hover(ctx, r)) {
+                g_desc_custom = "Open this setting's editor.";
+            }
             if (skin_button(ctx, r, "OPEN", fonts.body_bold, SkinButton::Secondary, enabled, id)) {
                 g_switch_to = row.category;
                 ui_play_click();
@@ -1554,7 +1671,7 @@ bool row_widget_enabled(const SettingRow& row)
     return setting_disabled_reason(row) == nullptr && (bespoke_widget || setting_has_setter(row));
 }
 
-void do_row(UiContext& ctx, const SettingRow& row, const UiRect& row_rect, const char* crumb,
+void do_row(UiContext& ctx, const SettingRow& row, const UiRect& row_rect, const char* crumb, FormTree tree,
             const Fonts& fonts, int slider_readout_w, bool sync_state)
 {
     FormBadge badges[8];
@@ -1569,6 +1686,7 @@ void do_row(UiContext& ctx, const SettingRow& row, const UiRect& row_rect, const
         .reset_id = ui_id("rowreset", desc_id_for(row)),
         .badges = std::span{badges, static_cast<std::size_t>(badge_count)},
         .desc_id = desc_id_for(row),
+        .tree = tree,
     };
     const FormLine line = form_row(ctx, form, FormFonts{fonts.body, fonts.body_bold, fonts.caption});
     if (line.reset) {
@@ -1596,16 +1714,24 @@ int strip_tab_chrome(const UiContext& ctx)
         + skin_px(ctx, strip_tab_pad);
 }
 
-// The active tab's LED is always reserved, so selecting a tab never resizes the strip.
-int strip_tab_width(const UiContext& ctx, const char* label, int font)
+// An icon before a tab's label, and the gap after it.
+int strip_tab_icon_w(const UiContext& ctx, const char* icon)
 {
-    return rf::gr::get_string_size(std::string_view{label}, font).first + strip_tab_chrome(ctx);
+    return icon ? skin_inline_icon_px(ctx) + skin_px(ctx, 6.0f) : 0;
+}
+
+// The active tab's LED is always reserved, so selecting a tab never resizes the strip.
+int strip_tab_width(const UiContext& ctx, const char* label, int font, const char* icon = nullptr)
+{
+    return rf::gr::get_string_size(std::string_view{label}, font).first + strip_tab_chrome(ctx)
+        + strip_tab_icon_w(ctx, icon);
 }
 
 struct StripTab
 {
     const char* label;
     const char* description;
+    const char* icon = nullptr;
 };
 
 // Returns the tab clicked this pass, or -1. `widths` holds one measured width per tab and must
@@ -1652,11 +1778,17 @@ int do_segment_strip(UiContext& ctx, const UiRect& r, const StripTab* tabs, cons
             const int inset = skin_px(ctx, 2.0f);
             skin_selection_bar(ctx, d.x, d.y + inset, d.w, d.h - 2 * inset);
         }
-        const int tx = d.x + skin_px(ctx, strip_tab_pad) + skin_px(ctx, strip_tab_dot) + skin_px(ctx, strip_tab_gap);
-        const int label_w = std::max(0, d.w - strip_tab_chrome(ctx));
-        rf::gr::set_color(is_active || hovered ? skin::txt_hi : skin::txt);
+        int tx = d.x + skin_px(ctx, strip_tab_pad) + skin_px(ctx, strip_tab_dot) + skin_px(ctx, strip_tab_gap);
+        const int label_w = std::max(0, d.w - strip_tab_chrome(ctx) - strip_tab_icon_w(ctx, tabs[i].icon));
+        const rf::Color color = is_active || hovered ? skin::txt_hi : skin::txt;
+        if (tabs[i].icon) {
+            const int icon = skin_inline_icon_px(ctx);
+            skin_icon(tabs[i].icon, tx, d.y + (d.h - icon) / 2, icon, color);
+            tx += strip_tab_icon_w(ctx, tabs[i].icon);
+        }
+        rf::gr::set_color(color);
         rf::gr::string(tx, d.y + (d.h - rf::gr::get_font_height(font)) / 2,
-                       ui_fit_middle(tabs[i].label, label_w, font).c_str(), font);
+                       ui_fit_end(tabs[i].label, label_w, font).c_str(), font);
         if (ctx.focus_visible() && ctx.focus_id() == id) {
             skin_focus_ring(ctx, d.x, d.y, d.w, d.h);
         }
@@ -1672,34 +1804,49 @@ void bind_columns(const UiContext& ctx, const UiRect& r, int& key_x, int& mouse_
     key_x = mouse_x - col_w;
 }
 
-void draw_bind_header(const UiContext& ctx, const UiRect& r, const Fonts& fonts)
+// A group's caption, its column captions, and the reset for the group alone.
+void do_bind_group(UiContext& ctx, const UiRect& r, const char* caption, int group, const Fonts& fonts)
 {
-    if (!ctx.draw) {
-        return;
-    }
+    form_draw_sub_header(ctx, r, caption, fonts.body_bold);
     int key_x = 0;
     int mouse_x = 0;
     int col_w = 0;
     bind_columns(ctx, r, key_x, mouse_x, col_w);
-    const UiRect d = ui_draw_rect(ctx, r);
-    const int dy = d.y + (d.h - rf::gr::get_font_height(fonts.caption)) / 2;
-    rf::gr::set_color(skin::ink_hint);
-    const char* col1 = "KEY";
-    const char* col2 = "MOUSE";
-    if (g_bind_device == BindDevice::Controller) {
-        col1 = "BUTTON";
-        col2 = "ALT";
+    if (ctx.draw) {
+        const UiRect d = ui_draw_rect(ctx, r);
+        const int dy = d.y + (d.h - rf::gr::get_font_height(fonts.caption)) / 2;
+        rf::gr::set_color(skin::ink_hint);
+        const char* col1 = "KEY";
+        const char* col2 = "MOUSE";
+        if (g_bind_device == BindDevice::Controller) {
+            col1 = "BUTTON";
+            col2 = "ALT";
+        }
+        else if (g_bind_device == BindDevice::VR) {
+            col1 = "LEFT HAND";
+            col2 = "RIGHT HAND";
+        }
+        rf::gr::string(d.x + (key_x - r.x), dy, col1, fonts.caption);
+        rf::gr::string(d.x + (mouse_x - r.x), dy, col2, fonts.caption);
     }
-    else if (g_bind_device == BindDevice::VR) {
-        col1 = "LEFT HAND";
-        col2 = "RIGHT HAND";
+
+    if (!bind_device_live() || g_capture.row >= 0) {
+        return;
     }
-    rf::gr::string(d.x + skin_px(ctx, form_row_inset), dy, "ACTION", fonts.caption);
-    rf::gr::string(d.x + (key_x - r.x), dy, col1, fonts.caption);
-    rf::gr::string(d.x + (mouse_x - r.x), dy, col2, fonts.caption);
-    rf::gr::set_color(skin::border_dim);
-    rf::gr::rect(d.x + skin_px(ctx, form_row_inset), d.y + d.h - std::max(1, skin_px(ctx, 1.0f)),
-                 d.w - 2 * skin_px(ctx, form_row_inset), std::max(1, skin_px(ctx, 1.0f)));
+    // In line with the rows' override revert arrows.
+    const int icon = skin_px(ctx, skin::icon_size);
+    const UiRect reset{key_x - icon - skin_px(ctx, 14.0f), r.y + (r.h - icon) / 2, icon, icon};
+    if (!ctx.draw && ui_hover(ctx, reset)) {
+        g_desc_custom = "Reset this group. Clashing bindings elsewhere are unbound.";
+    }
+    if (skin_icon_button(ctx, reset, "af_reset_icon", skin::amber, skin::ink_title, ui_id("bindgroupreset", group))) {
+        const std::vector<BindGroup> groups = bind_groups();
+        if (group >= 0 && group < static_cast<int>(groups.size())) {
+            g_reset_group = groups[group];
+            g_modal = Modal::ResetBindGroup;
+            ui_play_click();
+        }
+    }
 }
 
 void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
@@ -1728,7 +1875,7 @@ void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
         && (ctx.focus_id() == ui_id("bindkey", index) || ctx.focus_id() == ui_id("bindmouse", index));
     if (!ctx.draw && hovered) {
         g_desc_custom = live
-            ? "Click a cap to rebind it. ESC cancels; the x or a right click unbinds."
+            ? "Click a key to rebind it. Esc cancels; right-click or the x unbinds."
             : bind_device_description(g_bind_device);
     }
 
@@ -1738,7 +1885,7 @@ void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
         rf::gr::set_color(form_label_color(true, hovered, focused));
         const int label_w = std::max(0, (key_x - r.x) - pad - skin_px(ctx, 12.0f));
         rf::gr::string(d.x + pad, d.y + (d.h - rf::gr::get_font_height(fonts.body)) / 2,
-                       ui_fit_middle(bind_action_name(index), label_w, fonts.body).c_str(),
+                       ui_fit_end(bind_action_name(index), label_w, fonts.body).c_str(),
                        fonts.body);
     }
 
@@ -1752,6 +1899,9 @@ void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
                            r.y + (r.h - badge_h) / 2, badge_w, badge_h};
         skin_badge(ctx, badge, "OVERRIDE", skin::badge_override, fonts.caption, nullptr, false);
         const UiRect revert{badge.x + badge_w + skin_px(ctx, 6.0f), r.y + (r.h - icon) / 2, icon, icon};
+        if (!ctx.draw && ui_hover(ctx, revert)) {
+            g_desc_custom = "Use the global binding again.";
+        }
         if (skin_icon_button(ctx, revert, "af_revert_icon", skin::amber, skin::ink_title,
                              ui_id("bindrevert", index))) {
             bind_context_clear_override(g_bind_context, index);
@@ -1781,16 +1931,18 @@ void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
         key_name = bind_key_name(values.scan_codes[0]);
         mouse_name = bind_mouse_cap_name(values);
     }
-    const std::string key_text = key_inherited
-        ? std::format("Global: {}", key_name.empty() ? "-" : key_name)
-        : (key_name.empty() ? std::string{"-"} : key_name);
-    const std::string mouse_text = mouse_inherited
-        ? std::format("Global: {}", mouse_name.empty() ? "-" : mouse_name)
-        : (mouse_name.empty() ? std::string{"-"} : mouse_name);
+    // An inherited cap shows the Global value behind a globe, and nothing when Global has none.
+    const std::string key_text = key_name.empty() && !key_inherited ? std::string{"-"} : key_name;
+    const std::string mouse_text = mouse_name.empty() && !mouse_inherited ? std::string{"-"} : mouse_name;
 
     // A listening cap takes both columns and the sibling stands down: the prompt is far wider
     // than one column, and the sibling could otherwise start a second capture underneath it.
     const int span_w = mouse_x + col_w - key_x;
+    if (!ctx.draw && g_capture.row < 0
+        && ((key_inherited && ui_hover(ctx, UiRect{key_x, cap_y, cap_w, cap_h}))
+            || (mouse_inherited && ui_hover(ctx, UiRect{mouse_x, cap_y, cap_w, cap_h})))) {
+        g_desc_custom = "Inherited from Global. Bind here to override it.";
+    }
 
     if (!capturing_mouse) {
         const UiRect key_rect{key_x, cap_y, capturing_key ? span_w : cap_w, cap_h};
@@ -1917,15 +2069,15 @@ void do_reorder_block(UiContext& ctx, const UiRect& r, const SettingRow& row, co
 const char* category_summary(SettingCategory category)
 {
     switch (category) {
-        case SettingCategory::Graphics: return "Display, quality, lighting, shadows, effects and vehicles.";
+        case SettingCategory::Graphics: return "Display, quality, lighting and effects.";
         case SettingCategory::Hud:
-            return "Heads-up display, crosshair, scopes, minimap, world markers, spectating and demos.";
+            return "Heads-up display, crosshair, minimap, spectating and demos.";
         case SettingCategory::Interface: return "Menus, notifications, downloads and the console.";
         case SettingCategory::Audio: return "Volumes, voice messages and audio feedback.";
         case SettingCategory::Bindings: return "Key and mouse bindings for every action.";
         case SettingCategory::Input: return "Mouse, keyboard and scope behavior.";
         case SettingCategory::Gameplay: return "Single-player options, view, autoswitch, gore, weapons and vehicles.";
-        case SettingCategory::Multiplayer: return "Identity, handicap, sprays, hosting and FactionFiles account.";
+        case SettingCategory::Multiplayer: return "Identity, sprays, network, hosting and FactionFiles.";
         default: return "";
     }
 }
@@ -1964,7 +2116,7 @@ std::string footer_status_text()
 
 struct ModalCopy
 {
-    const char* title;
+    std::string title;
     std::string body;
     std::string note;
     const char* confirm;
@@ -1985,14 +2137,43 @@ ModalCopy modal_copy()
                              std::string{"Restore every key and mouse binding to its default?"},
                              std::string{"Weapon and Alpine actions are reset too."},
                              "RESET BINDINGS"};
+        case Modal::ResetBindGroup: {
+            const std::string title = std::format("RESET {}", g_reset_group.caption);
+            std::string note{"Other actions using those keys will be unbound."};
+            if (g_bind_context != BindContextId::Global) {
+                return ModalCopy{title,
+                                 std::format("Remove this group's overrides in the {} context?",
+                                             bind_context_label(g_bind_context)),
+                                 std::move(note), "RESET OVERRIDES"};
+            }
+            return ModalCopy{title, std::string{"Reset this group's bindings to their defaults?"}, std::move(note),
+                             "RESET"};
+        }
+        case Modal::RebindConflict: {
+            const BindPending& pending = g_bind_pending;
+            const std::string input =
+                pending.scan >= 0 ? bind_key_name(pending.scan) : bind_mouse_name(pending.mouse_btn);
+            std::string other{bind_action_name(pending.other)};
+            if (other.empty()) {
+                other = "another action";
+            }
+            const char* self = bind_action_name(pending.row);
+            std::string body = g_bind_context != BindContextId::Global
+                ? std::format("{} is already bound to {} in the {} context. Bind it to {} instead?", input, other,
+                              bind_context_label(g_bind_context), self)
+                : std::format("{} is already bound to {}. Bind it to {} instead?", input, other, self);
+            return ModalCopy{pending.mouse ? "BUTTON ALREADY IN USE" : "KEY ALREADY IN USE", std::move(body),
+                             std::format("{} loses this {}.", other, pending.mouse ? "button" : "key"),
+                             "REBIND"};
+        }
         case Modal::RevertSession:
-            return ModalCopy{"REVERT CHANGES",
-                             std::format("Put back the {} setting{} changed since opening this menu?",
+            return ModalCopy{"REVERT ALL CHANGES",
+                             std::format("Undo the {} setting change{} made since you opened Options?",
                                          visible_change_count(), visible_change_count() == 1 ? "" : "s"),
                              std::string{"Includes bindings and the autoswitch order."},
-                             "REVERT"};
+                             "REVERT ALL"};
         default:
-            return ModalCopy{"RESET CATEGORY",
+            return ModalCopy{std::format("RESET {}", string_to_upper(setting_category_name(g_category))),
                              std::format("Reset every setting in {} to its default?",
                                          setting_category_name(g_category)),
                              std::string{"Settings in other categories are not touched."}, "RESET"};
@@ -2091,13 +2272,13 @@ void modal_confirmed(UiContext& ctx)
 {
     switch (g_modal) {
         case Modal::ResetBindings:
-            if (g_bind_context != BindContextId::Global) {
-                bind_context_clear_all(g_bind_context);
-                bind_note_changed();
-            }
-            else {
-                bindings_reset_defaults(ctx);
-            }
+            bindings_reset_range(ctx, 0, bind_context_binding_count());
+            break;
+        case Modal::ResetBindGroup:
+            bindings_reset_range(ctx, g_reset_group.first, g_reset_group.last);
+            break;
+        case Modal::RebindConflict:
+            bind_assign(ctx, g_bind_pending.row, g_bind_pending.scan, g_bind_pending.mouse_btn);
             break;
         case Modal::RevertSession:
             g_ui.release_text_focus(false);
@@ -2113,6 +2294,7 @@ void modal_confirmed(UiContext& ctx)
             break;
     }
     g_modal = Modal::None;
+    bind_conflict_close(ctx);
 }
 
 void build_modal(UiContext& ctx, const Fonts& fonts)
@@ -2124,11 +2306,21 @@ void build_modal(UiContext& ctx, const Fonts& fonts)
     const std::string& note = copy.note;
     const char* confirm = copy.confirm;
 
-    const MenuDialog frame = menu_dialog(ctx, s(760.0f), s(280.0f), copy.title, fonts.section);
+    const int pad = s(14.0f);
+    const int dialog_w = s(760.0f);
+    const int text_w = dialog_w - 2 * pad - 2 * s(24.0f);
+    // The body names a context, category or action, so its length varies; it shrinks to fit like a
+    // label, and one that still does not fit takes more lines, which the dialog grows by.
+    const SkinText fitted = skin_fit_text(ctx, body, fonts.body, text_w);
+    const int body_line_h = rf::gr::get_font_height(fonts.body) + s(4.0f);
+    const int body_lines =
+        fitted.text != body ? static_cast<int>(ui_wrap_text(body, text_w, fonts.body).size()) : 1;
+    const int extra_h = (body_lines - 1) * body_line_h;
+
+    const MenuDialog frame = menu_dialog(ctx, dialog_w, s(280.0f) + extra_h, copy.title.c_str(), fonts.section);
     const UiRect& dialog = frame.frame;
     const UiRect& band = frame.band;
-    const int pad = s(14.0f);
-    const UiRect body_box{dialog.x + pad, band.y + band.h + s(12.0f), dialog.w - 2 * pad, s(120.0f)};
+    const UiRect body_box{dialog.x + pad, band.y + band.h + s(12.0f), dialog.w - 2 * pad, s(120.0f) + extra_h};
     const int btn_h = s(44.0f);
     const int btn_y = body_box.y + body_box.h + s(14.0f);
     const int confirm_w = skin_button_width(ctx, confirm, fonts.body_bold, 260.0f) + s(30.0f);
@@ -2137,19 +2329,26 @@ void build_modal(UiContext& ctx, const Fonts& fonts)
     const UiRect cancel_rect{confirm_rect.x - s(16.0f) - cancel_w, btn_y, cancel_w, btn_h};
 
     if (ctx.draw) {
-        rf::gr::set_color(skin::txt_hi);
-        // The body names a context or category, so its length varies; it shrinks to fit like a label.
-        const SkinText fitted = skin_fit_text(ctx, body, fonts.body, body_box.w - 2 * s(24.0f));
-        rf::gr::string(body_box.x + s(24.0f), body_box.y + s(24.0f), fitted.text.c_str(), fitted.font);
-        ui_draw_line_block(UiRect{body_box.x + s(24.0f), body_box.y + s(62.0f),
+        if (body_lines > 1) {
+            ui_draw_line_block(UiRect{body_box.x + s(24.0f), body_box.y + s(24.0f), text_w, body_lines * body_line_h},
+                               {body}, fonts.body, body_line_h, skin::txt_hi.red, skin::txt_hi.green,
+                               skin::txt_hi.blue);
+        }
+        else {
+            rf::gr::set_color(skin::txt_hi);
+            rf::gr::string(body_box.x + s(24.0f), body_box.y + s(24.0f), fitted.text.c_str(), fitted.font);
+        }
+        ui_draw_line_block(UiRect{body_box.x + s(24.0f), body_box.y + s(62.0f) + extra_h,
                                   body_box.w - 2 * s(24.0f), s(56.0f)},
                            {note}, fonts.caption, rf::gr::get_font_height(fonts.caption) + s(4.0f),
                            skin::txt.red, skin::txt.green, skin::txt.blue);
     }
 
+    // A rebind dialog defaults to CANCEL: it opened on a key press, not a choice to confirm.
     if (skin_button(ctx, cancel_rect, "CANCEL", fonts.body_bold, SkinButton::Secondary, true,
-                    ui_id("modal_cancel"))) {
+                    ui_id("modal_cancel"), g_modal == Modal::RebindConflict)) {
         g_modal = Modal::None;
+        bind_conflict_close(ctx);
         ui_play_click();
     }
     if (skin_button(ctx, confirm_rect, confirm, fonts.body_bold, SkinButton::Danger, true,
@@ -2163,11 +2362,16 @@ void close_modal(UiContext& ctx)
 {
     // A picker opens from a click on its row, which pinned the row's description; as a dropdown's list does, it takes
     // the pin with it.
-    if (g_modal == Modal::GridPicker || g_modal == Modal::ColorPicker) {
+    if (g_modal == Modal::GridPicker || g_modal == Modal::ColorPicker || g_modal == Modal::Character) {
         ctx.description().unpin();
+    }
+    // Its mesh and render target go with it.
+    if (g_modal == Modal::Character) {
+        g_player.reset();
     }
     g_modal = g_modal == Modal::ColorPicker ? g_color_return : Modal::None;
     g_color_return = Modal::None;
+    bind_conflict_close(ctx);
 }
 
 void build_grid_picker_modal(UiContext& ctx, const Fonts& fonts)
@@ -2224,6 +2428,33 @@ void build_grid_picker_modal(UiContext& ctx, const Fonts& fonts)
         write_row(*g_picker_row, std::to_string(chosen));
         ui_play_click();
         close_modal(ctx);
+    }
+}
+
+void build_character_modal(UiContext& ctx, const Fonts& fonts)
+{
+    const auto s = [&](float v) { return skin_px(ctx, v); };
+    const MenuDialog frame = menu_dialog(ctx, s(1280.0f), s(840.0f), "SELECT CHARACTER", fonts.section);
+    const UiRect& dialog = frame.frame;
+    const UiRect& band = frame.band;
+    const int pad = s(24.0f);
+    const int footer_h = s(68.0f);
+    const int top = band.y + band.h + s(16.0f);
+    MenuPanel panel;
+    panel.frame = dialog;
+    panel.inset = dialog;
+    panel.content_x = dialog.x + pad;
+    panel.content_r = dialog.x + dialog.w - pad;
+    // The band's free end holds the view toggle.
+    panel.header = UiRect{panel.content_x, band.y, panel.content_r - panel.content_x, band.h};
+    panel.body = UiRect{panel.content_x, top, panel.header.w, dialog.y + dialog.h - footer_h - pad - top};
+    g_player.build(ctx, panel, menu_fonts(ctx.scale()));
+
+    const int btn_h = s(44.0f);
+    const UiRect close{dialog.x + dialog.w - pad - s(200.0f), dialog.y + dialog.h - pad - btn_h, s(200.0f), btn_h};
+    if (skin_button(ctx, close, "CLOSE", fonts.body_bold, SkinButton::Secondary, true, ui_id("character_close"))) {
+        close_modal(ctx);
+        ui_play_click();
     }
 }
 
@@ -2392,10 +2623,7 @@ bool entry_owns_focus(const Entry& entry, UiId focus)
 
 void register_offscreen_focus(UiContext& ctx, const Entry& entry)
 {
-    // Action buttons carry enable conditions of their own; a stand-in for a button that then
-    // refuses focus would drop the cursor back to the top.
-    if (entry.kind == EntryKind::Row
-        && (!row_widget_enabled(*entry.row) || entry.row->widget == SettingWidget::Action)) {
+    if (entry.kind == EntryKind::Row && !row_widget_enabled(*entry.row)) {
         return;
     }
     if (entry.kind == EntryKind::Bind && (!bind_device_live() || g_capture.row >= 0)) {
@@ -2404,7 +2632,7 @@ void register_offscreen_focus(UiContext& ctx, const Entry& entry)
     const bool adjustable = entry.kind == EntryKind::Row
         && (entry.row->widget == SettingWidget::Slider || entry.row->widget == SettingWidget::Stepper
             || entry.row->widget == SettingWidget::OptionalScale
-            || (entry.row->widget == SettingWidget::Enum && !picker_for_row(*entry.row)));
+            || (entry.row->widget == SettingWidget::Enum && !row_opens_modal(*entry.row)));
     const UiFocusKind kind = adjustable ? UiFocusKind::Adjustable : UiFocusKind::Activate;
     for (const bool mouse_column : {false, true}) {
         if (const UiId id = entry_focus_id(entry, mouse_column); id != 0) {
@@ -2868,10 +3096,14 @@ int build_header_controls(UiContext& ctx, const UiRect& line, const Fonts& fonts
 {
     const auto s = [&](float v) { return skin_px(ctx, v); };
     const char* adv_text = "Show advanced";
-    // A short On / Off cycler: the rows' column width does not fit beside the search box.
+    // A short switch: the rows' column width does not fit beside the search box.
     const SkinCyclerRects adv = skin_header_cycler_rects(ctx, line, adv_text, 80.0f, fonts.body);
-    const UiRect search{adv.label.x - s(28.0f) - s(340.0f), line.y + (line.h - s(44.0f)) / 2, s(340.0f), s(44.0f)};
+    const int search_w = skin_search_box_width(ctx, 340.0f, fonts.body);
+    const UiRect search{adv.label.x - s(28.0f) - search_w, line.y + (line.h - s(44.0f)) / 2, search_w, s(44.0f)};
 
+    if (!ctx.draw && ui_hover(ctx, search)) {
+        g_desc_custom = "Searches all settings, including advanced.";
+    }
     if (skin_search_box(ctx, search, ui_id("search"), g_search, fonts.body)) {
         if (!g_search.empty() && !g_search_holds_panel) {
             remember_category_scroll();
@@ -2887,8 +3119,8 @@ int build_header_controls(UiContext& ctx, const UiRect& line, const Fonts& fonts
     }
 
     const bool show_advanced = g_alpine_game_config.show_advanced_settings;
-    if (skin_labeled_cycler(ctx, adv.label, adv.toggle, adv_text, show_advanced ? "On" : "Off", fonts.body, true,
-                            ui_id("show_advanced"), skin::ink_title, skin::ink_status) != 0) {
+    if (skin_labeled_switch(ctx, adv.label, adv.toggle, adv_text, show_advanced, fonts.body, ui_id("show_advanced"),
+                            skin::ink_title, skin::ink_status)) {
         // A view preference, not a setting change: its baseline follows it, so it never counts.
         if (const SettingRow* row = settings_find("show_advanced_settings")) {
             setting_set_from_string(*row, show_advanced ? "0" : "1");
@@ -2931,8 +3163,10 @@ void build_bindings_header(UiContext& ctx, const UiRect& line, const Fonts& font
     int ctx_total = 0;
     for (int i = 0; i < ctx_count; ++i) {
         const auto id = static_cast<BindContextId>(i);
-        ctx_tabs[i] = StripTab{bind_context_label(id), bind_context_description(id)};
-        ctx_w[i] = strip_tab_width(ctx, ctx_tabs[i].label, fonts.caption_bold);
+        // The globe marks Global here as it marks the values the other contexts inherit from it.
+        ctx_tabs[i] = StripTab{bind_context_label(id), bind_context_description(id),
+                               id == BindContextId::Global ? "af_globe_icon" : nullptr};
+        ctx_w[i] = strip_tab_width(ctx, ctx_tabs[i].label, fonts.caption_bold, ctx_tabs[i].icon);
         ctx_total += ctx_w[i];
     }
 
@@ -3049,13 +3283,10 @@ void build_content(UiContext& ctx, const UiRect& view, const std::vector<Entry>&
                 form_draw_sub_header(ctx, rect, entry.header, fonts.body_bold);
                 break;
             case EntryKind::Row:
-                do_row(ctx, *entry.row, rect, entry.crumb, fonts, slider_readout_w, sync_state);
-                break;
-            case EntryKind::BindHeader:
-                draw_bind_header(ctx, rect, fonts);
+                do_row(ctx, *entry.row, rect, entry.crumb, entry.tree, fonts, slider_readout_w, sync_state);
                 break;
             case EntryKind::BindGroup:
-                form_draw_sub_header(ctx, rect, entry.header, fonts.body_bold);
+                do_bind_group(ctx, rect, entry.header, entry.bind_index, fonts);
                 break;
             case EntryKind::Bind:
                 do_bind_row(ctx, rect, entry.bind_index, fonts);
@@ -3111,21 +3342,30 @@ void draw_description_strip(UiContext& ctx, const UiRect& desc, const Fonts& fon
 void build_panel_footer(UiContext& ctx, const UiRect& line, bool searching, const Fonts& fonts)
 {
     const int btn_gap = skin_px(ctx, 16.0f);
-    const int revert_w = skin_button_width(ctx, "REVERT", fonts.body_bold, 140.0f);
-    const int reset_w = skin_button_width(ctx, "RESET CATEGORY", fonts.body_bold, 220.0f);
+    const int revert_w = skin_button_width(ctx, "REVERT ALL CHANGES", fonts.body_bold, 140.0f);
+    const auto reset_label = [](SettingCategory category) {
+        return std::format("RESET {}", string_to_upper(setting_category_name(category)));
+    };
+    // As wide as the longest category's label, so the footer holds still as the category changes.
+    int reset_w = 0;
+    for (const SettingCategory category : category_order) {
+        reset_w = std::max(reset_w, skin_button_width(ctx, reset_label(category).c_str(), fonts.body_bold, 220.0f));
+    }
+    // Never wider than leaves the buttons on the line; skin_button shrinks a label that no longer fits.
+    reset_w = std::min(reset_w, std::max(0, line.w - revert_w - btn_gap));
     const UiRect revert{line.x + line.w - revert_w, line.y, revert_w, line.h};
     const UiRect reset_cat{revert.x - btn_gap - reset_w, line.y, reset_w, line.h};
 
     // Bindings has its own reset (the current context's overrides, or the factory bindings).
     const bool bindings = g_category == SettingCategory::Bindings;
-    if (skin_button(ctx, reset_cat, "RESET CATEGORY", fonts.body_bold, SkinButton::Secondary,
+    if (skin_button(ctx, reset_cat, reset_label(g_category).c_str(), fonts.body_bold, SkinButton::Secondary,
                     !searching && (bindings ? bind_device_live() : category_has_resettable_rows(g_category)),
                     ui_id("reset_category"))) {
         g_modal = bindings ? Modal::ResetBindings : Modal::ResetCategory;
         ui_play_click();
     }
-    if (skin_button(ctx, revert, "REVERT", fonts.body_bold, SkinButton::Secondary, visible_change_count() > 0,
-                    ui_id("revert_session"))) {
+    if (skin_button(ctx, revert, "REVERT ALL CHANGES", fonts.body_bold, SkinButton::Secondary,
+                    visible_change_count() > 0, ui_id("revert_session"))) {
         g_modal = Modal::RevertSession;
         ui_play_click();
     }
@@ -3313,6 +3553,9 @@ void settings_menu_build(UiContext& ctx)
     else if (modal == Modal::ReticleEditor) {
         build_reticle_editor_modal(ctx, fonts, sync_state);
     }
+    else if (modal == Modal::Character) {
+        build_character_modal(ctx, fonts);
+    }
     else if (modal != Modal::None) {
         build_modal(ctx, fonts);
     }
@@ -3412,6 +3655,9 @@ void settings_menu_input()
     settings_menu_build(g_ui);
     g_ui.end_pass();
     write_committed_values();
+    if (g_player.commit_pick()) {
+        note_rows_changed();
+    }
 
     // A step of the path, or the player, goes back up the menus, Options closing as for Back.
     if (const int link = menu_strip_click(g_ui, path, links); link != -1) {
@@ -3476,6 +3722,7 @@ void settings_menu_enter()
     g_modal = Modal::None;
     g_desc_custom.clear();
     g_capture = BindCapture{};
+    g_bind_pending = BindPending{};
     g_bind_context = BindContextId::Global;
     g_bind_device = BindDevice::Keyboard;
     // The live ControlConfig has to be the true Global for as long as the menu can edit or save
@@ -3489,6 +3736,7 @@ void settings_menu_enter()
     g_picker_scroll = 0.0f;
     g_picker_scrolled_to = 0;
     g_color_pick = ColorPick{};
+    g_player.reset();
     g_baseline.clear();
     for (const SettingRow& row : settings_registry_all()) {
         g_baseline.emplace(&row, setting_get_as_string(row));
@@ -3510,6 +3758,8 @@ void settings_menu_do_frame(bool paused)
         settings_menu_input();
     }
 
+    // Before any of the frame's 2D: the preview switches the render target.
+    g_player.render_preview();
     menu_run_draw(g_ui, settings_menu_build);
     // Below the path strip.
     g_ui.draw_toasts(menu_font(false, 17.0f, menu_screen_scale()), skin_px(g_ui, menu_strip_h));
@@ -3519,6 +3769,7 @@ void settings_menu_do_frame(bool paused)
 void settings_menu_abandon()
 {
     bind_resume_contexts();
+    g_player.reset();
 }
 
 bool settings_menu_is_closed()
@@ -3526,6 +3777,8 @@ bool settings_menu_is_closed()
     // A queued state change never runs our frame again, so it cannot wait for the exit animation.
     if (rf::gameseq_get_pending_state() != 0) {
         bind_resume_contexts();
+        // The character modal may still be up.
+        g_player.reset();
         return true;
     }
     if (!g_closing) {

@@ -77,21 +77,6 @@ int map_filter_for(rf::NetGameType game_type)
     return std::ranges::find(map_filters, game_type) != map_filters.end() ? game_type : rf::NG_TYPE_UNK;
 }
 
-// Stock levels lead an unsearched list in this order.
-constexpr auto stock_levels = std::to_array<std::string_view>({
-    "dm01", "dm02", "dm03", "dm04", "dm05", "dm06", "dm07", "dm08", "dm09", "dm10",
-    "dm11", "dm12", "dm13", "dm14", "dm15", "dm16", "dm17", "dm18", "dm19", "dm20",
-    "ctf01", "ctf02", "ctf03", "ctf04", "ctf05", "ctf06", "ctf07",
-});
-
-int stock_rank(std::string_view filename)
-{
-    const std::string name = level_filename_without_ext(filename);
-    return static_cast<int>(std::ranges::find_if(stock_levels, [&](std::string_view level) {
-        return string_iequals(level, name);
-    }) - stock_levels.begin());
-}
-
 } // namespace
 
 void CreateGameMapsPanel::reset()
@@ -148,8 +133,9 @@ void CreateGameMapsPanel::filter()
             shown_.push_back(i);
         }
     }
+    // Stock levels lead an unsearched list.
     if (search_.empty()) {
-        std::ranges::stable_sort(shown_, {}, [&](int i) { return stock_rank(maps[i].filename); });
+        std::ranges::stable_sort(shown_, {}, [&](int i) { return listen_server_stock_level_rank(maps[i].filename); });
     }
 }
 
@@ -470,8 +456,9 @@ void CreateGameMapsPanel::draw_card(const UiContext& ctx, const std::string& fil
     const MenuCard card = menu_card(ctx, bounds);
     const int inner = card.inner;
     const int cap_h = rf::gr::get_font_height(font) + s(8.0f);
-    // A level known to have no image keeps only the caption band.
-    const int thumb_h = map_thumbnail_missing(filename) ? cap_h : inner * 9 / 16;
+    // The image area and the author line are kept whether or not their data has arrived, so the card never resizes
+    // under the cursor; a missing or pending image is the preview's dark fill.
+    const int thumb_h = inner * 9 / 16;
 
     struct Line
     {
@@ -479,9 +466,8 @@ void CreateGameMapsPanel::draw_card(const UiContext& ctx, const std::string& fil
         rf::Color color;
     };
     std::vector<Line> lines;
-    if (const MapLevelInfo* info = map_level_info_get(filename); info && !info->author.empty()) {
-        lines.push_back({"by " + info->author, skin::txt});
-    }
+    const MapLevelInfo* info = map_level_info_get(filename);
+    lines.push_back({info && !info->author.empty() ? "by " + info->author : std::string{}, skin::txt});
     const std::string types = "Game types: " + type_list(listen_server_game_types_for_level(filename));
     for (std::string& text : ui_wrap_text(types, inner, font)) {
         lines.push_back({std::move(text), skin::txt_hint});
@@ -532,9 +518,8 @@ void CreateGameMapsPanel::build(UiContext& ctx, const MenuPanel& panel, const Me
         const char* text = "Random order";
         const bool random = create_game_setup().random_rotation();
         const SkinCyclerRects rects = skin_header_cycler_rects(ctx, panel.header, text, 90.0f, font);
-        if (skin_labeled_cycler(ctx, rects.label, rects.toggle, text, random ? "On" : "Off", font, true,
-                                ui_id("cg_random_rotation"), skin::ink_title, skin::ink_status)
-            != 0) {
+        if (skin_labeled_switch(ctx, rects.label, rects.toggle, text, random, font, ui_id("cg_random_rotation"),
+                                skin::ink_title, skin::ink_status)) {
             create_game_setup().set_random_rotation(!random);
             ui_play_toggle(!random);
         }
@@ -668,7 +653,7 @@ void CreateGameMapsPanel::build_modal(UiContext& ctx)
     create_game_mutator_rows(ctx, scroll, view.x, y, scope, fonts);
     form_scroll_end(ctx, scroll, edit_scrolled_to_);
 
-    const int btn_w = s(200.0f);
+    const int btn_w = skin_button_width(ctx, "RESET ALL", fonts.body_bold, 200.0f);
     const int btn_gap = s(16.0f);
     const UiRect copy{dialog.x + s(24.0f), btn_y, btn_w, btn_h};
     const UiRect paste{copy.x + btn_w + btn_gap, btn_y, btn_w, btn_h};

@@ -250,6 +250,10 @@ struct SettingRow
     // Adjusts the ui_* fields on a copy of the row before a slider is drawn, for a track that depends
     // on another setting. Only sliders call it; the value is still read and written through the row.
     void (*ui_adjust)(SettingRow&) = nullptr;
+    // An Enum row storing a string: the values the menu offers, in order, each shown as stored.
+    std::vector<std::string> (*string_choices)() = nullptr;
+    // A sub-option of the row above it: the menu nests it under that row and lists it only while this is true.
+    bool (*sub_option_shown)() = nullptr;
 };
 
 // Table access
@@ -274,8 +278,8 @@ std::vector<int> setting_enum_offered(const SettingRow& row);
 // setting applies, never whether it can be changed. Hidden rows are still "enabled"; visibility
 // is a separate concern.
 bool setting_is_enabled(const SettingRow& row);
-// True when the menu leaves the row out of its category: SF_HIDDEN, or SF_ADVANCED while advanced
-// settings are not shown.
+// True when the menu leaves the row out of its category: SF_HIDDEN, SF_ADVANCED while advanced
+// settings are not shown, or a sub-option its row does not currently offer.
 bool setting_hidden_in_menu(const SettingRow& row);
 // Reason the row is disabled, or nullptr when it is enabled.
 const char* setting_disabled_reason(const SettingRow& row);
@@ -312,8 +316,6 @@ bool setting_format_ini_value(const SettingRow& row, rf::Player* player, std::st
 // the engine.
 std::string setting_sanitize_player_name(std::string_view value);
 constexpr size_t player_name_max_len = 20;
-// A name box's own cap is the ini's; the engine's commit is stricter.
-constexpr size_t player_name_field_len = 31;
 bool player_name_char_allowed(char c);
 // Why `text` cannot be committed as the player name, or nullptr when it can.
 const char* player_name_warning(const std::string& text);

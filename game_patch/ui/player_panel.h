@@ -16,6 +16,10 @@ bool player_panel_take_seat_request();
 class PlayerPanel final : public ColumnPanel
 {
 public:
+    PlayerPanel() = default;
+    // In a host's dialog: the dialog's band carries the title, and the host has its own name row.
+    explicit PlayerPanel(bool in_dialog) : in_dialog_{in_dialog} {}
+
     [[nodiscard]] bool is_open() const override
     {
         return open_;
@@ -34,7 +38,12 @@ public:
         return true;
     }
     void build(UiContext& ctx, const MenuPanel& panel, const MenuFonts& fonts) override;
-    void commit() override;
+    void commit() override
+    {
+        commit_pick();
+    }
+    // True when the hit-test pass's pick changed the setting.
+    bool commit_pick();
 
     // The host's enter: shut, and nothing held over from its last visit.
     void reset();
@@ -55,6 +64,7 @@ private:
     void build_name_row(UiContext& ctx, const UiRect& r, const MenuFonts& fonts);
     void build_grid(UiContext& ctx, const UiRect& well, int tile_font);
 
+    bool in_dialog_ = false;
     bool open_ = false;
     // Taken by the hit-test pass, acted on after it.
     int pending_character_ = -1;

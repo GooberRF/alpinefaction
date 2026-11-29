@@ -10,6 +10,9 @@
 // EN_CHANGE exactly as typing would - a dialog that stages values for a viewport preview picks up
 // clicks, drags and keystrokes through the one code path.
 
+// Spinner bound for a field with no real limit
+inline constexpr float alpine_spinner_unbounded = 100000.0f;
+
 void alpine_spinner_init(HWND hdlg, int idc_edit, int idc_spin, float step, float min_v,
                          float max_v, int decimals);
 

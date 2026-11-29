@@ -6,6 +6,7 @@ set(SRCS
     include/common/rope_curve.h
     include/common/alpine_mesh_scale.h
     include/common/alpine_ambience_region.h
+    include/common/alpine_weather_region.h
     include/common/alpine_camera_far_clip.h
     include/common/alpine_dir_light.h
     include/common/alpine_gas_region.h
@@ -120,6 +121,7 @@ set(GR_D3D11_CORE_SRCS
     include/common/gr_d3d11/gr_d3d11_solid.h
     include/common/gr_d3d11/gr_d3d11_state.h
     include/common/gr_d3d11/gr_d3d11_terrain.h
+    include/common/gr_d3d11/gr_d3d11_terrain_source.h
     include/common/gr_d3d11/gr_d3d11_texture.h
     include/common/gr_d3d11/gr_d3d11_transform.h
     include/common/gr_d3d11/gr_d3d11_util.h

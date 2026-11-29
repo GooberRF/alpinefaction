@@ -1,0 +1,158 @@
+# Alpine Faction's credits, shown under Extras > Credits.
+#
+# Each [[section]] is drawn in this file's order, centred. Every key is optional; those a section has are drawn in
+# this order:
+#   title   - a large title with a rule under it, opening a group of sections
+#   heading - a role, above the names
+#   names   - one per line; a name that is just "with" or "and" is drawn small, as a connector
+#   roles   - two columns, each entry ["name", "what they did"]
+#   text    - paragraphs, wrapped to the panel; a blank line starts another, a single line break is a space
+#   by      - who the text is from, drawn small under it
+
+[[section]]
+title = "Alpine Faction"
+
+[[section]]
+heading = "Project Team"
+names = ['Chris "Goober" Parsons', "natalie", "nick"]
+
+[[section]]
+heading = "Community"
+names = ["factionfiles.com", "discord.gg/factionfiles"]
+
+[[section]]
+title = "Additional Contributors"
+
+[[section]]
+heading = "Code"
+names = [
+    "is-this-c",
+    "AL2009man",
+    "jyh9521",
+    "Mystyle",
+    "MartianMadman",
+    "BLFY",
+]
+
+[[section]]
+heading = "Assets"
+roles = [
+    ["HeyItsDuke", "Big HUD rocket lock-on reticle"],
+    ["Intharth", "Team color vehicle textures"],
+    ["Vel", "Alpine powerup meshes"],
+]
+
+[[section]]
+heading = 'Level Evaluation for "power of 2" texture fix'
+names = ["HeyItsDuke", "Hiro"]
+
+[[section]]
+heading = "Beta Testing"
+names = [
+    "BATEMAN",
+    "DVL_IAC",
+    "EasyOnMe",
+    "ED BUNGHOLE",
+    "Haze202",
+    "HeyItsDuke",
+    "Hiro",
+    "icesolate",
+    "Intharth",
+    "is-this-c",
+    "liq",
+    "MysticaL-AceR",
+    "OK",
+    "space9h0st",
+    "Vel",
+    "Willson",
+    "and",
+    "everyone else who tried a test build and sent feedback",
+]
+
+[[section]]
+title = "Special Thanks"
+
+[[section]]
+heading = "Rafalh"
+text = "For authoring the Dash Faction codebase, an enormous amount of reverse engineering work on the game, level editor and asset formats, and for providing me with technical assistance when Alpine Faction was in its infancy."
+by = "Goober"
+
+[[section]]
+heading = "nick"
+text = "For extensive support and advice on virtually every aspect of the project, and for being a firm sounding board for even the most outlandish and ambitious ideas."
+by = "Goober"
+
+[[section]]
+heading = "natalie"
+text = "For technical assistance and extensive advice, and for all of the API work behind Alpine Faction's many integrations with FactionFiles."
+by = "Goober"
+
+[[section]]
+heading = "The Red Faction Community"
+text = "For a constant and steady stream of suggestions, feedback and bug reports, and for your continued support and enthusiasm for the game. We all contribute in our own way to keeping this incredible game and community moving forward, and Alpine Faction is for each and every one of us. I hope you enjoy!"
+by = "Goober"
+
+[[section]]
+title = "Dash Faction"
+
+[[section]]
+text = "Alpine Faction is a fork of Dash Faction."
+
+[[section]]
+heading = "Project Lead"
+names = ["Rafalh"]
+
+[[section]]
+heading = "Contributors"
+names = ['Chris "Goober" Parsons', "natalie", "is-this-c", "Mystyle"]
+
+[[section]]
+title = "Third-Party Assets"
+
+[[section]]
+roles = [
+    ["daveincamas & henderda", "Zipline sound"],
+    ["Drummyfish", "Jetpack model"],
+    ["F.M.Audio", "Fighter scrape sound"],
+    ["Indian_gamer2005", "Achievement sound"],
+    ["Jerimee", "Haste pickup sound"],
+    ["leeor_net", "Water caustics textures"],
+    ["LittleRobotSoundFactory", "Award sound"],
+    ["mcpable", "Jeep horn sound"],
+    ["Quaternius", "Scavenger cartridge model"],
+    ["Rob_Marion", "Ping location sound"],
+    ["Sadiquecat", "Haste jump sound"],
+    ["soneproject", "Kill sound"],
+    ["TechspiredMinds", "Vampire pickup sound"],
+    ["theplax", "Spray sound"],
+]
+
+[[section]]
+text = "For full attribution and license details, see licensing-info.txt."
+
+[[section]]
+title = "Open-Source Software"
+text = "Alpine Faction uses the following open-source third-party components."
+
+[[section]]
+names = [
+    "Bullet Physics",
+    "FreeType",
+    "LunaSVG and PlutoVG",
+    "stb",
+    "toml++",
+    "nlohmann/json",
+    "subhook",
+    "zlib and minizip",
+    "Win32++",
+    "minibsdiff",
+    "xxHash",
+    "d3d8to9",
+    "ed25519",
+    "base64",
+    "bc7enc_rdo",
+    "OPTIEdgar and Inconsolata fonts",
+]
+
+[[section]]
+text = "Alpine Faction is free software under the Mozilla Public License 2.0. Its source code is available on GitHub at github.com/gooberRF/alpinefaction."

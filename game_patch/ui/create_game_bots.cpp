@@ -489,7 +489,7 @@ void CreateGameBotsPanel::build(UiContext& ctx, const MenuPanel& panel, const Me
     build_pool(ctx, panes.left, font);
     build_roster(ctx, panes.right, font);
 
-    if (skin_button(ctx, panes.left_footer, "Apply Skill and Style to All", font, SkinButton::Secondary,
+    if (skin_button(ctx, panes.left_footer, "Apply skill and style to all", font, SkinButton::Secondary,
                     allowed && !roster().empty() && state.bot_skill >= 0 && state.bot_personality >= 0,
                     ui_id("cg_bots_apply"))) {
         for (ListenServerBot& bot : roster()) {

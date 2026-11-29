@@ -12,6 +12,7 @@
 #include <patch_common/MemUtils.h>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/FunHook.h>
+#include "alpine_spinner.h"
 #include "mesh.h"
 #include "mesh_browser.h"
 #include "mfc_types.h"
@@ -608,6 +609,23 @@ static void mesh_dialog_fix_extension(HWND hdlg, int ctrl_id,
     }
 }
 
+// Damage type factor fields, in MeshClutterProps::damage_type_factors order
+constexpr int mesh_dmg_ids[] = {
+    IDC_MESH_CLUTTER_DMG_BASH, IDC_MESH_CLUTTER_DMG_BULLET,
+    IDC_MESH_CLUTTER_DMG_AP_BULLET, IDC_MESH_CLUTTER_DMG_EXPLOSIVE,
+    IDC_MESH_CLUTTER_DMG_FIRE, IDC_MESH_CLUTTER_DMG_ENERGY,
+    IDC_MESH_CLUTTER_DMG_ELECTRICAL, IDC_MESH_CLUTTER_DMG_ACID,
+    IDC_MESH_CLUTTER_DMG_SCALDING, IDC_MESH_CLUTTER_DMG_CRUSH,
+};
+constexpr int mesh_dmg_spin_ids[] = {
+    IDC_MESH_CLUTTER_DMG_BASH_SPIN, IDC_MESH_CLUTTER_DMG_BULLET_SPIN,
+    IDC_MESH_CLUTTER_DMG_AP_BULLET_SPIN, IDC_MESH_CLUTTER_DMG_EXPLOSIVE_SPIN,
+    IDC_MESH_CLUTTER_DMG_FIRE_SPIN, IDC_MESH_CLUTTER_DMG_ENERGY_SPIN,
+    IDC_MESH_CLUTTER_DMG_ELECTRICAL_SPIN, IDC_MESH_CLUTTER_DMG_ACID_SPIN,
+    IDC_MESH_CLUTTER_DMG_SCALDING_SPIN, IDC_MESH_CLUTTER_DMG_CRUSH_SPIN,
+};
+static_assert(std::size(mesh_dmg_ids) == std::size(mesh_dmg_spin_ids));
+
 // Update dialog controls based on mesh type and material info
 static void mesh_dialog_update_state(HWND hdlg)
 {
@@ -656,6 +674,7 @@ static void mesh_dialog_update_state(HWND hdlg)
     // Material overrides: enable/disable controls based on filename
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_LIST), has_filename);
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_SLOT), has_filename);
+    EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_SLOT_SPIN), has_filename);
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_FILENAME), has_filename);
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_ADD), has_filename);
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_REMOVE), has_filename);
@@ -663,21 +682,20 @@ static void mesh_dialog_update_state(HWND hdlg)
     // Clutter properties: enable/disable based on "Is Clutter" checkbox
     bool is_clutter = (IsDlgButtonChecked(hdlg, IDC_MESH_IS_CLUTTER) == BST_CHECKED);
     static const int clutter_controls[] = {
-        IDC_MESH_CLUTTER_LIFE,
+        IDC_MESH_CLUTTER_LIFE, IDC_MESH_CLUTTER_LIFE_SPIN,
         IDC_MESH_CLUTTER_DEBRIS, IDC_MESH_CLUTTER_DEBRIS_SELECT,
-        IDC_MESH_CLUTTER_VCLIP, IDC_MESH_CLUTTER_EXPLODE_RADIUS,
-        IDC_MESH_CLUTTER_DEBRIS_VEL,
+        IDC_MESH_CLUTTER_VCLIP, IDC_MESH_CLUTTER_EXPLODE_RADIUS, IDC_MESH_CLUTTER_EXPLODE_RADIUS_SPIN,
+        IDC_MESH_CLUTTER_DEBRIS_VEL, IDC_MESH_CLUTTER_DEBRIS_VEL_SPIN,
         IDC_MESH_CLUTTER_CORPSE, IDC_MESH_CLUTTER_CORPSE_SELECT,
         IDC_MESH_CLUTTER_CORPSE_STATE_ANIM, IDC_MESH_CLUTTER_CORPSE_COLLISION,
         IDC_MESH_CLUTTER_CORPSE_MATERIAL,
-        IDC_MESH_CLUTTER_DMG_BASH, IDC_MESH_CLUTTER_DMG_BULLET,
-        IDC_MESH_CLUTTER_DMG_AP_BULLET, IDC_MESH_CLUTTER_DMG_EXPLOSIVE,
-        IDC_MESH_CLUTTER_DMG_FIRE, IDC_MESH_CLUTTER_DMG_ENERGY,
-        IDC_MESH_CLUTTER_DMG_ELECTRICAL, IDC_MESH_CLUTTER_DMG_ACID,
-        IDC_MESH_CLUTTER_DMG_SCALDING, IDC_MESH_CLUTTER_DMG_CRUSH,
     };
     for (int id : clutter_controls) {
         EnableWindow(GetDlgItem(hdlg, id), is_clutter);
+    }
+    for (std::size_t di = 0; di < std::size(mesh_dmg_ids); di++) {
+        EnableWindow(GetDlgItem(hdlg, mesh_dmg_ids[di]), is_clutter);
+        EnableWindow(GetDlgItem(hdlg, mesh_dmg_spin_ids[di]), is_clutter);
     }
 
     // Corpse mesh type label and conditional enable/disable of corpse state anim + collision
@@ -896,18 +914,24 @@ static INT_PTR CALLBACK MeshDialogProc(HWND hdlg, UINT msg, WPARAM wparam, LPARA
             }
 
             // Damage type factor edit fields
-            static const int dmg_ids[] = {
-                IDC_MESH_CLUTTER_DMG_BASH, IDC_MESH_CLUTTER_DMG_BULLET,
-                IDC_MESH_CLUTTER_DMG_AP_BULLET, IDC_MESH_CLUTTER_DMG_EXPLOSIVE,
-                IDC_MESH_CLUTTER_DMG_FIRE, IDC_MESH_CLUTTER_DMG_ENERGY,
-                IDC_MESH_CLUTTER_DMG_ELECTRICAL, IDC_MESH_CLUTTER_DMG_ACID,
-                IDC_MESH_CLUTTER_DMG_SCALDING, IDC_MESH_CLUTTER_DMG_CRUSH,
-            };
-            for (int di = 0; di < 10; di++) {
+            for (std::size_t di = 0; di < std::size(mesh_dmg_ids); di++) {
                 snprintf(buf2, sizeof(buf2), "%.1f", cp.damage_type_factors[di]);
-                SetDlgItemTextA(hdlg, dmg_ids[di], buf2);
+                SetDlgItemTextA(hdlg, mesh_dmg_ids[di], buf2);
+                // The game takes negatives too, but they have no use, so the spinners stop at 0
+                alpine_spinner_init(hdlg, mesh_dmg_ids[di], mesh_dmg_spin_ids[di], 0.1f, 0.0f,
+                                    alpine_spinner_unbounded, 1);
             }
+            // -1 is invulnerable
+            alpine_spinner_init(hdlg, IDC_MESH_CLUTTER_LIFE, IDC_MESH_CLUTTER_LIFE_SPIN, 1.0f, -1.0f,
+                                alpine_spinner_unbounded, 1);
+            alpine_spinner_init(hdlg, IDC_MESH_CLUTTER_EXPLODE_RADIUS, IDC_MESH_CLUTTER_EXPLODE_RADIUS_SPIN, 0.5f,
+                                0.0f, alpine_spinner_unbounded, 1);
+            alpine_spinner_init(hdlg, IDC_MESH_CLUTTER_DEBRIS_VEL, IDC_MESH_CLUTTER_DEBRIS_VEL_SPIN, 0.5f, 0.0f,
+                                alpine_spinner_unbounded, 1);
         }
+        alpine_spinner_init(hdlg, IDC_MESH_DRAW_SCALE, IDC_MESH_DRAW_SCALE_SPIN, 0.05f, alpine_mesh_scale::min_scale,
+                            alpine_mesh_scale::max_scale, 2);
+        alpine_spinner_init_int(hdlg, IDC_MESH_OVERRIDE_SLOT, IDC_MESH_OVERRIDE_SLOT_SPIN, 1, 0, 255);
 
         // Set up the material overrides ListView columns
         {
@@ -1281,15 +1305,8 @@ static INT_PTR CALLBACK MeshDialogProc(HWND hdlg, UINT msg, WPARAM wparam, LPARA
                         ? static_cast<int8_t>(sel - 1) : static_cast<int8_t>(-1);
                 }
 
-                static const int dmg_ids[] = {
-                    IDC_MESH_CLUTTER_DMG_BASH, IDC_MESH_CLUTTER_DMG_BULLET,
-                    IDC_MESH_CLUTTER_DMG_AP_BULLET, IDC_MESH_CLUTTER_DMG_EXPLOSIVE,
-                    IDC_MESH_CLUTTER_DMG_FIRE, IDC_MESH_CLUTTER_DMG_ENERGY,
-                    IDC_MESH_CLUTTER_DMG_ELECTRICAL, IDC_MESH_CLUTTER_DMG_ACID,
-                    IDC_MESH_CLUTTER_DMG_SCALDING, IDC_MESH_CLUTTER_DMG_CRUSH,
-                };
-                for (int di = 0; di < 10; di++) {
-                    GetDlgItemTextA(hdlg, dmg_ids[di], tmp, sizeof(tmp));
+                for (std::size_t di = 0; di < std::size(mesh_dmg_ids); di++) {
+                    GetDlgItemTextA(hdlg, mesh_dmg_ids[di], tmp, sizeof(tmp));
                     new_clutter.damage_type_factors[di] = static_cast<float>(atof(tmp));
                 }
 
@@ -1345,6 +1362,10 @@ static INT_PTR CALLBACK MeshDialogProc(HWND hdlg, UINT msg, WPARAM wparam, LPARA
             EndDialog(hdlg, IDCANCEL);
             return TRUE;
         }
+        break;
+
+    case WM_NOTIFY:
+        if (alpine_spinner_handle_notify(hdlg, lparam)) return TRUE;
         break;
     }
     return FALSE;
