@@ -75,6 +75,8 @@ struct FormLine
     bool hot = false;
     // The reset icon was pressed (hit-test pass).
     bool reset = false;
+    // The rows' body font, which sizes the control column; -1 takes the plain width.
+    int font = -1;
 };
 
 // The row less its control, which the caller builds next on the line it returns.

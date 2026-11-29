@@ -13,11 +13,12 @@ namespace
 constexpr float crumb_gap = 4.0f;
 constexpr float sub_option_indent = 40.0f;
 
-// `w_ref` reference pixels, or wider where the body font can't shrink to fit a value, up to half the row.
-int form_control_w(const UiContext& ctx, const UiRect& row, float w_ref)
+// `w_ref` reference pixels, or wider where `font` can't shrink to fit a value, up to half the row. The rows' font
+// rather than one picked from the clip, which a scroll region narrows in the draw pass only.
+int form_control_w(const UiContext& ctx, const UiRect& row, float w_ref, int font)
 {
     const int w = skin_px(ctx, w_ref);
-    return std::max(w, std::min(skin_text_box_px(ctx, w_ref, menu_fonts(ctx.scale()).body), row.w / 2));
+    return std::max(w, std::min(skin_text_box_px(ctx, w_ref, font), row.w / 2));
 }
 
 } // namespace
@@ -76,7 +77,8 @@ FormLine form_row(UiContext& ctx, const FormRow& row, const FormFonts& fonts)
                             static_cast<float>(dot), static_cast<float>(dot) * 0.5f, skin::amber);
         }
         // Clear of a control of the usual width, which a narrow form would otherwise run the label under.
-        const int label_w = d.x + (line_ctl_right - r.x) - form_control_w(ctx, r, skin::control_w) - gap - tx;
+        const int label_w =
+            d.x + (line_ctl_right - r.x) - form_control_w(ctx, r, skin::control_w, fonts.body) - gap - tx;
         const std::string label = ui_fit_end(row.label, std::max(0, label_w), fonts.body);
         rf::gr::set_color(form_label_color(row.enabled, hovered || row.modified, focused));
         rf::gr::string(tx, label_y, label.c_str(), fonts.body);
@@ -96,7 +98,7 @@ FormLine form_row(UiContext& ctx, const FormRow& row, const FormFonts& fonts)
         }
     }
 
-    FormLine line{r, line_ctl_right, row.enabled, hovered || focused, false};
+    FormLine line{r, line_ctl_right, row.enabled, hovered || focused, false, fonts.body};
     if (row.modified && row.enabled && row.reset_id != 0) {
         const UiRect reset_rect{ctl_right - reset_w, r.y + (r.h - reset_w) / 2, reset_w, reset_w};
         line.reset = skin_icon_button(ctx, reset_rect, "af_reset_icon", skin::amber, skin::ink_title, row.reset_id);
@@ -148,7 +150,7 @@ void form_draw_sub_header(const UiContext& ctx, const UiRect& r, const char* tex
 UiRect form_control_rect(const UiContext& ctx, const FormLine& line, float w_ref, float h_ref)
 {
     const UiRect& row = line.rect;
-    const int w = form_control_w(ctx, row, w_ref);
+    const int w = form_control_w(ctx, row, w_ref, line.font);
     const int h = h_ref > 0.0f ? skin_px(ctx, h_ref) : row.h;
     return UiRect{line.ctl_right - w, row.y + (row.h - h) / 2, w, h};
 }

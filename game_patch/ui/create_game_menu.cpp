@@ -1156,7 +1156,7 @@ void CreateGameRowsPanel::build_options(UiContext& ctx, FormScroll& scroll, int 
             const int by = rect->y + (rect->h - h) / 2;
             const UiRect load{line.ctl_right - bw, by, bw, h};
             const UiRect save{load.x - gap - bw, by, bw, h};
-            const int dw = skin_px(ctx, skin::control_w);
+            const int dw = form_control_rect(ctx, line, skin::control_w, skin::widget_h).w;
             const UiRect drop{save.x - gap - dw, by, dw, h};
             static const std::vector<std::string> none{"None saved"};
             int sel = any ? g_saved_index : 0;

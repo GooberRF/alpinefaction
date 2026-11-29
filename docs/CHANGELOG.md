@@ -16,6 +16,9 @@ Version 1.5.1 (Trillium): Not yet released
 - Add `MP level` menu background, which runs a chosen multiplayer level behind the main menu and cycles through its cutscene cameras (Direct3D 11 renderer only)
 - Make the scrollbar of long dropdown lists in the menus draggable
 - Add `Item bobbing` option (`mp_itembob` console command) to make spinning items in multiplayer also bob up and down
+- Add `Scoreboard when dead` option (`ui_scoreboard_on_death` console command) to stop the scoreboard opening automatically while dead
+- Add spinners to more numeric fields in the level editor, including those in `Level Properties` and on the `Mesh`, `Weather Region` and `Ambience Region` object dialogs
+- Add a vclip dropdown to the `Explode` event properties in the level editor, like the one in `Play_Vclip`
 - Add `Master volume` option (`cl_mastervolume` console command) to scale all game audio without changing the balance between sound types
 - Replace the menus' On/Off cyclers with sliding switches
 - Allow rotating the 3D model previews in `Multiplayer > Player` and `Extras > Reference` by dragging them
@@ -47,9 +50,6 @@ Version 1.5.1 (Trillium): Not yet released
 - Keep the `Host Game` map preview card a constant size while it loads
 - Redraw the `Host Game` edit icon as a pencil
 - Use sentence case for the `Host Game` option labels
-- Add `Scoreboard when dead` option (`ui_scoreboard_on_death` console command) to stop the scoreboard opening automatically while dead
-- Add spinners to more numeric fields in the level editor, including those in `Level Properties` and on the `Mesh`, `Weather Region` and `Ambience Region` object dialogs
-- Add a vclip dropdown to the `Explode` event properties in the level editor, like the one in `Play_Vclip`
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -62,11 +62,6 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix a fatal error when returning to the game in fullscreen on systems that refuse exclusive fullscreen, such as some laptops with switchable graphics (Direct3D 11 renderer only)
 - Fix terrain without calculated lighting getting half the sunlight that `Calculate Lighting` bakes into it, and getting twice the sunlight when drawing lightmaps without textures
 - Fix `Box` `Apply Map` in level editor texture mode taking an excessive amount of time on levels with a lot of geometry
-- Fix player name fields accepting more than 20 characters, and show why typing stops
-- Fix menu text fields hiding the end of the text while typing
-- Fix clicks at the edge of a menu dropdown list selecting the wrong entry
-- Fix menu help text sitting too high in its strip
-- Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
 - Fix particle emitters moved by an `Anchor_Marker` event vanishing or drawing in the wrong room after crossing into another room
 - Fix deleting a mover's brush in the level editor leaving its keyframes behind, invisible but still selectable
 - Fix the level editor's `Select Objects` and `Show/Hide Objects` lists showing and counting each keyframe twice
@@ -74,6 +69,11 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix level editor group `Duplicate` failing with a file not found error the first time it is used
 - Fix possible level editor crash when closing the editor
 - Fix number fields in level editor object dialogs lagging behind while dragging their spinners
+- Fix player name fields accepting more than 20 characters, and show why typing stops
+- Fix menu text fields hiding the end of the text while typing
+- Fix clicks at the edge of a menu dropdown list selecting the wrong entry
+- Fix menu help text sitting too high in its strip
+- Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
 
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------

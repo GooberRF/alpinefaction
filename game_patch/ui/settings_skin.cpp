@@ -1923,7 +1923,17 @@ bool skin_search_box(UiContext& ctx, const UiRect& r, UiId id, std::string& text
     }
     else {
         rf::gr::set_color(skin::txt_hi);
-        const SkinText shown = skin_fit_text(ctx, text, font, di.w);
+        SkinText shown;
+        if (editing) {
+            // Typing goes on at the end, so an edit keeps the end and the caret in view.
+            const int max_w = di.w - skin_px(ctx, 4.0f);
+            const int fitted =
+                skin_fit_font_to(ctx, font, [&](int f) { return rf::gr::get_string_size(text, f).first <= max_w; });
+            shown = SkinText{ui_fit_tail(text, max_w, fitted), fitted};
+        }
+        else {
+            shown = skin_fit_text(ctx, text, font, di.w);
+        }
         const int ty = d.y + (d.h - font_h(shown.font)) / 2;
         rf::gr::string(di.x, ty, shown.text.c_str(), shown.font);
         if (editing) {

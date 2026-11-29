@@ -1793,7 +1793,7 @@ void do_bind_group(UiContext& ctx, const UiRect& r, const char* caption, int gro
     }
     // In line with the rows' override revert arrows.
     const int icon = skin_px(ctx, skin::icon_size);
-    const UiRect reset{key_x - icon - skin_px(ctx, 20.0f), r.y + (r.h - icon) / 2, icon, icon};
+    const UiRect reset{key_x - icon - skin_px(ctx, 14.0f), r.y + (r.h - icon) / 2, icon, icon};
     if (!ctx.draw && ui_hover(ctx, reset)) {
         g_desc_custom = "Reset this group. Clashing bindings elsewhere are unbound.";
     }
@@ -2117,7 +2117,7 @@ ModalCopy modal_copy()
             }
             const char* self = bind_action_name(pending.row);
             std::string body = g_bind_context != BindContextId::Global
-                ? std::format("{} is already bound to {} in {}. Bind it to {} instead?", input, other,
+                ? std::format("{} is already bound to {} in the {} context. Bind it to {} instead?", input, other,
                               bind_context_label(g_bind_context), self)
                 : std::format("{} is already bound to {}. Bind it to {} instead?", input, other, self);
             return ModalCopy{pending.mouse ? "BUTTON ALREADY IN USE" : "KEY ALREADY IN USE", std::move(body),
@@ -2257,11 +2257,12 @@ void build_modal(UiContext& ctx, const Fonts& fonts)
     const int dialog_w = s(760.0f);
     const int text_w = dialog_w - 2 * pad - 2 * s(24.0f);
     // The body names a context, category or action, so its length varies; it shrinks to fit like a
-    // label, and one that still does not fit takes a second line, which the dialog grows by.
+    // label, and one that still does not fit takes more lines, which the dialog grows by.
     const SkinText fitted = skin_fit_text(ctx, body, fonts.body, text_w);
     const int body_line_h = rf::gr::get_font_height(fonts.body) + s(4.0f);
-    const bool wrap_body = fitted.text != body;
-    const int extra_h = wrap_body ? body_line_h : 0;
+    const int body_lines =
+        fitted.text != body ? static_cast<int>(ui_wrap_text(body, text_w, fonts.body).size()) : 1;
+    const int extra_h = (body_lines - 1) * body_line_h;
 
     const MenuDialog frame = menu_dialog(ctx, dialog_w, s(280.0f) + extra_h, copy.title.c_str(), fonts.section);
     const UiRect& dialog = frame.frame;
@@ -2275,8 +2276,8 @@ void build_modal(UiContext& ctx, const Fonts& fonts)
     const UiRect cancel_rect{confirm_rect.x - s(16.0f) - cancel_w, btn_y, cancel_w, btn_h};
 
     if (ctx.draw) {
-        if (wrap_body) {
-            ui_draw_line_block(UiRect{body_box.x + s(24.0f), body_box.y + s(24.0f), text_w, 2 * body_line_h},
+        if (body_lines > 1) {
+            ui_draw_line_block(UiRect{body_box.x + s(24.0f), body_box.y + s(24.0f), text_w, body_lines * body_line_h},
                                {body}, fonts.body, body_line_h, skin::txt_hi.red, skin::txt_hi.green,
                                skin::txt_hi.blue);
         }
@@ -2626,7 +2627,7 @@ int build_header_controls(UiContext& ctx, const UiRect& line, const Fonts& fonts
 {
     const auto s = [&](float v) { return skin_px(ctx, v); };
     const char* adv_text = "Show advanced";
-    // A short On / Off cycler: the rows' column width does not fit beside the search box.
+    // A short switch: the rows' column width does not fit beside the search box.
     const SkinCyclerRects adv = skin_header_cycler_rects(ctx, line, adv_text, 80.0f, fonts.body);
     const int search_w = skin_search_box_width(ctx, 340.0f, fonts.body);
     const UiRect search{adv.label.x - s(28.0f) - search_w, line.y + (line.h - s(44.0f)) / 2, search_w, s(44.0f)};
