@@ -897,6 +897,18 @@ const SettingRow rows[] = {
         .flags = SF_MP_ONLY,
     },
     {
+        .id = "scoreboard_on_death",
+        .key = "ScoreboardOnDeath",
+        .label = "Scoreboard when dead",
+        .tooltip = "Show the scoreboard while you are dead.",
+        .category = Cat::Hud,
+        .subcategory = "Scoreboard",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::scoreboard_on_death},
+        .flags = SF_MP_ONLY,
+        .console_cmd = "ui_scoreboard_on_death",
+    },
+    {
         .id = "scoreboard_cursor",
         .key = "ScoreboardCursor",
         .label = "Scoreboard cursor",

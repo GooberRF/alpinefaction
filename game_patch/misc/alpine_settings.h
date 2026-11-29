@@ -421,6 +421,7 @@ struct AlpineGameSettings
     bool reduced_speed_in_background = false;
     bool direct_input = true;
     bool scoreboard_anim = true;
+    bool scoreboard_on_death = true;
     bool scoreboard_cursor = true;
     bool scoreboard_cursor_hint = true;
     bool legacy_bob = false;

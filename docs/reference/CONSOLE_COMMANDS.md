@@ -214,6 +214,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `ui_runtimer` | | Toggles the RUN game type timer. Default: on. |
 | `ui_scoreboard_cursor` | | Toggles the scoreboard cursor, used to hover over players and scroll the player list. Default: on. |
 | `ui_scoreboard_cursor_hint` | | Toggles the scoreboard cursor hint text. Default: on. |
+| `ui_scoreboard_on_death` | | Toggles showing the scoreboard while dead. Default: on. |
 | `ui_scoreboard_simplesplit` | | Toggles whether each scoreboard group is shown individually. Default: on. |
 | `ui_scoreboard_split_bots` | | Toggles grouping bots separately on the scoreboard. Default: off. |
 | `ui_scoreboard_split_browsers` | | Toggles grouping browsers separately on the scoreboard. Default: on. |
