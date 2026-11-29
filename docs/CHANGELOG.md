@@ -50,6 +50,7 @@ Version 1.5.1 (Trillium): Not yet released
 - Keep the `Host Game` map preview card a constant size while it loads
 - Redraw the `Host Game` edit icon as a pencil
 - Use sentence case for the `Host Game` option labels
+- Redesign the `Extras > Credits` screen with separate Alpine Faction and Red Faction credits panels
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

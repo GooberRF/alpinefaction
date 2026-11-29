@@ -476,11 +476,11 @@ int shrink_font(int font, float min_ratio, int min_px, const std::function<bool(
 }
 
 // `text` as draw_two_line_label lays it out at `font`: one line when it fits `max_w`, else two broken at the space
-// that leaves the wider line narrowest.
+// that leaves the wider line narrowest. A line break in `text` always breaks it there.
 std::vector<std::string_view> two_line_parts(std::string_view text, int font, int max_w)
 {
-    std::size_t split = std::string_view::npos;
-    if (rf::gr::get_string_size(text, font).first > max_w) {
+    std::size_t split = text.find('\n');
+    if (split == std::string_view::npos && rf::gr::get_string_size(text, font).first > max_w) {
         int best = std::numeric_limits<int>::max();
         for (std::size_t i = text.find(' '); i != std::string_view::npos; i = text.find(' ', i + 1)) {
             const int wider = std::max(rf::gr::get_string_size(text.substr(0, i), font).first,

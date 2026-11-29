@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 #include "../rf/gr/gr.h"
+#include "../rf/gr/gr_font.h"
 #include "../rf/input.h"
 
 // Immediate-mode UI toolkit shared by the Alpine overlays and the settings menu.
@@ -509,6 +510,24 @@ std::string ui_fit_end(std::string_view text, int max_w, int font, bool trim_spa
 std::string ui_fit_tail(std::string_view text, int max_w, int font);
 std::vector<std::string> ui_wrap_text(std::string_view text, int max_w, int font);
 void ui_draw_wrapped(const UiContext& ctx, const UiRect& r, std::string_view text, int font, int line_h);
+// Plain text as paragraphs: a blank line starts one, a single line break is a space.
+std::vector<std::string> ui_split_paragraphs(std::string_view text);
+
+// One line of a laid-out text block, relative to the block's top-left.
+struct UiTextLine
+{
+    std::string text;
+    int x = 0;
+    int y = 0;
+    int font = 0;
+    rf::Color color{};
+    bool rule = false; // a divider `x`..`x + w`, drawn instead of text
+    int w = 0;
+    rf::gr::TextAlignment align = rf::gr::ALIGN_LEFT;
+};
+// Draw pass, inside the scroll region of `view`: a block whose top-left is at (x, y), skipping the lines out of view.
+void ui_draw_text_lines(const UiContext& ctx, const std::vector<UiTextLine>& lines, int x, int y, const UiRect& view,
+                        int rule_h);
 int ui_line_block_height(const std::vector<std::string>& lines, int max_w, int font, int line_h, int max_h);
 void ui_draw_line_block(const UiRect& r, const std::vector<std::string>& lines, int font, int line_h,
                         int red, int green, int blue);

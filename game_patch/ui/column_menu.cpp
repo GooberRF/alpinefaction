@@ -276,7 +276,10 @@ std::vector<std::string> ColumnMenu::path(std::vector<std::string> crumbs) const
     std::vector<std::string> path = std::move(crumbs);
     path.push_back(crumb_);
     if (const int lit_slot = panel_slot(lit_panel()); lit_slot >= 0) {
-        path.push_back(buttons_[lit_slot].label);
+        // On one line, though the button breaks it.
+        std::string label = buttons_[lit_slot].label;
+        std::ranges::replace(label, '\n', ' ');
+        path.push_back(std::move(label));
     }
     return path;
 }
