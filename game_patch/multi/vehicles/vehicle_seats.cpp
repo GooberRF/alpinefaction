@@ -833,7 +833,7 @@ namespace
 
     // The vehicle a Use press would act on right now, with the entry answer the server would give.
     // False when no prompt belongs on screen at all.
-    bool vehicle_use_prompt_query(int* out_class, int* out_reason)
+    bool vehicle_use_prompt_query(int* out_class, int* out_reason, int* out_seat)
     {
         if (!vehicle_level_has_factories()) {
             return false; // no hull can exist, so the 10 Hz player_find_use_target sweep is pure cost
@@ -870,10 +870,12 @@ namespace
         }
         vehicle_hull_entry_allowed(vehicle, rf::local_player, out_reason, seat);
         *out_class = vehicle_class;
+        // The prompt names the seat the press would get.
+        *out_seat = seat == static_cast<int>(vehicle_seat_auto) ? vehicle_lowest_free_seat(vehicle) : seat;
         return true;
     }
 
-    std::string vehicle_use_prompt_build(int vehicle_class, int reason)
+    std::string vehicle_use_prompt_build(int vehicle_class, int reason, int seat)
     {
         const std::string name{vehicle_class_display_name(vehicle_class)};
         switch (reason) {
@@ -890,7 +892,23 @@ namespace
         default:
             break;
         }
-        return "Press " + get_action_bind_name_or(rf::CC_ACTION_USE, "?") + " to enter the " + name;
+        const std::string press = "Press " + get_action_bind_name_or(rf::CC_ACTION_USE, "?");
+        if (seat > 0) {
+            return vehicle_class == VDC_JEEP && seat == 1 ? press + " to man the " + name + "'s gun"
+                                                          : press + " to board the " + name;
+        }
+        if (seat < 0) {
+            return press + " to enter the " + name;
+        }
+        switch (vehicle_class) {
+        case VDC_TURRET:
+            return press + " to man the " + name;
+        case VDC_FIGHTER:
+        case VDC_SUB:
+            return press + " to pilot the " + name;
+        default:
+            return press + " to drive the " + name;
+        }
     }
 
     // Release a rider the stated occupancy no longer seats. `announced` is the packet's changed
@@ -1393,16 +1411,20 @@ const std::string& vehicle_use_prompt_text()
 {
     int vehicle_class = -1;
     int reason = VEHICLE_ENTRY_OK;
-    if (!vehicle_use_prompt_query(&vehicle_class, &reason)) {
+    int seat = -1;
+    if (!vehicle_use_prompt_query(&vehicle_class, &reason, &seat)) {
         g_vehicle_state.use_prompt_text.clear();
         g_vehicle_state.use_prompt_class = -1;
         g_vehicle_state.use_prompt_reason = -1;
+        g_vehicle_state.use_prompt_seat = -1;
         return g_vehicle_state.use_prompt_text;
     }
-    if (vehicle_class != g_vehicle_state.use_prompt_class || reason != g_vehicle_state.use_prompt_reason) {
+    if (vehicle_class != g_vehicle_state.use_prompt_class || reason != g_vehicle_state.use_prompt_reason
+        || seat != g_vehicle_state.use_prompt_seat) {
         g_vehicle_state.use_prompt_class = vehicle_class;
         g_vehicle_state.use_prompt_reason = reason;
-        g_vehicle_state.use_prompt_text = vehicle_use_prompt_build(vehicle_class, reason);
+        g_vehicle_state.use_prompt_seat = seat;
+        g_vehicle_state.use_prompt_text = vehicle_use_prompt_build(vehicle_class, reason, seat);
     }
     return g_vehicle_state.use_prompt_text;
 }

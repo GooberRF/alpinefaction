@@ -58,6 +58,7 @@ Version 1.5.1 (Trillium): Not yet released
 - Show `Host Game` options and mutators for the selected game type even when no map of that type is in the rotation yet
 - Add 40, 80, and 160 m/s options to the level editor camera speed dropdown
 - Mark cut-off player names on the scoreboard with `...` instead of `-`
+- Name the seat in vehicle enter prompts
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
