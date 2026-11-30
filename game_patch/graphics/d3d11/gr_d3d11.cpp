@@ -716,9 +716,10 @@ namespace gr::d3d11
         outline_renderer_->flush(*mesh_renderer_);
         // The .vfx outlines (the salvage flag) are queued at scene setup and have no
         // natural render path, so they drain here, under the saved scene camera: normally
-        // when flush_scene_outlines() runs once the world is drawn, else on an earlier 2D
-        // bitmap. flush_vfx() empties the queue, so later calls are no-ops. A drain before
-        // the world is drawn would be overwritten (see Renderer::zbuffer_clear).
+        // when flush_scene_outlines() runs once the world is drawn (gameplay and the menu
+        // scene both call it), or, failing that, on the first 2D bitmap drawn after it.
+        // flush_vfx() empties the queue, so later calls are no-ops. A drain before the
+        // world is drawn would be overwritten (see Renderer::zbuffer_clear).
         //
         // A 2D bitmap can be issued while the rail-gun scanner texture is bound, and an
         // outline must never land there.

@@ -56,6 +56,7 @@ Version 1.5.1 (Trillium): Not yet released
 - Show the `Burning glow` option in multiplayer, where it controls the light from burning vehicles (Direct3D 11 renderer only)
 - Add `Objective countdown size` option (`ui_scale_objective_countdown` console command) to size objective countdowns separately from damage numbers
 - Show `Host Game` options and mutators for the selected game type even when no map of that type is in the rotation yet
+- Move the `Hide no-damage falls` and `Verbose timer` options behind the `Show advanced settings` option
 
 [@nickalreadyinuse](https://github.com/nickalreadyinuse)
 - Make the mouse wheel adjust menu sliders
@@ -85,8 +86,6 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix menu help text sitting too high in its strip
 - Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
 - Fix `Host Game` options showing as changed, with a reset button, when set back to their default value
-
-[@nickalreadyinuse](https://github.com/nickalreadyinuse)
 - Fix outlines seen through walls drawing over the first-person weapon and the HUD (Direct3D 11 renderer only)
 
 Version 1.5.0 (Trillium): Released Nov-20-2026

@@ -232,6 +232,8 @@ struct SettingRow
     // Default in ini text form, for rows whose storage is not AlpineGameSettings /
     // AlpineCoreConfig / GameConfig (those compare against a default constructed struct instead).
     const char* default_str = nullptr;
+    // In place of default_str, for a default that changes at run time.
+    const char* (*default_fn)() = nullptr;
     // Presentation range for slider rows: what the track spans and how the readout reads. The
     // accessor's own clamp is the storage contract and is never widened by these; a slider whose
     // ui range reaches past the clamp simply cannot store the extreme. ui_max < ui_min means the

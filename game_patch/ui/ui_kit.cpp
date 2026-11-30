@@ -19,6 +19,8 @@ namespace
 constexpr size_t pending_key_max = 64; // each key word queues one entry; the key ring holds 16
 constexpr uint32_t fnv_offset_basis = 2166136261u;
 constexpr uint32_t fnv_prime = 16777619u;
+// How long the wheel must rest, after the mouse moved, before a widget under the cursor may take it.
+constexpr int64_t wheel_hold_rest_ms = 300;
 
 uint32_t fnv1a(std::string_view text)
 {
@@ -390,6 +392,13 @@ void UiContext::begin_frame(int mouse_x, int mouse_y, int wheel_delta, bool lmb_
     }
     if (mouse_moved_) {
         focus_visible_ = false;
+        wheel_hold_moved_ = true;
+    }
+    const int64_t now = timer::get_i64(1000);
+    if (wheel_delta != 0) {
+        last_wheel_ms_ = now;
+    }
+    if (wheel_held_ && wheel_hold_moved_ && now - last_wheel_ms_ >= wheel_hold_rest_ms) {
         wheel_held_ = false;
     }
 }
@@ -495,6 +504,7 @@ void UiContext::reset()
     wheel_claimant_ = 0;
     wheel_claimant_prev_ = 0;
     wheel_held_ = false;
+    wheel_hold_moved_ = false;
     repeat_id_ = 0;
     repeat_dir_ = 0;
     repeat_count_ = 0;

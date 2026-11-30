@@ -51,7 +51,8 @@ bool menu_reticle_outline_shape_shown(int shape)
 
 bool reticles_customized()
 {
-    return g_alpine_game_config.default_reticle() != ReticleConfig{} || !g_alpine_game_config.weapon_reticles.empty();
+    return g_alpine_game_config.default_reticle() != ReticleConfig{} || !g_alpine_game_config.weapon_reticles.empty()
+        || !g_alpine_game_config.weapon_reticle_show.empty();
 }
 
 constexpr std::array<char, 12> reticle_int_text(int value)
@@ -542,6 +543,19 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::crit_reticle_flash},
         .flags = SF_MP_ONLY | SF_ADVANCED,
         .console_cmd = "mp_crit_flash",
+    },
+    {
+        .id = "reticle_weapon_show",
+        .label = "Show crosshair",
+        .tooltip = "Draw a crosshair for this weapon. Default follows the stock game.",
+        .category = Cat::Hud,
+        .subcategory = "Crosshair",
+        .widget = Wid::Toggle,
+        .access = AccFnBool{
+            [](rf::Player*) { return reticle_shown_for_slot(g_reticle_menu_slot); },
+            [](rf::Player*, bool v) { reticle_set_shown(g_reticle_menu_slot, v); }},
+        .flags = SF_HIDDEN | SF_BESPOKE_INI,
+        .default_fn = [] { return reticle_has_bitmap(g_reticle_menu_slot) ? "1" : "0"; },
     },
     {
         .id = "reticle_weapon_override",

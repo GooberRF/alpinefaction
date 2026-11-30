@@ -584,8 +584,14 @@ std::optional<bool> setting_parse_bool_word(std::string_view value)
     return std::nullopt;
 }
 
+static const char* setting_default_str(const SettingRow& row)
+{
+    return row.default_fn ? row.default_fn() : row.default_str;
+}
+
 bool setting_is_modified_from_default(const SettingRow& row)
 {
+    const char* const default_str = setting_default_str(row);
     bool modified = false;
     std::visit(
         [&](const auto& acc) {
@@ -602,7 +608,7 @@ bool setting_is_modified_from_default(const SettingRow& row)
                 modified = false;
             }
             else {
-                modified = row.default_str != nullptr && setting_get_as_string(row) != row.default_str;
+                modified = default_str != nullptr && setting_get_as_string(row) != default_str;
             }
         },
         row.access);
@@ -625,7 +631,8 @@ void setting_reset_to_default(const SettingRow& row)
             }
             else if constexpr (std::is_same_v<T, AccFnOptColor>) {
                 // An optional color's default is unset ("default"); a fixed one goes through default_str below.
-                if (acc.set && (!row.default_str || string_iequals(row.default_str, "default"))) {
+                const char* const default_str = setting_default_str(row);
+                if (acc.set && (!default_str || string_iequals(default_str, "default"))) {
                     acc.set(nullptr, std::nullopt);
                 }
                 else {
@@ -639,8 +646,8 @@ void setting_reset_to_default(const SettingRow& row)
         row.access);
 
     if (!handled) {
-        if (row.default_str) {
-            setting_set_from_string(row, row.default_str);
+        if (const char* const default_str = setting_default_str(row)) {
+            setting_set_from_string(row, default_str);
         }
         return;
     }

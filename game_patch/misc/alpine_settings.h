@@ -705,6 +705,9 @@ struct AlpineGameSettings
     ReticleConfig reticle{};
     // Per-weapon overrides keyed by weapon class name. The functions below take an empty name to mean the default.
     std::map<std::string, ReticleConfig, std::less<>> weapon_reticles{};
+    // Per-weapon "show crosshair" values that differ from the default, which is whether the weapon has a crosshair
+    // bitmap (see reticle_shown_for_slot).
+    std::map<std::string, bool, std::less<>> weapon_reticle_show{};
     // Saved crosshairs: name -> share code, kept as text so a newer client's code survives. Names pass
     // reticle_saved_name_valid and are unique ignoring case.
     static constexpr std::size_t max_saved_reticles = 128;
@@ -728,6 +731,7 @@ struct AlpineGameSettings
     {
         set_default_reticle(ReticleConfig{});
         weapon_reticles.clear();
+        weapon_reticle_show.clear();
     }
     ReticleConfig reticle_for_weapon(std::string_view weapon_name) const
     {

@@ -224,6 +224,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `ui_reticle_outline` | `[px]` | Sets the crosshair outline thickness (0-10, 0 disables). Default: 1. |
 | `ui_reticle_outline_shapes` | `[default\|all\|none\|dot\|cross\|square\|circle\|triangle\|a+b+c]` | Selects which crosshair shapes get the outline. Default: `all`. |
 | `ui_reticle_save` | `<name>` | Saves the crosshair selected with `ui_reticle_weapon` under a name of up to 32 letters, digits, spaces, `-`, `_` or `.`, not starting or ending with a space (up to 128 saved crosshairs). Replaces a saved crosshair of that name, ignoring case. |
+| `ui_reticle_show` | `[current\|weapon name] [on\|off\|default]` | Sets whether a weapon shows a crosshair: the named one, the held one (`current`), or else the one selected with `ui_reticle_weapon`. `default` shows one if the stock game gives that weapon a crosshair. No state prints the setting. Does not give the weapon its own crosshair. |
 | `ui_reticle_square_angle` | `[degrees]` | Sets the crosshair square rotation, clockwise (wraps at 360). Default: 0. |
 | `ui_reticle_square_size` | `[px]` | Sets the crosshair square half-width (1-200). Default: 10. |
 | `ui_reticle_square_thickness` | `[px]` | Sets the crosshair square line thickness (1-20). Default: 1. |

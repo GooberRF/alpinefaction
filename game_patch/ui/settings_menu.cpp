@@ -84,6 +84,7 @@ enum class Modal
     ReticleEditor,
     Character,
     DeleteSavedReticle,
+    ReplaceSavedReticle,
 };
 
 UiContext g_ui;
@@ -306,13 +307,15 @@ struct ReticleBaseline
 {
     ReticleConfig default_cfg;
     std::map<std::string, ReticleConfig, std::less<>> weapons;
+    std::map<std::string, bool, std::less<>> weapons_shown;
 };
 ReticleBaseline g_reticle_baseline;
 
 bool reticles_at_baseline()
 {
     return g_alpine_game_config.default_reticle() == g_reticle_baseline.default_cfg
-        && g_alpine_game_config.weapon_reticles == g_reticle_baseline.weapons;
+        && g_alpine_game_config.weapon_reticles == g_reticle_baseline.weapons
+        && g_alpine_game_config.weapon_reticle_show == g_reticle_baseline.weapons_shown;
 }
 
 void note_block_changed(const char* id, bool at_baseline);
@@ -543,6 +546,23 @@ std::vector<BindGroup> bind_groups()
 BindGroup g_reset_group{};
 // The saved crosshair a DeleteSavedReticle dialog deletes.
 std::string g_reticle_delete_name;
+// The crosshair editor's save name field.
+std::string g_reticle_save_name;
+// The name and code a ReplaceSavedReticle dialog saves, and the name of the entry it replaces.
+std::string g_reticle_replace_name;
+std::string g_reticle_replace_existing;
+std::string g_reticle_replace_code;
+
+void reticle_save(UiContext& ctx, const std::string& name, std::string code)
+{
+    auto& saved = g_alpine_game_config.saved_reticles;
+    // Replaced under the name as now typed, whatever case the old one had.
+    if (const auto existing = g_alpine_game_config.saved_reticle_find(name); existing != saved.end()) {
+        saved.erase(existing);
+    }
+    saved[name] = std::move(code);
+    ctx.push_toast(std::format("SAVED {}", string_to_upper(name)));
+}
 
 const char* bind_action_name(int index)
 {
@@ -2185,6 +2205,9 @@ ModalCopy modal_copy()
         case Modal::DeleteSavedReticle:
             return ModalCopy{"DELETE SAVED CROSSHAIR", std::format("Delete \"{}\"?", g_reticle_delete_name),
                              std::string{"This can't be undone."}, "DELETE"};
+        case Modal::ReplaceSavedReticle:
+            return ModalCopy{"REPLACE SAVED CROSSHAIR", std::format("Replace \"{}\"?", g_reticle_replace_existing),
+                             std::string{"This can't be undone."}, "REPLACE"};
         default:
             return ModalCopy{std::format("RESET {}", string_to_upper(setting_category_name(g_category))),
                              std::format("Reset every setting in {} to its default?",
@@ -2209,7 +2232,8 @@ void capture_session_baseline()
             g_bind_baseline.overrides[c].push_back(value ? std::optional<BindOverride>{*value} : std::nullopt);
         }
     }
-    g_reticle_baseline = ReticleBaseline{g_alpine_game_config.default_reticle(), g_alpine_game_config.weapon_reticles};
+    g_reticle_baseline = ReticleBaseline{g_alpine_game_config.default_reticle(), g_alpine_game_config.weapon_reticles,
+                                         g_alpine_game_config.weapon_reticle_show};
     g_weapon_prefs_baseline.reset();
     if (rf::local_player) {
         g_weapon_prefs_baseline.emplace();
@@ -2253,6 +2277,7 @@ void revert_session(UiContext& ctx)
             if (g_changed.count(&row)) {
                 g_alpine_game_config.set_default_reticle(g_reticle_baseline.default_cfg);
                 g_alpine_game_config.weapon_reticles = g_reticle_baseline.weapons;
+                g_alpine_game_config.weapon_reticle_show = g_reticle_baseline.weapons_shown;
             }
         }
         else if (is_crosshair_editor_row(row)) {
@@ -2274,7 +2299,8 @@ Modal modal_closed_to()
     if (g_modal == Modal::ColorPicker) {
         return g_color_return;
     }
-    return g_modal == Modal::DeleteSavedReticle ? Modal::ReticleEditor : Modal::None;
+    return g_modal == Modal::DeleteSavedReticle || g_modal == Modal::ReplaceSavedReticle ? Modal::ReticleEditor
+                                                                                          : Modal::None;
 }
 
 // Mirrors what settings_reset_category touches.
@@ -2315,6 +2341,10 @@ void modal_confirmed(UiContext& ctx)
             }
             break;
         }
+        case Modal::ReplaceSavedReticle:
+            reticle_save(ctx, g_reticle_replace_name, std::move(g_reticle_replace_code));
+            g_reticle_save_name.clear();
+            break;
         default:
             // A live text commit callback points into g_row_state; drop it before the map goes.
             g_ui.release_text_focus(false);
@@ -2374,9 +2404,11 @@ void build_modal(UiContext& ctx, const Fonts& fonts)
                            skin::txt.red, skin::txt.green, skin::txt.blue);
     }
 
-    // A rebind dialog defaults to CANCEL: it opened on a key press, not a choice to confirm. A delete can't be undone.
+    // A rebind dialog defaults to CANCEL: it opened on a key press, not a choice to confirm. A delete or replace can't
+    // be undone.
     if (skin_button(ctx, cancel_rect, "CANCEL", fonts.body_bold, SkinButton::Secondary, true, ui_id("modal_cancel"),
-                    g_modal == Modal::RebindConflict || g_modal == Modal::DeleteSavedReticle)) {
+                    g_modal == Modal::RebindConflict || g_modal == Modal::DeleteSavedReticle
+                        || g_modal == Modal::ReplaceSavedReticle)) {
         g_modal = modal_closed_to();
         bind_conflict_close(ctx);
         ui_play_click();
@@ -2999,6 +3031,7 @@ struct ReticleEditorItem
 };
 
 constexpr ReticleEditorItem reticle_editor_items[] = {
+    {nullptr, "reticle_weapon_show", false, true},
     {nullptr, "reticle_weapon_override", false, true},
     {"Shapes", nullptr},
     {nullptr, "reticle_shape_dot"},
@@ -3135,7 +3168,9 @@ void build_reticle_weapons(UiContext& ctx, const UiRect& well, const Fonts& font
         const SkinListRow r = skin_list_row(ctx, row.rect, slot == g_reticle_menu_slot, row.id);
         if (ctx.draw) {
             std::string label = slot < 0 ? std::string{"All weapons"} : std::string{reticle_slot_label(slot)};
-            if (slot >= 0 && reticle_slot_has_own(slot)) {
+            if (slot >= 0
+                && (reticle_slot_has_own(slot)
+                    || g_alpine_game_config.weapon_reticle_show.contains(reticle_weapon_name(slot)))) {
                 label += " *";
             }
             draw_reticle_list_label(ctx, r, label, s(12.0f), fonts.body);
@@ -3150,7 +3185,6 @@ void build_reticle_weapons(UiContext& ctx, const UiRect& well, const Fonts& font
     }
 }
 
-std::string g_reticle_save_name;
 float g_reticle_saved_scroll = 0.0f;
 UiId g_reticle_saved_scrolled_to = 0;
 
@@ -3227,13 +3261,18 @@ void build_reticle_saved(UiContext& ctx, const UiRect& area, const Fonts& fonts)
         && (existing != saved.end() || saved.size() < AlpineGameSettings::max_saved_reticles);
     if (skin_button(ctx, UiRect{field.x + field.w + gap, form_y, save_w, form_h}, "SAVE", fonts.body_bold,
                     SkinButton::Secondary, can_save, ui_id("reticle_save"))) {
-        // Replaced under the name as now typed, whatever case the old one had.
+        std::string code = reticle_share_code(g_alpine_game_config.reticle_for_slot(g_reticle_menu_slot));
         if (existing != saved.end()) {
-            saved.erase(existing);
+            g_reticle_replace_name = name;
+            g_reticle_replace_existing = existing->first;
+            g_reticle_replace_code = std::move(code);
+            g_modal = Modal::ReplaceSavedReticle;
+            ctx.set_focus(ui_id("modal_cancel"), false);
         }
-        saved[name] = reticle_share_code(g_alpine_game_config.reticle_for_slot(g_reticle_menu_slot));
-        ctx.push_toast(std::format("SAVED {}", string_to_upper(name)));
-        g_reticle_save_name.clear();
+        else {
+            reticle_save(ctx, name, std::move(code));
+            g_reticle_save_name.clear();
+        }
         ui_play_click();
     }
 }
@@ -3310,14 +3349,26 @@ void build_reticle_editor_modal(UiContext& ctx, const Fonts& fonts, bool sync_st
         else {
             draw_reticle_preview_box(ctx, UiRect{right_x, top, right_w, preview_h}, false, "PREVIEW", fonts);
         }
-        const std::string status = slot < 0
-            ? std::string{style ? "Used by every weapon without its own."
-                                : "No shapes on: weapons without their own keep their stock crosshairs."}
-            : reticle_slot_has_own(slot)
-                ? std::format("{} {}.", reticle_slot_label(slot),
-                              style ? "has its own crosshair" : "uses its stock crosshair with its own colors")
-                : std::format("{} uses {}. Edit to give it its own.", reticle_slot_label(slot),
-                              style ? "the All weapons crosshair" : "its stock crosshair");
+        std::string status;
+        if (slot < 0) {
+            status = style ? "Used by every weapon without its own."
+                           : "No shapes on: weapons without their own keep their stock crosshairs.";
+        }
+        else if (!reticle_shown_for_slot(slot)) {
+            status = std::format("{} shows no crosshair.", reticle_slot_label(slot));
+        }
+        else if (!style && !reticle_has_bitmap(slot)) {
+            status = std::format("{} draws nothing: it has no stock crosshair and no shapes are on.",
+                                 reticle_slot_label(slot));
+        }
+        else if (reticle_slot_has_own(slot)) {
+            status = std::format("{} {}.", reticle_slot_label(slot),
+                                 style ? "has its own crosshair" : "uses its stock crosshair with its own colors");
+        }
+        else {
+            status = std::format("{} uses {}. Edit to give it its own.", reticle_slot_label(slot),
+                                 style ? "the All weapons crosshair" : "its stock crosshair");
+        }
         const UiRect d = ui_draw_rect(ctx, UiRect{right_x, top + preview_h + s(10.0f), right_w, s(24.0f)});
         rf::gr::set_color(skin::ink_status);
         rf::gr::string(d.x, d.y, ui_fit_end(status, d.w, fonts.caption).c_str(), fonts.caption);
@@ -3600,7 +3651,7 @@ void settings_menu_build(UiContext& ctx)
         build_character_modal(ctx, fonts);
     }
     else if (modal != Modal::None) {
-        if (ctx.draw && modal == Modal::DeleteSavedReticle) {
+        if (ctx.draw && (modal == Modal::DeleteSavedReticle || modal == Modal::ReplaceSavedReticle)) {
             build_reticle_editor_modal(ctx, fonts, false);
         }
         build_modal(ctx, fonts);

@@ -810,9 +810,9 @@ namespace gr::d3d11
 
         // Rebind the camera the scene was rendered with. Restoring the projection
         // alone is not enough: ViewProjTransformBuffer::update() rebuilds the view
-        // matrix from rf::gr::eye_pos / eye_matrix as they stand at call time, and any
-        // gr_setup_3d since the scene's (another view, the menu scene) may have moved
-        // them, which would displace the outlines.
+        // matrix from rf::gr::eye_pos / eye_matrix as they stand at call time, and the
+        // eye may have been moved since the scene's gr_setup_3d, which would displace
+        // the outlines.
         Projection current_proj = render_context_.projection();
         render_context_.update_view_proj_transform(saved_projection_, saved_eye_pos_, saved_eye_orient_);
 

@@ -392,10 +392,12 @@ public:
     {
         return wheel_claimant_prev_ != 0;
     }
-    // After a region scroll, a widget under the resting cursor takes the wheel only once the mouse moves.
+    // After a region scroll, a widget under the cursor takes the wheel only once the mouse has moved and the wheel has
+    // rested a moment, so neither a resting cursor nor a scroll still running steps what scrolled under it.
     void hold_wheel_claims()
     {
         wheel_held_ = true;
+        wheel_hold_moved_ = false;
     }
 
     // -------- toasts --------
@@ -458,6 +460,8 @@ private:
     UiId wheel_claimant_ = 0;
     UiId wheel_claimant_prev_ = 0;
     bool wheel_held_ = false;
+    bool wheel_hold_moved_ = false;
+    int64_t last_wheel_ms_ = 0;
 
     int prev_mx_ = 0;
     int prev_my_ = 0;

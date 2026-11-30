@@ -45,6 +45,43 @@ std::string_view reticle_weapon_name(int weapon_slot)
         : std::string_view{};
 }
 
+bool reticle_has_bitmap(int weapon_slot)
+{
+    if (weapon_slot < 0 || weapon_slot >= rf::num_weapon_types) {
+        return false;
+    }
+    const rf::WeaponInfo& info = rf::weapon_types[weapon_slot];
+    return info.hud_reticle_bitmap >= 0 || info.hud_locked_reticle_bitmap >= 0;
+}
+
+bool reticle_shown_for_slot(int weapon_slot)
+{
+    const std::string_view name = reticle_weapon_name(weapon_slot);
+    if (name.empty()) {
+        return true;
+    }
+    const auto& shown = g_alpine_game_config.weapon_reticle_show;
+    const auto it = shown.find(name);
+    return it != shown.end() ? it->second : reticle_has_bitmap(weapon_slot);
+}
+
+void reticle_set_shown(int weapon_slot, std::optional<bool> show)
+{
+    const std::string_view name = reticle_weapon_name(weapon_slot);
+    if (name.empty()) {
+        return;
+    }
+    auto& shown = g_alpine_game_config.weapon_reticle_show;
+    if (!show || *show == reticle_has_bitmap(weapon_slot)) {
+        if (const auto it = shown.find(name); it != shown.end()) {
+            shown.erase(it);
+        }
+    }
+    else {
+        shown.insert_or_assign(std::string{name}, *show);
+    }
+}
+
 constexpr float reticle_half_ramp = 0.5f;
 
 // loop(s, i, x, y): vertex i of a closed n-point outline offset outward by s. An edge with inner_edge/outer_edge set
@@ -152,17 +189,22 @@ static int reticle_rect_subtract(const ReticleRect& r, const ReticleRect& cut, R
     return count;
 }
 
-// Removes `cut` from the disjoint rects in `pieces`, keeping them disjoint.
-static void reticle_rects_subtract(std::vector<ReticleRect>& pieces, const ReticleRect& cut,
-                                   std::vector<ReticleRect>& scratch)
+// Removes `cut` from the first `count` disjoint rects in `pieces`, keeping them disjoint, and returns the new count.
+// Pieces past N are dropped rather than written out of bounds.
+template<int N>
+static int reticle_rects_subtract(ReticleRect (&pieces)[N], int count, const ReticleRect& cut)
 {
-    scratch.clear();
-    for (const ReticleRect& piece : pieces) {
+    ReticleRect result[N];
+    int result_count = 0;
+    for (int i = 0; i < count; ++i) {
         ReticleRect out[4];
-        const int count = reticle_rect_subtract(piece, cut, out);
-        scratch.insert(scratch.end(), out, out + count);
+        const int out_count = reticle_rect_subtract(pieces[i], cut, out);
+        for (int k = 0; k < out_count && result_count < N; ++k) {
+            result[result_count++] = out[k];
+        }
     }
-    pieces.swap(scratch);
+    std::copy_n(result, result_count, pieces);
+    return result_count;
 }
 
 static rf::Color reticle_tint(const ReticleConfig& cfg, bool locked, bool custom_bitmap)
@@ -195,8 +237,9 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
     const int outline = cfg.outline;
     auto deg = [](int v) { return v * pi / 180.0f; };
 
-    // The dot, then at most 8 for the cross: two horizontal pieces and each vertical arm cut into at most 3.
-    ReticleRect rects[9];
+    // The dot, then the cross as at most 2 horizontal pieces and each vertical arm cut into at most 4 (bounded by the
+    // arrays; over all allowed sizes the most measured is 3). The outlines are built from these.
+    ReticleRect rects[1 + 2 + 2 * 4];
     int rect_count = 0;
     if (style & reticle_shape_dot) {
         rects[rect_count++] = {reticle_shape_dot, cx - dot / 2, cy - dot / 2, dot, dot};
@@ -224,16 +267,22 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
             ReticleRect pieces[4] = {vertical[v]};
             int piece_count = 1;
             for (int c = horizontal_begin; c < horizontal_end; ++c) {
-                ReticleRect remaining[4];
-                int remaining_count = 0;
-                for (int i = 0; i < piece_count; ++i) {
-                    remaining_count += reticle_rect_subtract(pieces[i], rects[c], remaining + remaining_count);
-                }
-                std::copy_n(remaining, remaining_count, pieces);
-                piece_count = remaining_count;
+                piece_count = reticle_rects_subtract(pieces, piece_count, rects[c]);
             }
             std::copy_n(pieces, piece_count, rects + rect_count);
             rect_count += piece_count;
+        }
+    }
+    // The fills: the same, with each cross piece cut around the dot into at most 4 so no pixel is filled twice. Sized
+    // for that structurally; over all allowed sizes the most measured is 13.
+    ReticleRect fills[1 + (std::size(rects) - 1) * 4];
+    int fill_count = 0;
+    for (int i = 0; i < rect_count; ++i) {
+        if (i > 0 && (style & reticle_shape_dot)) {
+            fill_count += reticle_rect_subtract(rects[i], rects[0], fills + fill_count);
+        }
+        else {
+            fills[fill_count++] = rects[i];
         }
     }
 
@@ -280,28 +329,31 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
         auto grown = [outline](const ReticleRect& r) {
             return ReticleRect{r.shape, r.x - outline, r.y - outline, r.w + 2 * outline, r.h + 2 * outline};
         };
-        // Each grown rect minus the earlier grown ones and every fill, so the pieces are disjoint.
-        std::vector<ReticleRect> outline_rects, pieces, scratch;
-        // Above the worst case (46 outline pieces, 22 in pieces/scratch), so none regrows.
-        outline_rects.reserve(64);
-        pieces.reserve(64);
-        scratch.reserve(64);
+        // Each grown rect minus the earlier grown ones and every fill, so the pieces are disjoint. The fills cover what
+        // `rects` covers. Writes past the arrays are dropped; over all allowed sizes the most measured is 22 pieces of
+        // one rect and 52 in all.
+        ReticleRect outline_rects[96];
+        int outline_count = 0;
         for (int i = 0; i < rect_count; ++i) {
             if (!(rects[i].shape & cfg.outline_shapes)) {
                 continue;
             }
-            pieces.assign(1, grown(rects[i]));
-            for (int j = 0; j < i && !pieces.empty(); ++j) {
+            ReticleRect pieces[48] = {grown(rects[i])};
+            int piece_count = 1;
+            for (int j = 0; j < i && piece_count > 0; ++j) {
                 if (rects[j].shape & cfg.outline_shapes) {
-                    reticle_rects_subtract(pieces, grown(rects[j]), scratch);
+                    piece_count = reticle_rects_subtract(pieces, piece_count, grown(rects[j]));
                 }
             }
-            for (int j = 0; j < rect_count && !pieces.empty(); ++j) {
-                reticle_rects_subtract(pieces, rects[j], scratch);
+            for (int j = 0; j < rect_count && piece_count > 0; ++j) {
+                piece_count = reticle_rects_subtract(pieces, piece_count, rects[j]);
             }
-            outline_rects.insert(outline_rects.end(), pieces.begin(), pieces.end());
+            const int added = std::min(piece_count, static_cast<int>(std::size(outline_rects)) - outline_count);
+            std::copy_n(pieces, added, outline_rects + outline_count);
+            outline_count += added;
         }
-        for (const ReticleRect& r : outline_rects) {
+        for (int i = 0; i < outline_count; ++i) {
+            const ReticleRect& r = outline_rects[i];
             hud_draw_reticle_rect(r.x, r.y, r.w, r.h, outline_clr);
         }
         // Under an opaque fill, one band beneath the whole ring leaves no seam. A translucent fill would show it, so
@@ -325,8 +377,8 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
             }
         }
     }
-    for (int i = 0; i < rect_count; ++i) {
-        hud_draw_reticle_rect(rects[i].x, rects[i].y, rects[i].w, rects[i].h, clr);
+    for (int i = 0; i < fill_count; ++i) {
+        hud_draw_reticle_rect(fills[i].x, fills[i].y, fills[i].w, fills[i].h, clr);
     }
     for (int i = 0; i < ring_count; ++i) {
         const float inner = ring_inner(rings[i]);
@@ -439,7 +491,7 @@ static void render_reticle_bitmap(int bm_handle, int x, int y, rf::gr::Mode mode
 {
     float aim_dx = 0.0f;
     float aim_dy = 0.0f;
-    if (!vehicle_physics_camera_reticle_offset(&aim_dx, &aim_dy)) {
+    if (!reticle_shown_for_slot(g_reticle_weapon_slot) || !vehicle_physics_camera_reticle_offset(&aim_dx, &aim_dy)) {
         return;
     }
     const ReticleConfig cfg = g_alpine_game_config.reticle_for_slot(g_reticle_weapon_slot);
@@ -472,8 +524,37 @@ CallHook<void(int, int, int, rf::gr::Mode)> render_reticle_gr_bitmap_hook{
     },
 };
 
+// Past every early-out, where the stock code picks the locked bitmap (if locked on and the weapon has one) or else the
+// normal one, and skips a weapon without that. A weapon shown anyway draws its vector crosshair here, as not locked on;
+// the stock code then takes its skip.
+CodeInjection render_reticle_no_bitmap_injection{
+    0x0043A43C,
+    [](auto& regs) {
+        const int slot = g_reticle_weapon_slot;
+        if (slot < 0 || slot >= rf::num_weapon_types || !reticle_shown_for_slot(slot)) {
+            return;
+        }
+        const rf::WeaponInfo& info = rf::weapon_types[slot];
+        // The player_fpgun_locked_on result, stored over the argument slot at 0x0043A42A.
+        const bool locked = addr_as_ref<uint8_t>(regs.esp + 0x1C) == 1;
+        if ((locked && info.hud_locked_reticle_bitmap >= 0) || info.hud_reticle_bitmap >= 0) {
+            return;
+        }
+        const ReticleConfig cfg = g_alpine_game_config.reticle_for_slot(slot);
+        float aim_dx = 0.0f;
+        float aim_dy = 0.0f;
+        if (cfg.style && vehicle_physics_camera_reticle_offset(&aim_dx, &aim_dy)) {
+            hud_render_vector_reticle(cfg, rf::gr::clip_width() / 2 + static_cast<int>(aim_dx),
+                                      rf::gr::clip_height() / 2 + static_cast<int>(aim_dy), false);
+        }
+    },
+};
+
 void hud_draw_reticle_preview(int weapon_slot, bool locked, int cx, int cy)
 {
+    if (!reticle_shown_for_slot(weapon_slot)) {
+        return;
+    }
     const std::string_view name = reticle_weapon_name(weapon_slot);
     const ReticleConfig cfg = g_alpine_game_config.reticle_for_weapon(name);
     if (cfg.style) {
@@ -814,11 +895,12 @@ static void handle_reticle_int_cmd(std::optional<int> value, const ReticleIntFie
                        reticle_edit_target_label());
 }
 
-// "current" is the held weapon.
+// "current" is the viewed player's held weapon: the spectated player's in first person spectate.
 static int reticle_resolve_weapon(const std::string& s)
 {
     if (string_to_lower(s) == "current") {
-        rf::Entity* entity = rf::local_player ? rf::entity_from_handle(rf::local_player->entity_handle) : nullptr;
+        rf::Player* pp = multi_spectate_is_first_person() ? multi_spectate_get_target_player() : rf::local_player;
+        rf::Entity* entity = pp ? rf::entity_from_handle(pp->entity_handle) : nullptr;
         return entity ? entity->ai.current_primary_weapon : -1;
     }
     return rf::weapon_lookup_type(s.c_str());
@@ -930,6 +1012,64 @@ ConsoleCommand2 reticle_weapon_cmd{
     "Select which crosshair the ui_reticle_* and ui_color_reticle* commands edit: default, current (held weapon), or "
     "a weapon class name. Creates the per-weapon crosshair if missing. No argument lists per-weapon crosshairs.",
     "ui_reticle_weapon [default|current|<weapon name>]",
+};
+
+ConsoleCommand2 reticle_show_cmd{
+    "ui_reticle_show",
+    [](std::optional<std::string> weapon, std::optional<std::string> state) {
+        auto is_state = [](const std::string& s) {
+            return string_iequals(s, "on") || string_iequals(s, "off") || string_iequals(s, "default");
+        };
+        if (weapon && !state && is_state(*weapon)) {
+            state = std::move(weapon);
+            weapon.reset();
+        }
+        int slot = -1;
+        if (weapon) {
+            slot = reticle_resolve_weapon(*weapon);
+            if (reticle_weapon_name(slot).empty()) {
+                if (string_iequals(*weapon, "current")) {
+                    rf::console::print("No weapon is held.");
+                }
+                else {
+                    rf::console::print("Unknown weapon '{}'. Use current or a weapon class name (quote names with "
+                                       "spaces).", *weapon);
+                }
+                return;
+            }
+        }
+        else if (!reticle_editing_default()) {
+            slot = rf::weapon_lookup_type(g_reticle_edit_weapon.c_str());
+        }
+        if (reticle_weapon_name(slot).empty()) {
+            rf::console::print("Specify a weapon, or select one first with ui_reticle_weapon. The default crosshair "
+                               "is always shown.");
+            return;
+        }
+        if (state) {
+            if (!is_state(*state)) {
+                rf::console::print("Use on, off, or default.");
+                return;
+            }
+            reticle_set_shown(slot, string_iequals(*state, "default") ? std::nullopt
+                                                                      : std::optional{string_iequals(*state, "on")});
+        }
+        const std::string_view name = reticle_weapon_name(slot);
+        const char* const origin = g_alpine_game_config.weapon_reticle_show.contains(name) ? "" : " (default)";
+        if (!reticle_shown_for_slot(slot)) {
+            rf::console::print("{} shows no crosshair{}.", name, origin);
+        }
+        else if (!reticle_has_bitmap(slot) && !g_alpine_game_config.reticle_for_slot(slot).style) {
+            rf::console::print("{} shows a crosshair{}, but draws nothing: it has no stock crosshair and no shapes are "
+                               "on.", name, origin);
+        }
+        else {
+            rf::console::print("{} shows a crosshair{}.", name, origin);
+        }
+    },
+    "Set whether a weapon (the one selected with ui_reticle_weapon if none is given) shows a crosshair. By default it "
+    "does if the stock game gives it one. No state prints the setting.",
+    "ui_reticle_show [current|<weapon name>] [on|off|default]",
 };
 
 ConsoleCommand2 reticle_weapon_reset_cmd{
@@ -1096,10 +1236,12 @@ void hud_weapons_apply_patches()
     render_reticle_set_color_hook.install();
     render_reticle_locked_set_color_hook.install();
     render_reticle_check_custom_injection.install();
+    render_reticle_no_bitmap_injection.install();
 
     reticle_style_cmd.register_cmd();
     reticle_outline_shapes_cmd.register_cmd();
     reticle_weapon_cmd.register_cmd();
+    reticle_show_cmd.register_cmd();
     reticle_weapon_reset_cmd.register_cmd();
     reticle_weapon_copy_cmd.register_cmd();
     reticle_code_cmd.register_cmd();

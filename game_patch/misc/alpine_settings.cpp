@@ -93,6 +93,7 @@ static int16_t bind_field_from_ini(const std::string& text, bool allow_inherit, 
 }
 
 static constexpr std::string_view weapon_reticle_key_prefix = "WeaponReticle_";
+static constexpr std::string_view weapon_reticle_show_key_prefix = "WeaponReticleShow_";
 static constexpr std::string_view saved_reticle_key_prefix = "SavedReticle_";
 
 namespace
@@ -611,8 +612,10 @@ bool alpine_player_settings_load(rf::Player* player)
         processed_keys.insert("ReticleOutlineColor");
     }
     // WeaponReticle_<weapon class name>=style=3;dot_size=3;...
+    // WeaponReticleShow_<weapon class name>=0|1
     // SavedReticle_<name>=<share code>
     g_alpine_game_config.weapon_reticles.clear();
+    g_alpine_game_config.weapon_reticle_show.clear();
     auto& saved_reticles = g_alpine_game_config.saved_reticles;
     saved_reticles.clear();
     // Sorted, so which entries a case-insensitive clash or the cap drops doesn't depend on hash order.
@@ -622,6 +625,17 @@ bool alpine_player_settings_load(rf::Player* player)
             ReticleConfig cfg = g_alpine_game_config.reticle;
             reticle_config_from_string(cfg, value);
             g_alpine_game_config.weapon_reticles[key.substr(weapon_reticle_key_prefix.size())] = cfg;
+            processed_keys.insert(key);
+        }
+        else if (string_starts_with(key, weapon_reticle_show_key_prefix)
+                 && key.size() > weapon_reticle_show_key_prefix.size()) {
+            if (value == "0" || value == "1") {
+                g_alpine_game_config.weapon_reticle_show[key.substr(weapon_reticle_show_key_prefix.size())] =
+                    value == "1";
+            }
+            else {
+                xlog::warn("[Settings] Invalid {}: {}", key, value);
+            }
             processed_keys.insert(key);
         }
         else if (string_starts_with(key, saved_reticle_key_prefix) && key.size() > saved_reticle_key_prefix.size()) {
@@ -850,6 +864,9 @@ static void alpine_settings_serialize_reticles(std::ostream& file)
     file << "ReticleOutlineColor=" << format_hex_color_string(cfg.outline_color) << "\n";
     for (const auto& [name, weapon_cfg] : g_alpine_game_config.weapon_reticles) {
         file << weapon_reticle_key_prefix << name << "=" << reticle_config_to_string(weapon_cfg) << "\n";
+    }
+    for (const auto& [name, show] : g_alpine_game_config.weapon_reticle_show) {
+        file << weapon_reticle_show_key_prefix << name << "=" << (show ? 1 : 0) << "\n";
     }
     for (const auto& [name, code] : g_alpine_game_config.saved_reticles) {
         file << saved_reticle_key_prefix << name << "=" << code << "\n";
