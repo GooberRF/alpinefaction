@@ -928,30 +928,122 @@ static int reticle_resolve_weapon(const std::string& s)
     return rf::weapon_lookup_type(s.c_str());
 }
 
-#define RETICLE_INT_CMD(field, description, unit)                                                 \
-    ConsoleCommand2 reticle_##field##_cmd{                                                        \
-        "ui_reticle_" #field,                                                                     \
-        [](std::optional<int> value) {                                                            \
-            handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::field));              \
-        },                                                                                        \
-        description ".",                                                                          \
-        "ui_reticle_" #field " [" unit "]",                                                       \
-    }
+ConsoleCommand2 reticle_dot_size_cmd{
+    "ui_reticle_dot_size",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::dot_size));
+    },
+    "Set the crosshair dot size.",
+    "ui_reticle_dot_size [px]",
+};
 
-RETICLE_INT_CMD(dot_size, "Set the crosshair dot size", "px");
-RETICLE_INT_CMD(cross_length, "Set the crosshair cross arm length", "px");
-RETICLE_INT_CMD(cross_thickness, "Set the crosshair cross thickness", "px");
-RETICLE_INT_CMD(cross_gap, "Set the crosshair cross center gap", "px");
-RETICLE_INT_CMD(square_size, "Set the crosshair square half-width", "px");
-RETICLE_INT_CMD(circle_size, "Set the crosshair circle radius", "px");
-RETICLE_INT_CMD(triangle_size, "Set the crosshair triangle size, center to tip", "px");
-RETICLE_INT_CMD(square_thickness, "Set the crosshair square line thickness", "px");
-RETICLE_INT_CMD(circle_thickness, "Set the crosshair circle line thickness", "px");
-RETICLE_INT_CMD(triangle_thickness, "Set the crosshair triangle line thickness", "px");
-RETICLE_INT_CMD(square_angle, "Set the crosshair square rotation, clockwise", "degrees");
-RETICLE_INT_CMD(triangle_angle, "Set the crosshair triangle rotation, clockwise", "degrees");
-RETICLE_INT_CMD(outline, "Set the crosshair outline thickness (0 disables)", "px");
-#undef RETICLE_INT_CMD
+ConsoleCommand2 reticle_cross_length_cmd{
+    "ui_reticle_cross_length",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::cross_length));
+    },
+    "Set the crosshair cross arm length.",
+    "ui_reticle_cross_length [px]",
+};
+
+ConsoleCommand2 reticle_cross_thickness_cmd{
+    "ui_reticle_cross_thickness",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::cross_thickness));
+    },
+    "Set the crosshair cross thickness.",
+    "ui_reticle_cross_thickness [px]",
+};
+
+ConsoleCommand2 reticle_cross_gap_cmd{
+    "ui_reticle_cross_gap",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::cross_gap));
+    },
+    "Set the crosshair cross center gap.",
+    "ui_reticle_cross_gap [px]",
+};
+
+ConsoleCommand2 reticle_square_size_cmd{
+    "ui_reticle_square_size",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::square_size));
+    },
+    "Set the crosshair square half-width.",
+    "ui_reticle_square_size [px]",
+};
+
+ConsoleCommand2 reticle_circle_size_cmd{
+    "ui_reticle_circle_size",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::circle_size));
+    },
+    "Set the crosshair circle radius.",
+    "ui_reticle_circle_size [px]",
+};
+
+ConsoleCommand2 reticle_triangle_size_cmd{
+    "ui_reticle_triangle_size",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::triangle_size));
+    },
+    "Set the crosshair triangle size, center to tip.",
+    "ui_reticle_triangle_size [px]",
+};
+
+ConsoleCommand2 reticle_square_thickness_cmd{
+    "ui_reticle_square_thickness",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::square_thickness));
+    },
+    "Set the crosshair square line thickness.",
+    "ui_reticle_square_thickness [px]",
+};
+
+ConsoleCommand2 reticle_circle_thickness_cmd{
+    "ui_reticle_circle_thickness",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::circle_thickness));
+    },
+    "Set the crosshair circle line thickness.",
+    "ui_reticle_circle_thickness [px]",
+};
+
+ConsoleCommand2 reticle_triangle_thickness_cmd{
+    "ui_reticle_triangle_thickness",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::triangle_thickness));
+    },
+    "Set the crosshair triangle line thickness.",
+    "ui_reticle_triangle_thickness [px]",
+};
+
+ConsoleCommand2 reticle_square_angle_cmd{
+    "ui_reticle_square_angle",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::square_angle));
+    },
+    "Set the crosshair square rotation, clockwise.",
+    "ui_reticle_square_angle [degrees]",
+};
+
+ConsoleCommand2 reticle_triangle_angle_cmd{
+    "ui_reticle_triangle_angle",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::triangle_angle));
+    },
+    "Set the crosshair triangle rotation, clockwise.",
+    "ui_reticle_triangle_angle [degrees]",
+};
+
+ConsoleCommand2 reticle_outline_cmd{
+    "ui_reticle_outline",
+    [](std::optional<int> value) {
+        handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::outline));
+    },
+    "Set the crosshair outline thickness (0 disables).",
+    "ui_reticle_outline [px]",
+};
 
 ConsoleCommand2 reticle_style_cmd{
     "ui_reticle_style",
