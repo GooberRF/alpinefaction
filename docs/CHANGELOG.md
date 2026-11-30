@@ -56,6 +56,7 @@ Version 1.5.1 (Trillium): Not yet released
 - Show the `Burning glow` option in multiplayer, where it controls the light from burning vehicles (Direct3D 11 renderer only)
 - Add `Objective countdown size` option (`ui_scale_objective_countdown` console command) to size objective countdowns separately from damage numbers
 - Show `Host Game` options and mutators for the selected game type even when no map of that type is in the rotation yet
+- Add 40, 80, and 160 m/s options to the level editor camera speed dropdown
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
