@@ -274,7 +274,7 @@ Colors are hex `RRGGBB` or `RRGGBBAA`, or comma-separated `R,G,B[,A]` values in 
 | `ui_scale_objective_countdown` | `[scale\|clear]` | Scales objective countdown text, such as a dropped bag's return timer (0.5-3). Default: 1.0. |
 | `ui_scale_ping_label` | `[scale\|clear]` | Scales location ping label text (0.5-3). Default: 1.0. |
 | `ui_scale_player_label` | `[scale\|clear]` | Scales player label text (0.5-3). Default: 1.0. |
-| `ui_scale_reticle` (`ui_reticlescale`) | `[scale\|clear]` | Scales the crosshair (0-100). Default: 1.0. |
+| `ui_scale_reticle` (`ui_reticlescale`) | `[scale\|clear]` | Scales stock and mod crosshairs, not vector (custom) crosshairs (0-100). Default: 1.0. |
 
 ## Multiplayer
 

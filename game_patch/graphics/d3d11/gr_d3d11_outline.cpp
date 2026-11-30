@@ -801,7 +801,7 @@ namespace gr::d3d11
                     && !target.lod_meshes.empty();
             });
 
-        if (queue_.empty() && v3d_queue_.empty() && vfx_queue_.empty()
+        if (queue_.empty() && v3d_queue_.empty()
             && !need_forced_pickup && !need_forced_carrier && !need_forced_objective && !need_forced_static) {
             xray_forced_.clear();
             vehicle_target_count_ = 0;
@@ -810,14 +810,9 @@ namespace gr::d3d11
 
         // Rebind the camera the scene was rendered with. Restoring the projection
         // alone is not enough: ViewProjTransformBuffer::update() rebuilds the view
-        // matrix from rf::gr::eye_pos / eye_matrix as they stand at call time, and by
-        // now the engine may have moved them. gr_setup_3d assigns both globals on every
-        // call, and gameplay_render_frame's closing call (0x00432935) passes the raw
-        // camera position while the scene itself was rendered from
-        // camera_pos - 0.14 * camera_forward — a camera 0.14 units ahead of the
-        // scene's, which scales everything radially about the screen centre by a few
-        // percent. That reads as an outline that is displaced and "stretched by FOV",
-        // worst at the screen edges and on nearby objects.
+        // matrix from rf::gr::eye_pos / eye_matrix as they stand at call time, and any
+        // gr_setup_3d since the scene's (another view, the menu scene) may have moved
+        // them, which would displace the outlines.
         Projection current_proj = render_context_.projection();
         render_context_.update_view_proj_transform(saved_projection_, saved_eye_pos_, saved_eye_orient_);
 
@@ -894,19 +889,6 @@ namespace gr::d3d11
 
         render_v3d_queue(mesh_renderer);
         v3d_queue_.clear();
-
-        // VFX (.vfx) outlines, if no drain took them yet (Renderer::flush_scene_outlines
-        // runs one just before, which normally leaves this a no-op). The salvage flag
-        // has no natural render path that could queue it mid-scene, and the scene-phase
-        // hooks that merely *looked* like "the end of the world pass" fire at points
-        // where the draw is immediately overwritten (see Renderer::zbuffer_clear).
-        // Running here under the restored scene camera above lands them on the same
-        // pixels the engine drew the flag on.
-        refresh_vfx_transforms();
-        for (const auto& outline : vfx_queue_) {
-            render_vfx_outline(outline);
-        }
-        vfx_queue_.clear();
 
         // Restore the caller's projection
         render_context_.update_view_proj_transform(current_proj);

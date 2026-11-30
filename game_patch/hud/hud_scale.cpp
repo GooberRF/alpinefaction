@@ -148,7 +148,7 @@ ConsoleCommand2 reticle_scale_cmd{
     [](std::optional<std::string> scale_opt) {
         handle_ui_scale_console_command(scale_opt, UIScaleElement::Reticle);
     },
-    "Scale the crosshair.",
+    "Scale stock and mod crosshairs, not custom ones.",
     "ui_scale_reticle <scale|clear>",
 };
 

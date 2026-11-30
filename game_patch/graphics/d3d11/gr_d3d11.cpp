@@ -684,13 +684,11 @@ namespace gr::d3d11
     void Renderer::bitmap(int bm_handle, int x, int y, int w, int h, int sx, int sy, int sw, int sh, bool flip_x, bool flip_y, rf::gr::Mode mode)
     {
         // Flush pending outlines before any 2D bitmap is committed to the framebuffer.
-        // RF draws the scope overlay as a bitmap during HUD rendering. Because the
-        // dyn_geo batcher flushes each batch when the texture/mode changes (see setup()),
-        // the scope can end up in the framebuffer before zbuffer_clear fires and flushes
-        // outlines — which would place outlines on top of the scope. By flushing outlines
-        // here (on the first bitmap after 3D scene rendering), outlines land in the
-        // framebuffer first, and subsequent bitmaps (scope etc.) commit on top of them.
-        // If outlines were already flushed in zbuffer_clear this is a no-op.
+        // In gameplay flush_scene_outlines() has already drained them, so the scope overlay
+        // and HUD land on top; this covers 2D drawn after a scene that did not drain them.
+        // Because the dyn_geo batcher flushes each batch when the texture/mode changes
+        // (see setup()), a bitmap can reach the framebuffer before zbuffer_clear flushes
+        // the outlines, which would put them on top of it.
         flush_outlines_before_2d();
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->bitmap(bm_handle,
@@ -752,11 +750,10 @@ namespace gr::d3d11
         // liquid surfaces from alpha-blending over outline pixels. This is safe here
         // because the zbuffer is about to be cleared for the fpgun pass, and the
         // written depth values are geometrically correct (at the character's depth).
-        // Note: the scope overlay (a bitmap) is drawn
-        // BEFORE zbuffer_clear, causing the scope to reach the framebuffer before
-        // this flush via the dyn_geo batcher's automatic state-change flush. The
-        // bitmap() override handles that case by flushing outlines on the first
-        // bitmap call, so this flush here is then a no-op and that path is also safe.
+        // Note: 2D drawn before this point (the scope overlay, the HUD) can reach the
+        // framebuffer first via the dyn_geo batcher's state-change flush; outlines are
+        // drained before it by flush_scene_outlines() or the bitmap() override, which
+        // leaves this flush a no-op there.
         // Note: the .vfx (salvage flag) outlines are deliberately NOT drained here.
         // This hook is not "the end of the scene": the engine's gr_zbuffer_clear also
         // fires from the sky-room render (0x004D3AA3, reached from

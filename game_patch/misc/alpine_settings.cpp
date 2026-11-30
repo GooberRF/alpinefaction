@@ -844,7 +844,6 @@ static void alpine_settings_serialize_reticles(std::ostream& file)
 {
     const ReticleConfig& cfg = g_alpine_game_config.reticle;
     file << "\n[Reticles]\n";
-    file << "; Default colors are ReticleColor / ReticleLockedColor under [HUDSettings].\n";
     for (const auto& f : reticle_int_fields) {
         file << f.ini_key << "=" << cfg.*f.member << "\n";
     }

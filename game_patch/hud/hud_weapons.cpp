@@ -180,21 +180,19 @@ static rf::Color reticle_tint(const ReticleConfig& cfg, bool locked, bool custom
     return locked ? rf::Color{255, 0, 0, 255} : rf::Color{0, 255, 0, 255};
 }
 
-// A shape of odd line thickness is centered on the pixel center of (cx, cy), one of even thickness on its top left
-// corner, so every edge lands on a pixel boundary.
-static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, bool locked, float scale)
+// Drawn at the configured pixel sizes, which reticle_set_int keeps in range. The crosshair scale and Big HUD apply to
+// bitmap crosshairs only, so a shared crosshair looks the same for everyone. A shape of odd line thickness is centered
+// on the pixel center of (cx, cy), one of even thickness on its top left corner, so every edge lands on a pixel
+// boundary.
+static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, bool locked)
 {
-    if (scale <= 0.0f) {
-        return;
-    }
     constexpr float pi = std::numbers::pi_v<float>;
     const int style = cfg.style;
-    auto px = [scale](int v) { return static_cast<int>(v * scale + 0.5f); };
-    const int dot = std::max(1, px(cfg.dot_size));
-    const int arm = std::max(1, px(cfg.cross_length));
-    const int thick = std::max(1, px(cfg.cross_thickness));
-    const int gap = px(cfg.cross_gap);
-    const int outline = px(cfg.outline);
+    const int dot = cfg.dot_size;
+    const int arm = cfg.cross_length;
+    const int thick = cfg.cross_thickness;
+    const int gap = cfg.cross_gap;
+    const int outline = cfg.outline;
     auto deg = [](int v) { return v * pi / 180.0f; };
 
     // The dot, then at most 8 for the cross: two horizontal pieces and each vertical arm cut into at most 3.
@@ -250,18 +248,18 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
     Ring rings[3];
     int ring_count = 0;
     if (style & reticle_shape_square) {
-        rings[ring_count++] = {reticle_shape_square, 4, static_cast<float>(px(cfg.square_size)),
-                               std::max(1, px(cfg.square_thickness)), -0.75f * pi + deg(cfg.square_angle)};
+        rings[ring_count++] = {reticle_shape_square, 4, static_cast<float>(cfg.square_size), cfg.square_thickness,
+                               -0.75f * pi + deg(cfg.square_angle)};
     }
     if (style & reticle_shape_circle) {
-        const float r = static_cast<float>(px(cfg.circle_size));
+        const float r = static_cast<float>(cfg.circle_size);
         rings[ring_count++] = {reticle_shape_circle, std::clamp(static_cast<int>(r * 2), 24, 128), r,
-                               std::max(1, px(cfg.circle_thickness)), 0.0f};
+                               cfg.circle_thickness, 0.0f};
     }
     if (style & reticle_shape_triangle) {
         // Inradius is half the circumradius; 0 degrees points a tip up.
-        rings[ring_count++] = {reticle_shape_triangle, 3, px(cfg.triangle_size) * 0.5f,
-                               std::max(1, px(cfg.triangle_thickness)), -0.5f * pi + deg(cfg.triangle_angle)};
+        rings[ring_count++] = {reticle_shape_triangle, 3, cfg.triangle_size * 0.5f, cfg.triangle_thickness,
+                               -0.5f * pi + deg(cfg.triangle_angle)};
     }
     auto ring_inner = [](const Ring& ring) { return std::max(0.0f, ring.inradius - ring.thickness * 0.5f); };
     auto ring_outer = [](const Ring& ring) { return ring.inradius + ring.thickness * 0.5f; };
@@ -307,8 +305,8 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
             hud_draw_reticle_rect(r.x, r.y, r.w, r.h, outline_clr);
         }
         // Under an opaque fill, one band beneath the whole ring leaves no seam. A translucent fill would show it, so
-        // there the outline borders the fill instead, its ramps meeting the fill's at the edges. On a pixel-aligned edge
-        // no fill pixel gets outline under it, also with MSAA, since alpha is taken at pixel centers.
+        // there the outline borders the fill instead, its ramps meeting the fill's at the edges. On a pixel-aligned
+        // edge no fill pixel gets outline under it, also with MSAA, since alpha is taken at pixel centers.
         for (int i = 0; i < ring_count; ++i) {
             const Ring& ring = rings[i];
             if (!(ring.shape & cfg.outline_shapes)) {
@@ -444,13 +442,13 @@ static void render_reticle_bitmap(int bm_handle, int x, int y, rf::gr::Mode mode
     if (!vehicle_physics_camera_reticle_offset(&aim_dx, &aim_dy)) {
         return;
     }
-    const float scale = hud_reticle_scale();
     const ReticleConfig cfg = g_alpine_game_config.reticle_for_slot(g_reticle_weapon_slot);
     if (cfg.style) {
         hud_render_vector_reticle(cfg, rf::gr::clip_width() / 2 + static_cast<int>(aim_dx),
-                                  rf::gr::clip_height() / 2 + static_cast<int>(aim_dy), locked, scale);
+                                  rf::gr::clip_height() / 2 + static_cast<int>(aim_dy), locked);
         return;
     }
+    const float scale = hud_reticle_scale();
     int clip_w = rf::gr::clip_width();
     int clip_h = rf::gr::clip_height();
 
@@ -479,7 +477,7 @@ void hud_draw_reticle_preview(int weapon_slot, bool locked, int cx, int cy)
     const std::string_view name = reticle_weapon_name(weapon_slot);
     const ReticleConfig cfg = g_alpine_game_config.reticle_for_weapon(name);
     if (cfg.style) {
-        hud_render_vector_reticle(cfg, cx, cy, locked, hud_reticle_scale());
+        hud_render_vector_reticle(cfg, cx, cy, locked);
         return;
     }
 
