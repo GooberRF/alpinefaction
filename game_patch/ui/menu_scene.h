@@ -20,6 +20,7 @@ bool menu_scene_maybe_start();
 void menu_scene_stop();
 void menu_scene_on_level_closed();
 void menu_scene_do_frame(rf::GameState state);
+void menu_scene_restart_menu_music();
 // Draws the scene, or the game the menus were opened over, in place of the Mars backdrop; false when there is
 // nothing to draw
 bool menu_scene_draw_background();

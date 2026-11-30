@@ -243,14 +243,6 @@ bool scene_outdated()
     return wanted != g_config || !string_iequals(wanted->level, level);
 }
 
-// As the main menu's init (0x00443270) does, after a level load or close stopped the menu music.
-void restart_menu_music()
-{
-    rf::snd_eax_room_off();
-    rf::ui::main_menu_music_play(rf::ui::main_menu_music_filename.c_str());
-    rf::ui::main_menu_music_stopped = 0;
-}
-
 // The credits keep the scene loaded but draw their own screen.
 bool scene_shown(rf::GameState state)
 {
@@ -491,6 +483,14 @@ ConsoleCommand2 menu_background_cmd{
 
 } // namespace
 
+// As the main menu's init (0x00443270) does, after a level load or close stopped the menu music.
+void menu_scene_restart_menu_music()
+{
+    rf::snd_eax_room_off();
+    rf::ui::main_menu_music_play(rf::ui::main_menu_music_filename.c_str());
+    rf::ui::main_menu_music_stopped = 0;
+}
+
 void menu_scene_load_config()
 {
     g_enabled = true;
@@ -626,7 +626,7 @@ void menu_scene_do_frame(rf::GameState state)
         }
         // Not kept pending through a start sequence: applied later, it would load the scene after the game moved on.
         if ((!start_sequence_pending() && menu_scene_maybe_start()) || music_stopped) {
-            restart_menu_music();
+            menu_scene_restart_menu_music();
         }
     }
     if (!scene_shown(state)) {

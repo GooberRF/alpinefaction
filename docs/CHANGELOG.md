@@ -83,6 +83,9 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix `Host Game` options showing as changed, with a reset button, when set back to their default value
 - Fix vehicle engine, horn and downwash sounds being panned to one side for the player riding the vehicle
 
+[@is-this-c](https://github.com/is-this-c)
+- Reinitialize DirectSound, if our default audio output device changes
+
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------
 ### Major features

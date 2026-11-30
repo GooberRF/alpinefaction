@@ -11,6 +11,7 @@
 #include "sound.h"
 #include "../rf/sound/sound.h"
 #include "../rf/sound/sound_ds.h"
+#include "../rf/ui.h"
 #include "../rf/entity.h"
 #include "../rf/multi.h"
 #include "../rf/os/frametime.h"
@@ -693,6 +694,42 @@ FunHook<void(const rf::Vector3&, const rf::Vector3&, const rf::Matrix3&)> snd_up
     },
 };
 
+FunHook<void()> snd_update_hook{
+    0x00506290,
+    [] {
+        const DsDeviceChangeResult res = snd_ds_handle_device_change();
+        const bool menu_music_was_playing =
+            res == DsDeviceChangeResult::Reinitialized
+            && rf::ui::main_menu_music_sig != -1
+            && rf::snd_music_sig == rf::ui::main_menu_music_sig
+            && !rf::ui::main_menu_music_stopped;
+        switch (res) {
+        case DsDeviceChangeResult::None:
+            break;
+        case DsDeviceChangeResult::Reinitialized:
+        case DsDeviceChangeResult::Suspended:
+            for (rf::SoundInstance& instance : rf::sound_instances) {
+                rf::snd_init_instance(&instance);
+            }
+            for (rf::AmbientSound& ambient : rf::ambient_sounds) {
+                ambient.sig = -1;
+            }
+            rf::snd_music_sig = -1;
+            g_cutscene_bg_sound_sig = -1;
+            if (res == DsDeviceChangeResult::Suspended) {
+                return;
+            }
+            if (menu_music_was_playing) {
+                menu_scene_restart_menu_music();
+            }
+            break;
+        case DsDeviceChangeResult::Retry:
+            return;
+        }
+        snd_update_hook.call_target();
+    },
+};
+
 FunHook<bool(const char*)> snd_pc_file_exists_hook{
     0x00544680,
     [](const char *filename) {
@@ -1196,6 +1233,8 @@ void apply_sound_patches()
     // Properly update DirectSound 3D sounds
     snd_change_3d_hook.install();
     snd_update_sounds_hook.install();
+
+    snd_update_hook.install();
 
     // Defer level-event sound preloads to after level load
     snd_load_hint_defer_hook.install();
