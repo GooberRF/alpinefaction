@@ -1359,6 +1359,9 @@ const SettingRow rows[] = {
         .console_cmd = "cl_dominationmsgs",
     },
 };
+#undef RETICLE_BIT_ROW
+#undef RETICLE_INT_ROW
+#undef RETICLE_COLOR_ROW
 
 } // namespace
 

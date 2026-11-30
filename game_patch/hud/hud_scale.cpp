@@ -53,7 +53,7 @@ UIScaleCommandContext get_ui_scale_context(UIScaleElement element)
             };
         case UIScaleElement::Reticle:
             return {
-                "Reticle",
+                "Crosshair",
                 "reticle_scale",
                 g_alpine_game_config.reticle_scale,
             };
@@ -148,7 +148,7 @@ ConsoleCommand2 reticle_scale_cmd{
     [](std::optional<std::string> scale_opt) {
         handle_ui_scale_console_command(scale_opt, UIScaleElement::Reticle);
     },
-    "Scale reticle.",
+    "Scale the crosshair.",
     "ui_scale_reticle <scale|clear>",
 };
 

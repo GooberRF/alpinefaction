@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <vector>
 #include <common/utils/string-utils.h>
 #include <patch_common/CallHook.h>
 #include <patch_common/FunHook.h>
@@ -44,10 +45,17 @@ std::string_view reticle_weapon_name(int weapon_slot)
         : std::string_view{};
 }
 
-// loop(s, i, x, y): vertex i of a closed n-point outline offset outward by s. Each edge gets a 1 px alpha ramp centered
-// on it, so pixel-aligned edges stay crisp. inner_edge: loop(s_in) is an edge too (a ring's hole).
+constexpr float reticle_half_ramp = 0.5f;
+// Pulls an outline band's hard edge just inside the end of the fill's edge ramp, which falls on a pixel center when the
+// fill edge is pixel-aligned, so no fully covered fill pixel gets outline under it; well above D3D11's 1/256 px vertex
+// snap.
+constexpr float reticle_outline_tuck_margin = 1.0f / 64;
+
+// loop(s, i, x, y): vertex i of a closed n-point outline offset outward by s. An edge with inner_edge/outer_edge set
+// gets a 1 px alpha ramp centered on it, so pixel-aligned edges stay crisp; an edge without is hard.
 template<typename Loop>
-static void reticle_draw_band(Loop loop, int n, float s_in, float s_out, bool inner_edge, rf::Color clr)
+static void reticle_draw_band(Loop loop, int n, float s_in, float s_out, bool inner_edge, bool outer_edge,
+                              rf::Color clr)
 {
     rf::gr::set_texture(-1, -1);
     constexpr auto flags = static_cast<rf::gr::TMapperFlags>(rf::gr::TMAP_FLAG_RGB | rf::gr::TMAP_FLAG_ALPHA);
@@ -72,20 +80,23 @@ static void reticle_draw_band(Loop loop, int n, float s_in, float s_out, bool in
             rf::gr::tmapper(4, vp, flags, ui_sdf_mode);
         }
     };
-    constexpr float half_ramp = 0.5f;
     float core_in = s_in;
     if (inner_edge) {
-        band(std::max(0.0f, s_in - half_ramp), 0.0f, s_in + half_ramp, 1.0f);
-        core_in = s_in + half_ramp;
+        band(std::max(0.0f, s_in - reticle_half_ramp), 0.0f, s_in + reticle_half_ramp, 1.0f);
+        core_in = s_in + reticle_half_ramp;
     }
-    if (s_out - half_ramp > core_in) {
-        band(core_in, 1.0f, s_out - half_ramp, 1.0f);
+    const float core_out = outer_edge ? s_out - reticle_half_ramp : s_out;
+    if (core_out > core_in) {
+        band(core_in, 1.0f, core_out, 1.0f);
     }
-    band(s_out - half_ramp, 1.0f, s_out + half_ramp, 0.0f);
+    if (outer_edge) {
+        band(s_out - reticle_half_ramp, 1.0f, s_out + reticle_half_ramp, 0.0f);
+    }
 }
 
-static void hud_draw_ngon_ring(float cx, float cy, int n, float inradius, float thickness, float first_vertex_angle,
-                               rf::Color clr)
+// The band between the regular n-gons of inradius s_in and s_out.
+static void hud_draw_ngon_band(float cx, float cy, int n, float first_vertex_angle, float s_in, float s_out,
+                               bool inner_edge, bool outer_edge, rf::Color clr)
 {
     constexpr float pi = std::numbers::pi_v<float>;
     const float circumradius_scale = 1.0f / std::cos(pi / n);
@@ -94,8 +105,7 @@ static void hud_draw_ngon_ring(float cx, float cy, int n, float inradius, float 
         x = cx + s * circumradius_scale * std::cos(ang);
         y = cy + s * circumradius_scale * std::sin(ang);
     };
-    const float ri = std::max(0.0f, inradius - thickness * 0.5f);
-    reticle_draw_band(loop, n, ri, inradius + thickness * 0.5f, ri > 0.0f, clr);
+    reticle_draw_band(loop, n, s_in, s_out, inner_edge, outer_edge, clr);
 }
 
 static void hud_draw_reticle_rect(int x, int y, int w, int h, rf::Color clr)
@@ -108,7 +118,55 @@ static void hud_draw_reticle_rect(int x, int y, int w, int h, rf::Color clr)
         px = cx + (i == 0 || i == 3 ? -1.0f : 1.0f) * (hw + s);
         py = cy + (i < 2 ? -1.0f : 1.0f) * (hh + s);
     };
-    reticle_draw_band(loop, 4, -std::min(hw, hh), 0.0f, false, clr);
+    reticle_draw_band(loop, 4, -std::min(hw, hh), 0.0f, false, true, clr);
+}
+
+namespace
+{
+    struct ReticleRect
+    {
+        int shape, x, y, w, h;
+    };
+} // namespace
+
+// Writes the parts of `r` outside `cut` to `out` as at most 4 disjoint rects and returns their count.
+static int reticle_rect_subtract(const ReticleRect& r, const ReticleRect& cut, ReticleRect* out)
+{
+    const int x0 = std::max(r.x, cut.x);
+    const int x1 = std::min(r.x + r.w, cut.x + cut.w);
+    const int y0 = std::max(r.y, cut.y);
+    const int y1 = std::min(r.y + r.h, cut.y + cut.h);
+    if (x0 >= x1 || y0 >= y1) {
+        out[0] = r;
+        return 1;
+    }
+    int count = 0;
+    if (y0 > r.y) {
+        out[count++] = {r.shape, r.x, r.y, r.w, y0 - r.y};
+    }
+    if (r.y + r.h > y1) {
+        out[count++] = {r.shape, r.x, y1, r.w, r.y + r.h - y1};
+    }
+    if (x0 > r.x) {
+        out[count++] = {r.shape, r.x, y0, x0 - r.x, y1 - y0};
+    }
+    if (r.x + r.w > x1) {
+        out[count++] = {r.shape, x1, y0, r.x + r.w - x1, y1 - y0};
+    }
+    return count;
+}
+
+// Removes `cut` from the disjoint rects in `pieces`, keeping them disjoint.
+static void reticle_rects_subtract(std::vector<ReticleRect>& pieces, const ReticleRect& cut,
+                                   std::vector<ReticleRect>& scratch)
+{
+    scratch.clear();
+    for (const ReticleRect& piece : pieces) {
+        ReticleRect out[4];
+        const int count = reticle_rect_subtract(piece, cut, out);
+        scratch.insert(scratch.end(), out, out + count);
+    }
+    pieces.swap(scratch);
 }
 
 static rf::Color reticle_tint(const ReticleConfig& cfg, bool locked, bool custom_bitmap)
@@ -143,12 +201,8 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
     const int outline = px(cfg.outline);
     auto deg = [](int v) { return v * pi / 180.0f; };
 
-    struct Rect
-    {
-        int shape, x, y, w, h;
-    };
     // The dot, then at most 8 for the cross: two horizontal pieces and each vertical arm cut into at most 3.
-    Rect rects[9];
+    ReticleRect rects[9];
     int rect_count = 0;
     if (style & reticle_shape_dot) {
         rects[rect_count++] = {reticle_shape_dot, cx - dot / 2, cy - dot / 2, dot, dot};
@@ -159,7 +213,7 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
         const int band_y = cy - thick / 2;
         const int column_x = cx - thick / 2;
         const int horizontal_begin = rect_count;
-        Rect vertical[2];
+        ReticleRect vertical[2];
         int vertical_count = 0;
         if (gap == 0) {
             rects[rect_count++] = {reticle_shape_cross, cx - arm, band_y, 2 * arm + (thick & 1), thick};
@@ -172,37 +226,14 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
             vertical[vertical_count++] = {reticle_shape_cross, column_x, cy + far_gap, thick, arm};
         }
         const int horizontal_end = rect_count;
-        // Appends the parts of `r` outside `cut`.
-        auto subtract = [](const Rect& r, const Rect& cut, Rect* out, int& count) {
-            const int x0 = std::max(r.x, cut.x);
-            const int x1 = std::min(r.x + r.w, cut.x + cut.w);
-            const int y0 = std::max(r.y, cut.y);
-            const int y1 = std::min(r.y + r.h, cut.y + cut.h);
-            if (x0 >= x1 || y0 >= y1) {
-                out[count++] = r;
-                return;
-            }
-            if (y0 > r.y) {
-                out[count++] = {r.shape, r.x, r.y, r.w, y0 - r.y};
-            }
-            if (r.y + r.h > y1) {
-                out[count++] = {r.shape, r.x, y1, r.w, r.y + r.h - y1};
-            }
-            if (x0 > r.x) {
-                out[count++] = {r.shape, r.x, y0, x0 - r.x, y1 - y0};
-            }
-            if (r.x + r.w > x1) {
-                out[count++] = {r.shape, x1, y0, r.x + r.w - x1, y1 - y0};
-            }
-        };
         for (int v = 0; v < vertical_count; ++v) {
-            Rect pieces[4] = {vertical[v]};
+            ReticleRect pieces[4] = {vertical[v]};
             int piece_count = 1;
             for (int c = horizontal_begin; c < horizontal_end; ++c) {
-                Rect remaining[4];
+                ReticleRect remaining[4];
                 int remaining_count = 0;
                 for (int i = 0; i < piece_count; ++i) {
-                    subtract(pieces[i], rects[c], remaining, remaining_count);
+                    remaining_count += reticle_rect_subtract(pieces[i], rects[c], remaining + remaining_count);
                 }
                 std::copy_n(remaining, remaining_count, pieces);
                 piece_count = remaining_count;
@@ -236,25 +267,64 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
         rings[ring_count++] = {reticle_shape_triangle, 3, px(cfg.triangle_size) * 0.5f,
                                std::max(1, px(cfg.triangle_thickness)), -0.5f * pi + deg(cfg.triangle_angle)};
     }
-    auto draw_ring = [cx, cy](const Ring& ring, int thickness, rf::Color clr) {
+    auto ring_inner = [](const Ring& ring) { return std::max(0.0f, ring.inradius - ring.thickness * 0.5f); };
+    auto ring_outer = [](const Ring& ring) { return ring.inradius + ring.thickness * 0.5f; };
+    auto draw_ring_band = [cx, cy](const Ring& ring, float s_in, float s_out, bool inner_edge, bool outer_edge,
+                                   rf::Color clr) {
         const float center_offset = (ring.thickness & 1) ? 0.5f : 0.0f;
-        hud_draw_ngon_ring(cx + center_offset, cy + center_offset, ring.sides, ring.inradius,
-                           static_cast<float>(thickness), ring.first_vertex_angle, clr);
+        hud_draw_ngon_band(cx + center_offset, cy + center_offset, ring.sides, ring.first_vertex_angle, s_in, s_out,
+                           inner_edge, outer_edge, clr);
     };
 
     const rf::Color clr = reticle_tint(cfg, locked, false);
 
+    // The outline borders the fills rather than lying under them, so a translucent color isn't darkened by it.
+    // Outlines are cut around the rect fills only, so an outline crossing a ring, or a ring's outline crossing any
+    // shape, still passes under it.
     if (outline > 0) {
         const rf::Color outline_clr = rf::Color::from_hex(cfg.outline_color);
+        auto grown = [outline](const ReticleRect& r) {
+            return ReticleRect{r.shape, r.x - outline, r.y - outline, r.w + 2 * outline, r.h + 2 * outline};
+        };
+        // Each grown rect minus the earlier grown ones and every fill, so the pieces are disjoint.
+        std::vector<ReticleRect> outline_rects, pieces, scratch;
+        // Above the worst case (46 outline pieces, 22 in pieces/scratch), so none regrows.
+        outline_rects.reserve(64);
+        pieces.reserve(64);
+        scratch.reserve(64);
         for (int i = 0; i < rect_count; ++i) {
-            const Rect& r = rects[i];
-            if (r.shape & cfg.outline_shapes) {
-                hud_draw_reticle_rect(r.x - outline, r.y - outline, r.w + 2 * outline, r.h + 2 * outline, outline_clr);
+            if (!(rects[i].shape & cfg.outline_shapes)) {
+                continue;
             }
+            pieces.assign(1, grown(rects[i]));
+            for (int j = 0; j < i && !pieces.empty(); ++j) {
+                if (rects[j].shape & cfg.outline_shapes) {
+                    reticle_rects_subtract(pieces, grown(rects[j]), scratch);
+                }
+            }
+            for (int j = 0; j < rect_count && !pieces.empty(); ++j) {
+                reticle_rects_subtract(pieces, rects[j], scratch);
+            }
+            outline_rects.insert(outline_rects.end(), pieces.begin(), pieces.end());
         }
+        for (const ReticleRect& r : outline_rects) {
+            hud_draw_reticle_rect(r.x, r.y, r.w, r.h, outline_clr);
+        }
+        // A band outside the outer edge and one inside the hole. Each tucks under the fill's edge ramp with a hard
+        // edge there, so no seam shows between its ramp and the fill's.
         for (int i = 0; i < ring_count; ++i) {
-            if (rings[i].shape & cfg.outline_shapes) {
-                draw_ring(rings[i], rings[i].thickness + 2 * outline, outline_clr);
+            const Ring& ring = rings[i];
+            if (!(ring.shape & cfg.outline_shapes)) {
+                continue;
+            }
+            const float outer = ring_outer(ring);
+            draw_ring_band(ring, outer - reticle_half_ramp + reticle_outline_tuck_margin, outer + outline, false, true,
+                           outline_clr);
+            const float inner = ring_inner(ring);
+            if (inner > 0.0f) {
+                const float hole = inner - outline;
+                draw_ring_band(ring, std::max(0.0f, hole), inner + reticle_half_ramp - reticle_outline_tuck_margin,
+                               hole > 0.0f, false, outline_clr);
             }
         }
     }
@@ -262,7 +332,8 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
         hud_draw_reticle_rect(rects[i].x, rects[i].y, rects[i].w, rects[i].h, clr);
     }
     for (int i = 0; i < ring_count; ++i) {
-        draw_ring(rings[i], rings[i].thickness, clr);
+        const float inner = ring_inner(rings[i]);
+        draw_ring_band(rings[i], inner, ring_outer(rings[i]), inner > 0.0f, true, clr);
     }
 }
 
@@ -413,20 +484,10 @@ void hud_draw_reticle_preview(int weapon_slot, bool locked, int cx, int cy)
         return;
     }
 
-    // The default shows reticle_0, the one most weapons share; borrow a weapon's handle to it (weapon
-    // init loads them) rather than loading one the level code might free.
     int bmh = -1;
     bool custom = false;
     const float scale = hud_reticle_scale();
     const bool big_reticle = scale > 1.0f;
-    for (int i = 0; i < rf::num_weapon_types && bmh < 0; ++i) {
-        const int handle = rf::weapon_types[i].hud_reticle_bitmap;
-        const char* file = handle >= 0 ? rf::bm::get_filename(handle) : nullptr;
-        if (file && string_iequals(file, "reticle_0.tga")) {
-            bmh = handle;
-            custom = weapon_reticle_is_customized(i, big_reticle);
-        }
-    }
     if (!name.empty()) {
         const rf::WeaponInfo& info = rf::weapon_types[weapon_slot];
         const bool use_locked = locked && info.hud_locked_reticle_bitmap >= 0;
@@ -434,6 +495,18 @@ void hud_draw_reticle_preview(int weapon_slot, bool locked, int cx, int cy)
         custom = use_locked && weapon_slot == rf::rocket_launcher_weapon_type
             ? rocket_locked_reticle_is_customized(big_reticle)
             : weapon_reticle_is_customized(weapon_slot, big_reticle);
+    }
+    else {
+        // The default shows reticle_0, the one most weapons share; borrow a weapon's handle to it (weapon
+        // init loads them) rather than loading one the level code might free.
+        for (int i = 0; i < rf::num_weapon_types && bmh < 0; ++i) {
+            const int handle = rf::weapon_types[i].hud_reticle_bitmap;
+            const char* file = handle >= 0 ? rf::bm::get_filename(handle) : nullptr;
+            if (file && string_iequals(file, "reticle_0.tga")) {
+                bmh = handle;
+                custom = weapon_reticle_is_customized(i, big_reticle);
+            }
+        }
     }
     if (bmh < 0) {
         return;
@@ -771,12 +844,13 @@ RETICLE_INT_CMD(cross_gap, "Set the crosshair cross center gap", "px");
 RETICLE_INT_CMD(square_size, "Set the crosshair square half-width", "px");
 RETICLE_INT_CMD(circle_size, "Set the crosshair circle radius", "px");
 RETICLE_INT_CMD(triangle_size, "Set the crosshair triangle size, center to tip", "px");
-RETICLE_INT_CMD(square_thickness, "Set the crosshair square thickness", "px");
-RETICLE_INT_CMD(circle_thickness, "Set the crosshair circle thickness", "px");
-RETICLE_INT_CMD(triangle_thickness, "Set the crosshair triangle thickness", "px");
+RETICLE_INT_CMD(square_thickness, "Set the crosshair square line thickness", "px");
+RETICLE_INT_CMD(circle_thickness, "Set the crosshair circle line thickness", "px");
+RETICLE_INT_CMD(triangle_thickness, "Set the crosshair triangle line thickness", "px");
 RETICLE_INT_CMD(square_angle, "Set the crosshair square rotation, clockwise", "degrees");
 RETICLE_INT_CMD(triangle_angle, "Set the crosshair triangle rotation, clockwise", "degrees");
 RETICLE_INT_CMD(outline, "Set the crosshair outline thickness (0 disables)", "px");
+#undef RETICLE_INT_CMD
 
 ConsoleCommand2 reticle_style_cmd{
     "ui_reticle_style",
@@ -973,8 +1047,8 @@ ConsoleCommand2 reticle_save_cmd{
         const std::string& name = arg.value;
         auto& saved = g_alpine_game_config.saved_reticles;
         if (!reticle_saved_name_valid(name)) {
-            rf::console::print("Invalid name. Use up to {} letters, digits, spaces, '-', '_' or '.' (quote names "
-                               "with spaces).", reticle_saved_name_max_len);
+            rf::console::print("Invalid name. Use up to {} letters, digits, spaces, '-', '_' or '.', not starting or "
+                               "ending with a space (quote names with spaces).", reticle_saved_name_max_len);
             return;
         }
         const auto existing = g_alpine_game_config.saved_reticle_find(name);

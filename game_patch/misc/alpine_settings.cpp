@@ -613,7 +613,10 @@ bool alpine_player_settings_load(rf::Player* player)
     // WeaponReticle_<weapon class name>=style=3;dot_size=3;...
     // SavedReticle_<name>=<share code>
     g_alpine_game_config.weapon_reticles.clear();
-    g_alpine_game_config.saved_reticles.clear();
+    auto& saved_reticles = g_alpine_game_config.saved_reticles;
+    saved_reticles.clear();
+    // Sorted, so which entries a case-insensitive clash or the cap drops doesn't depend on hash order.
+    std::map<std::string, std::string> saved_reticle_entries;
     for (const auto& [key, value] : settings) {
         if (string_starts_with(key, weapon_reticle_key_prefix) && key.size() > weapon_reticle_key_prefix.size()) {
             ReticleConfig cfg = g_alpine_game_config.reticle;
@@ -622,9 +625,28 @@ bool alpine_player_settings_load(rf::Player* player)
             processed_keys.insert(key);
         }
         else if (string_starts_with(key, saved_reticle_key_prefix) && key.size() > saved_reticle_key_prefix.size()) {
-            g_alpine_game_config.saved_reticles[key.substr(saved_reticle_key_prefix.size())] = value;
+            saved_reticle_entries.emplace(key.substr(saved_reticle_key_prefix.size()), value);
             processed_keys.insert(key);
         }
+    }
+    int saved_reticles_over_cap = 0;
+    for (const auto& [name, code] : saved_reticle_entries) {
+        if (!reticle_saved_name_valid(name)) {
+            xlog::warn("[Settings] Invalid saved crosshair name '{}', skipping", name);
+        }
+        else if (g_alpine_game_config.saved_reticle_find(name) != saved_reticles.end()) {
+            xlog::warn("[Settings] Duplicate saved crosshair name '{}', skipping", name);
+        }
+        else if (saved_reticles.size() >= AlpineGameSettings::max_saved_reticles) {
+            ++saved_reticles_over_cap;
+        }
+        else {
+            saved_reticles.emplace(name, code);
+        }
+    }
+    if (saved_reticles_over_cap > 0) {
+        xlog::warn("[Settings] More than {} saved crosshairs, skipping {}", AlpineGameSettings::max_saved_reticles,
+                   saved_reticles_over_cap);
     }
 
     // Apply hooks run once every value is in place, in table order, so a hook that reads another
@@ -1347,11 +1369,16 @@ void reticle_config_from_string(ReticleConfig& cfg, const std::string& s)
     }
 }
 
+namespace
+{
+
 struct ReticleShapeName
 {
     int shape;
     std::string_view name;
 };
+
+} // namespace
 
 static constexpr ReticleShapeName reticle_shape_names[] = {
     {reticle_shape_dot, "dot"},

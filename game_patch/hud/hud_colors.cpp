@@ -215,7 +215,8 @@ ConsoleCommand2 reticle_color_cmd{
                                          reticle_edit_color(false));
 
         if (reticle_edit_color(false)) {
-            rf::console::print("Color override is {}being applied to custom reticles. Use ui_colorize_custom_reticles to change this behavior.", g_alpine_game_config.colorize_custom_reticles ? "" : "NOT ");
+            rf::console::print("Color override is {}being applied to mod crosshairs. Use ui_colorize_custom_reticles "
+                               "to change this behavior.", g_alpine_game_config.colorize_custom_reticles ? "" : "NOT ");
         }
     },
     "Set crosshair color override.",
@@ -231,7 +232,8 @@ ConsoleCommand2 reticle_locked_color_cmd{
                                          reticle_edit_color(true));
 
         if (reticle_edit_color(true)) {
-            rf::console::print("Color override is {}being applied to custom reticles. Use ui_colorize_custom_reticles to change this behavior.", g_alpine_game_config.colorize_custom_reticles ? "" : "NOT ");
+            rf::console::print("Color override is {}being applied to mod crosshairs. Use ui_colorize_custom_reticles "
+                               "to change this behavior.", g_alpine_game_config.colorize_custom_reticles ? "" : "NOT ");
         }
     },
     "Set locked crosshair color override (SP only).",
@@ -243,11 +245,11 @@ ConsoleCommand2 reticle_color_custom_cmd{
     [] {
         setting_console_set("colorize_custom_reticles", "toggle");
         rf::console::print(
-            "Colorization of custom reticle textures is {}",
+            "Tinting of mod crosshairs is {}",
             g_alpine_game_config.colorize_custom_reticles ? "enabled" : "disabled"
         );
     },
-    "Should reticle color overrides be applied to custom reticles? This will produce undesirable effects with non-greyscale reticle textures",
+    "Toggle applying crosshair color overrides to mod crosshairs (looks wrong on non-grayscale crosshair textures).",
     "ui_colorize_custom_reticles",
 };
 

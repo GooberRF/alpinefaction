@@ -222,8 +222,8 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `ui_reticle_dot_size` | `[px]` | Sets the crosshair dot size (1-100). Default: 3. |
 | `ui_reticle_load` | `[code\|saved name]` | Loads a crosshair share code or saved crosshair (names match ignoring case) into the crosshair selected with `ui_reticle_weapon`. No argument lists saved crosshairs. |
 | `ui_reticle_outline` | `[px]` | Sets the crosshair outline thickness (0-10, 0 disables). Default: 1. |
-| `ui_reticle_outline_shapes` | `[default\|all\|none\|dot\|cross\|square\|circle\|triangle\|a+b+c]` | Selects which crosshair shapes get the outline. Default: all. |
-| `ui_reticle_save` | `<name>` | Saves the crosshair selected with `ui_reticle_weapon` under a name of up to 32 letters, digits, spaces, `-`, `_` or `.` (up to 128 saved crosshairs). Replaces a saved crosshair of that name, ignoring case. |
+| `ui_reticle_outline_shapes` | `[default\|all\|none\|dot\|cross\|square\|circle\|triangle\|a+b+c]` | Selects which crosshair shapes get the outline. Default: `all`. |
+| `ui_reticle_save` | `<name>` | Saves the crosshair selected with `ui_reticle_weapon` under a name of up to 32 letters, digits, spaces, `-`, `_` or `.`, not starting or ending with a space (up to 128 saved crosshairs). Replaces a saved crosshair of that name, ignoring case. |
 | `ui_reticle_square_angle` | `[degrees]` | Sets the crosshair square rotation, clockwise (wraps at 360). Default: 0. |
 | `ui_reticle_square_size` | `[px]` | Sets the crosshair square half-width (1-200). Default: 10. |
 | `ui_reticle_square_thickness` | `[px]` | Sets the crosshair square line thickness (1-20). Default: 1. |
@@ -265,16 +265,16 @@ Colors are hex `RRGGBB` or `RRGGBBAA`, or comma-separated `R,G,B[,A]` values in 
 | `ui_color_rail_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Rail Driver scope color override. Ignored if a client-side mod sets it. |
 | `ui_color_reticle` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the crosshair color override for the crosshair selected with `ui_reticle_weapon`. |
 | `ui_color_reticle_locked` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the locked crosshair color override (single player) for the crosshair selected with `ui_reticle_weapon`. |
-| `ui_color_reticle_outline` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the crosshair outline color for the crosshair selected with `ui_reticle_weapon`. Default: black. |
+| `ui_color_reticle_outline` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the crosshair outline color for the crosshair selected with `ui_reticle_weapon`. Default: `000000FF`. |
 | `ui_color_sniper_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Sniper Rifle scope color override. Ignored if a client-side mod sets it. |
 | `ui_color_team_label` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the teammate world label color override. |
 | `ui_color_thermal` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the thermal (IR) entity color override for the Rail Driver scanner. D3D11 only. |
-| `ui_colorize_custom_reticles` | | Toggles applying reticle color overrides to custom reticles (looks wrong on non-greyscale reticle textures). Default: off. |
+| `ui_colorize_custom_reticles` | | Toggles applying crosshair color overrides to mod crosshairs (looks wrong on non-grayscale crosshair textures). Default: off. |
 | `ui_scale_damage_notify` | `[scale\|clear]` | Scales damage notification text (0.5-3). Default: 1.0. |
 | `ui_scale_objective_countdown` | `[scale\|clear]` | Scales objective countdown text, such as a dropped bag's return timer (0.5-3). Default: 1.0. |
 | `ui_scale_ping_label` | `[scale\|clear]` | Scales location ping label text (0.5-3). Default: 1.0. |
 | `ui_scale_player_label` | `[scale\|clear]` | Scales player label text (0.5-3). Default: 1.0. |
-| `ui_scale_reticle` (`ui_reticlescale`) | `[scale\|clear]` | Scales the reticle (0-100). Default: 1.0. |
+| `ui_scale_reticle` (`ui_reticlescale`) | `[scale\|clear]` | Scales the crosshair (0-100). Default: 1.0. |
 
 ## Multiplayer
 

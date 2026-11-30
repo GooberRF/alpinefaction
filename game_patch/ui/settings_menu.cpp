@@ -83,6 +83,7 @@ enum class Modal
     ColorPicker,
     ReticleEditor,
     Character,
+    DeleteSavedReticle,
 };
 
 UiContext g_ui;
@@ -297,8 +298,8 @@ UiNumberFormat row_number_format(const SettingRow& row)
     return fmt;
 }
 
-// The crosshair editor's rows read and write whichever weapon the editor has selected, so a row's text says
-// nothing on its own; the editor is tracked (and reverted) as one block, the "reticle_editor" row.
+// The crosshair editor's rows follow the editor's selected weapon, so they can't be baselined per row; the whole editor
+// is tracked and reverted as the "reticle_editor" row.
 bool is_crosshair_editor_row(const SettingRow& row);
 
 struct ReticleBaseline
@@ -318,7 +319,7 @@ void note_block_changed(const char* id, bool at_baseline);
 
 // Keeps g_changed in step with the baseline captured at menu entry. A write can move other rows
 // too (a preset expands over its members, a member edit makes it Custom), so every row is checked.
-// Rows without a setter (bindings, the autoswitch order) are tracked by their own blocks.
+// Rows without a setter (bindings, the autoswitch order) and the crosshair editor are tracked by their own blocks.
 void note_rows_changed()
 {
     note_block_changed("reticle_editor", reticles_at_baseline());
@@ -540,6 +541,8 @@ std::vector<BindGroup> bind_groups()
 
 // The group a ResetBindGroup dialog resets.
 BindGroup g_reset_group{};
+// The saved crosshair a DeleteSavedReticle dialog deletes.
+std::string g_reticle_delete_name;
 
 const char* bind_action_name(int index)
 {
@@ -2179,6 +2182,9 @@ ModalCopy modal_copy()
                                          visible_change_count(), visible_change_count() == 1 ? "" : "s"),
                              std::string{"Includes bindings and the autoswitch order."},
                              "REVERT ALL"};
+        case Modal::DeleteSavedReticle:
+            return ModalCopy{"DELETE SAVED CROSSHAIR", std::format("Delete \"{}\"?", g_reticle_delete_name),
+                             std::string{"This can't be undone."}, "DELETE"};
         default:
             return ModalCopy{std::format("RESET {}", string_to_upper(setting_category_name(g_category))),
                              std::format("Reset every setting in {} to its default?",
@@ -2262,6 +2268,15 @@ void revert_session(UiContext& ctx)
     ctx.push_toast("CHANGES REVERTED");
 }
 
+// A dialog over the crosshair editor hands back to it as it closes.
+Modal modal_closed_to()
+{
+    if (g_modal == Modal::ColorPicker) {
+        return g_color_return;
+    }
+    return g_modal == Modal::DeleteSavedReticle ? Modal::ReticleEditor : Modal::None;
+}
+
 // Mirrors what settings_reset_category touches.
 bool category_has_resettable_rows(SettingCategory category)
 {
@@ -2291,6 +2306,15 @@ void modal_confirmed(UiContext& ctx)
             revert_session(ctx);
             g_row_state.clear();
             break;
+        case Modal::DeleteSavedReticle: {
+            auto& saved = g_alpine_game_config.saved_reticles;
+            if (const auto it = saved.find(g_reticle_delete_name); it != saved.end()) {
+                saved.erase(it);
+                ctx.push_toast(std::format("DELETED {}", string_to_upper(g_reticle_delete_name)));
+                ui_play_toggle(false);
+            }
+            break;
+        }
         default:
             // A live text commit callback points into g_row_state; drop it before the map goes.
             g_ui.release_text_focus(false);
@@ -2299,7 +2323,7 @@ void modal_confirmed(UiContext& ctx)
             g_row_state.clear();
             break;
     }
-    g_modal = Modal::None;
+    g_modal = modal_closed_to();
     bind_conflict_close(ctx);
 }
 
@@ -2350,10 +2374,10 @@ void build_modal(UiContext& ctx, const Fonts& fonts)
                            skin::txt.red, skin::txt.green, skin::txt.blue);
     }
 
-    // A rebind dialog defaults to CANCEL: it opened on a key press, not a choice to confirm.
-    if (skin_button(ctx, cancel_rect, "CANCEL", fonts.body_bold, SkinButton::Secondary, true,
-                    ui_id("modal_cancel"), g_modal == Modal::RebindConflict)) {
-        g_modal = Modal::None;
+    // A rebind dialog defaults to CANCEL: it opened on a key press, not a choice to confirm. A delete can't be undone.
+    if (skin_button(ctx, cancel_rect, "CANCEL", fonts.body_bold, SkinButton::Secondary, true, ui_id("modal_cancel"),
+                    g_modal == Modal::RebindConflict || g_modal == Modal::DeleteSavedReticle)) {
+        g_modal = modal_closed_to();
         bind_conflict_close(ctx);
         ui_play_click();
     }
@@ -2376,7 +2400,7 @@ void close_modal(UiContext& ctx)
     if (g_modal == Modal::Character) {
         g_player.reset();
     }
-    g_modal = g_modal == Modal::ColorPicker ? g_color_return : Modal::None;
+    g_modal = modal_closed_to();
     g_color_return = Modal::None;
     bind_conflict_close(ctx);
 }
@@ -3152,7 +3176,7 @@ void build_reticle_saved(UiContext& ctx, const UiRect& area, const Fonts& fonts)
         .empty_text = saved.empty() ? "Name the crosshair\nbelow and SAVE." : nullptr,
         .font = fonts.body,
     };
-    std::optional<std::string> load, remove;
+    std::optional<std::string> load;
     skin_scroll_list(ctx, well, list, g_reticle_saved_scroll, g_reticle_saved_scrolled_to,
                      [&](const SkinScrollListRow& row) {
         const auto& [name, code] = *std::next(saved.begin(), row.index);
@@ -3172,7 +3196,10 @@ void build_reticle_saved(UiContext& ctx, const UiRect& area, const Fonts& fonts)
             return;
         }
         if (del_pressed) {
-            remove = name;
+            g_reticle_delete_name = name;
+            g_modal = Modal::DeleteSavedReticle;
+            ctx.set_focus(ui_id("modal_cancel"), false);
+            ui_play_click();
         }
         else if (r.clicked || r.activated) {
             load = name;
@@ -3186,11 +3213,6 @@ void build_reticle_saved(UiContext& ctx, const UiRect& area, const Fonts& fonts)
             ctx.push_toast("SAVED CROSSHAIR CODE IS UNREADABLE");
             ui_play_error();
         }
-    }
-    if (remove) {
-        saved.erase(*remove);
-        ctx.push_toast(std::format("DELETED {}", string_to_upper(*remove)));
-        ui_play_toggle(false);
     }
 
     const int save_w = skin_button_width(ctx, "SAVE", fonts.body_bold, 110.0f);
@@ -3272,12 +3294,12 @@ void build_reticle_editor_modal(UiContext& ctx, const Fonts& fonts, bool sync_st
     build_reticle_saved(ctx, UiRect{list_view.x, bottom - saved_h, list_view.w, saved_h}, fonts);
     const int slot = g_reticle_menu_slot;
 
-    // The locked look only shows where the game can lock on: the rocket launcher (and the default).
     const int right_x = list_view.x + list_view.w + pad;
     const int right_w = dialog.x + dialog.w - pad - right_x;
     const int preview_h = s(280.0f);
     const int style = g_alpine_game_config.reticle_for_slot(slot).style;
     if (ctx.draw) {
+        // The locked look only shows where the game can lock on: the rocket launcher (and the default).
         if (slot < 0 || slot == rf::rocket_launcher_weapon_type) {
             const int half = (right_w - s(16.0f)) / 2;
             draw_reticle_preview_box(ctx, UiRect{right_x, top, half, preview_h}, false, "NORMAL", fonts);
@@ -3562,7 +3584,7 @@ void settings_menu_build(UiContext& ctx)
         }
     }
     else if (modal == Modal::ColorPicker) {
-        // A pick from the crosshair editor keeps the editor painted (only) behind it.
+        // A pick opened from the crosshair editor draws the editor behind it (draw pass only).
         if (ctx.draw && g_color_return == Modal::ReticleEditor) {
             build_reticle_editor_modal(ctx, fonts, false);
         }
@@ -3577,6 +3599,9 @@ void settings_menu_build(UiContext& ctx)
         build_character_modal(ctx, fonts);
     }
     else if (modal != Modal::None) {
+        if (ctx.draw && modal == Modal::DeleteSavedReticle) {
+            build_reticle_editor_modal(ctx, fonts, false);
+        }
         build_modal(ctx, fonts);
     }
 
