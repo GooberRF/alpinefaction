@@ -1131,12 +1131,16 @@ int draw_scoreboard_players(
                 const auto [bot_w, bot_h] = rf::gr::get_string_size(" BOT", bot_font);
                 gr_fit_string(
                     player_name_stripped,
-                    name_w - bot_w - space_w
+                    name_w - bot_w - space_w,
+                    -1,
+                    "..."
                 );
             } else {
                 gr_fit_string(
                     player_name_stripped,
-                    name_w - space_w
+                    name_w - space_w,
+                    -1,
+                    "..."
                 );
             }
 
