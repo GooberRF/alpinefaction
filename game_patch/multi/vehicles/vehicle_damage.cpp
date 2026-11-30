@@ -26,6 +26,7 @@
 #include "../server_internal.h"
 #include "../../hud/hud.h"
 #include "../../hud/multi_spectate.h"
+#include "../../misc/alpine_settings.h"
 #include "../../misc/level.h"
 #include "../../misc/player.h"
 #include "../../os/console.h"
@@ -2155,7 +2156,7 @@ bool vehicle_roadkill_speed_gibs(int vdc_class, float speed)
 
 void vehicle_play_squash_sound(const rf::Entity* victim)
 {
-    if (!victim || !victim->info) {
+    if (!victim || !victim->info || !g_alpine_game_config.entity_pain_sounds) {
         return;
     }
     int foley_id = victim->info->squash_sounds_id;
