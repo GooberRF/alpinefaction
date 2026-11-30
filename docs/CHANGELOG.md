@@ -4,12 +4,6 @@
 Version 1.5.1 (Trillium): Not yet released
 --------------------------------
 ### Major features
-[@nickalreadyinuse](https://github.com/nickalreadyinuse)
-- Add custom vector crosshairs built from dot, cross, square, circle and triangle shapes
-  - Adjust each shape's size, thickness, gap, rotation, colors and outline in the `Custom crosshairs` editor
-  - Give individual weapons their own crosshair, or keep the stock weapon bitmaps
-  - Share crosshairs as codes, and save named crosshairs
-  - Add `ui_reticle_*` and `ui_color_reticle_outline` console commands to edit crosshairs
 
 ### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
@@ -65,6 +59,7 @@ Version 1.5.1 (Trillium): Not yet released
 
 [@nickalreadyinuse](https://github.com/nickalreadyinuse)
 - Make the mouse wheel adjust menu sliders
+- Add custom vector crosshairs with a `Custom crosshairs` editor and `ui_reticle_*` console commands
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
