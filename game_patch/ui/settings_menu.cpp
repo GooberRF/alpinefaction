@@ -3083,9 +3083,10 @@ void draw_reticle_list_label(UiContext& ctx, const SkinListRow& r, const std::st
 {
     const int text_x = r.draw.x + skin_px(ctx, 24.0f);
     const int text_w = std::max(1, r.draw.x + r.draw.w - right_inset - text_x);
+    const SkinText fitted = skin_fit_text(ctx, label, font, text_w);
     rf::gr::set_color(r.lit ? skin::txt_hi : skin::txt);
-    rf::gr::string(text_x, r.draw.y + (r.draw.h - rf::gr::get_font_height(font)) / 2,
-                   ui_fit_end(label, text_w, font).c_str(), font);
+    rf::gr::string(text_x, r.draw.y + (r.draw.h - rf::gr::get_font_height(fitted.font)) / 2, fitted.text.c_str(),
+                   fitted.font);
 }
 
 void reticle_copy(UiContext& ctx)

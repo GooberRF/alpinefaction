@@ -446,9 +446,8 @@ namespace gr::d3d11
         // Queue the salvage flag outline for this frame. Unlike the bag there is no
         // natural-render path to piggyback on: the flag is a .vfx mesh drawn by
         // gr_poly, which never reaches render_v3d_vif, so nothing queues it while the
-        // object pass runs. It is drawn by flush_vfx(), from an explicit drain point
-        // once the scene is complete (normally just before the fpgun renders — see
-        // Renderer::flush_outlines_before_fpgun), which rebinds the scene camera
+        // object pass runs. It is drawn by flush_vfx() once the scene is complete (see
+        // Renderer::flush_outlines_before_2d), which rebinds the scene camera
         // explicitly because the engine has moved on by then. Its stencil ref
         // must be its own — a shared ref would let the flag and the carrier erase
         // each other's silhouettes.
@@ -760,10 +759,8 @@ namespace gr::d3d11
             return;
         }
 
-        // The scene camera is already torn down by the time 2D begins — the fpgun's
-        // gr_setup_3d rebound both the projection and rf::gr::eye_pos / eye_matrix — so
-        // this needs the same explicit rebind of the saved scene camera that
-        // flush_forced_xray() performs, for exactly the same reason.
+        // The projection and rf::gr::eye_pos / eye_matrix may have been rebound since the
+        // world pass, so this rebinds the saved scene camera as flush_forced_xray() does.
         Projection current_proj = render_context_.projection();
         render_context_.update_view_proj_transform(saved_projection_, saved_eye_pos_, saved_eye_orient_);
 
@@ -782,9 +779,10 @@ namespace gr::d3d11
     void OutlineRenderer::flush_forced_xray(MeshRenderer& mesh_renderer)
     {
         // Force-queue xray outlines for players culled by the portal renderer.
-        // Called from flip() so these render after the main scene is complete.
-        // Xray outlines don't need depth data (DepthEnable=FALSE on both passes)
-        // so they can render after zbuffer_clear without issues.
+        // Drawn once the world is complete and before the fpgun and HUD (Renderer::flush_scene_outlines),
+        // so they land under both as the drawn players' outlines do.
+        // Xray outlines ignore depth (DepthEnable=FALSE on both passes), so the geometry
+        // that culled them does not hide them.
         queue_unrendered_xray_outlines();
 
         // A bag mesh needs a forced outline when it has a cached entry.
@@ -795,7 +793,7 @@ namespace gr::d3d11
         const bool need_forced_objective =
             objective_static_xray_.lod_mesh && !objective_static_xray_.naturally_rendered;
 
-        // Only xray hulls qualify: a depth-tested outline drawn this late has no scene depth to test.
+        // Only xray hulls qualify: a depth-tested outline would be hidden by the geometry that culled the hull.
         const bool need_forced_static = std::ranges::any_of(
             vehicle_targets(),
             [](const VehicleOutlineTarget& target) {
@@ -813,7 +811,7 @@ namespace gr::d3d11
         // Rebind the camera the scene was rendered with. Restoring the projection
         // alone is not enough: ViewProjTransformBuffer::update() rebuilds the view
         // matrix from rf::gr::eye_pos / eye_matrix as they stand at call time, and by
-        // flip() the engine has moved them. gr_setup_3d assigns both globals on every
+        // now the engine may have moved them. gr_setup_3d assigns both globals on every
         // call, and gameplay_render_frame's closing call (0x00432935) passes the raw
         // camera position while the scene itself was rendered from
         // camera_pos - 0.14 * camera_forward — a camera 0.14 units ahead of the
@@ -873,8 +871,7 @@ namespace gr::d3d11
             }
         }
         // Everything cached for this frame has now been turned into a draw, so drop the
-        // bag entries too. That makes a second call in the same frame a no-op, which is
-        // what lets the screenshot path flush early and flip() flush again harmlessly.
+        // bag entries too. That makes a second call in the same frame a no-op.
         bagman_pickup_xray_ = ForcedV3dXrayEntry{};
         bagman_carrier_xray_ = ForcedV3dXrayEntry{};
         objective_static_xray_ = ForcedV3dXrayEntry{};
@@ -898,9 +895,8 @@ namespace gr::d3d11
         render_v3d_queue(mesh_renderer);
         v3d_queue_.clear();
 
-        // VFX (.vfx) outlines. Normally already drained before the fpgun renders, or
-        // failing that as the HUD starts drawing, either of which leaves this a no-op;
-        // it stays as the safety net for a frame that reaches neither. The salvage flag
+        // VFX (.vfx) outlines, if no drain took them yet (Renderer::flush_scene_outlines
+        // runs one just before, which normally leaves this a no-op). The salvage flag
         // has no natural render path that could queue it mid-scene, and the scene-phase
         // hooks that merely *looked* like "the end of the world pass" fire at points
         // where the draw is immediately overwritten (see Renderer::zbuffer_clear).
@@ -912,11 +908,23 @@ namespace gr::d3d11
         }
         vfx_queue_.clear();
 
-        // Restore the fpgun projection
+        // Restore the caller's projection
         render_context_.update_view_proj_transform(current_proj);
         render_context_.invalidate_mode();
 
         xray_forced_.clear();
+    }
+
+    void OutlineRenderer::discard_pending()
+    {
+        queue_.clear();
+        v3d_queue_.clear();
+        vfx_queue_.clear();
+        xray_forced_.clear();
+        vehicle_target_count_ = 0;
+        bagman_pickup_xray_ = ForcedV3dXrayEntry{};
+        bagman_carrier_xray_ = ForcedV3dXrayEntry{};
+        objective_static_xray_ = ForcedV3dXrayEntry{};
     }
 
     float OutlineRenderer::distance_fade(const rf::Vector3& pos) const

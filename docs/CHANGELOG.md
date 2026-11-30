@@ -86,6 +86,9 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
 - Fix `Host Game` options showing as changed, with a reset button, when set back to their default value
 
+[@nickalreadyinuse](https://github.com/nickalreadyinuse)
+- Fix player outlines seen through walls drawing over the first-person weapon and the HUD (Direct3D 11 renderer only)
+
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------
 ### Major features

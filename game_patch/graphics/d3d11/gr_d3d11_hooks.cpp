@@ -801,15 +801,6 @@ namespace gr::d3d11
         return std::exchange(skip_mesh_light_gather, skip);
     }
 
-    void flush_outlines_before_fpgun()
-    {
-        // Called from a gameplay-side hook (player_fpgun.cpp), so unlike the gr_* vtable
-        // entries above it can be reached without the renderer being constructed.
-        if (renderer) {
-            renderer->flush_outlines_before_fpgun();
-        }
-    }
-
     bool render_particle_emitter(rf::ParticleEmitter* emitter, float interp_dt, int* out_drawn, int* out_draws)
     {
         // Called from the emitter render callback, which also runs without a D3D11 renderer.

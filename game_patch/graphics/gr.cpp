@@ -612,13 +612,6 @@ void gr_invalidate_texture_cache()
     }
 }
 
-void gr_flush_outlines_before_fpgun()
-{
-    if (rf::gr::screen.mode == rf::gr::DIRECT3D && is_d3d11()) {
-        gr::d3d11::flush_outlines_before_fpgun();
-    }
-}
-
 void gr_bitmap_scaled_float(int bitmap_handle, float x, float y, float w, float h,
                             float sx, float sy, float sw, float sh, bool flip_x, bool flip_y, rf::gr::Mode mode)
 {

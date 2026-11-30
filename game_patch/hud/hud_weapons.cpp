@@ -46,10 +46,6 @@ std::string_view reticle_weapon_name(int weapon_slot)
 }
 
 constexpr float reticle_half_ramp = 0.5f;
-// Pulls an outline band's hard edge just inside the end of the fill's edge ramp, which falls on a pixel center when the
-// fill edge is pixel-aligned, so no fully covered fill pixel gets outline under it; well above D3D11's 1/256 px vertex
-// snap.
-constexpr float reticle_outline_tuck_margin = 1.0f / 64;
 
 // loop(s, i, x, y): vertex i of a closed n-point outline offset outward by s. An edge with inner_edge/outer_edge set
 // gets a 1 px alpha ramp centered on it, so pixel-aligned edges stay crisp; an edge without is hard.
@@ -278,9 +274,9 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
 
     const rf::Color clr = reticle_tint(cfg, locked, false);
 
-    // The outline borders the fills rather than lying under them, so a translucent color isn't darkened by it.
-    // Outlines are cut around the rect fills only, so an outline crossing a ring, or a ring's outline crossing any
-    // shape, still passes under it.
+    // Outlines border the rect fills and a translucent ring's fill, so they don't darken a translucent fill; an opaque
+    // ring lies over its outline. Outlines are cut around the rect fills only, so an outline crossing a ring, or a
+    // ring's outline crossing any shape, still passes under it.
     if (outline > 0) {
         const rf::Color outline_clr = rf::Color::from_hex(cfg.outline_color);
         auto grown = [outline](const ReticleRect& r) {
@@ -310,21 +306,24 @@ static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, 
         for (const ReticleRect& r : outline_rects) {
             hud_draw_reticle_rect(r.x, r.y, r.w, r.h, outline_clr);
         }
-        // A band outside the outer edge and one inside the hole. Each tucks under the fill's edge ramp with a hard
-        // edge there, so no seam shows between its ramp and the fill's.
+        // Under an opaque fill, one band beneath the whole ring leaves no seam. A translucent fill would show it, so
+        // there the outline borders the fill instead, its ramps meeting the fill's at the edges. On a pixel-aligned edge
+        // no fill pixel gets outline under it, also with MSAA, since alpha is taken at pixel centers.
         for (int i = 0; i < ring_count; ++i) {
             const Ring& ring = rings[i];
             if (!(ring.shape & cfg.outline_shapes)) {
                 continue;
             }
-            const float outer = ring_outer(ring);
-            draw_ring_band(ring, outer - reticle_half_ramp + reticle_outline_tuck_margin, outer + outline, false, true,
-                           outline_clr);
             const float inner = ring_inner(ring);
+            const float outer = ring_outer(ring);
+            const float hole = inner > 0.0f ? inner - outline : 0.0f;
+            if (clr.alpha == 255) {
+                draw_ring_band(ring, std::max(0.0f, hole), outer + outline, hole > 0.0f, true, outline_clr);
+                continue;
+            }
+            draw_ring_band(ring, outer, outer + outline, true, true, outline_clr);
             if (inner > 0.0f) {
-                const float hole = inner - outline;
-                draw_ring_band(ring, std::max(0.0f, hole), inner + reticle_half_ramp - reticle_outline_tuck_margin,
-                               hole > 0.0f, false, outline_clr);
+                draw_ring_band(ring, std::max(0.0f, hole), inner, hole > 0.0f, true, outline_clr);
             }
         }
     }
