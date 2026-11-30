@@ -13,6 +13,7 @@
 #include "vehicle_fx.h"
 #include "vehicle_internal.h"
 #include "vehicle_physics.h"
+#include "vehicle_view.h"
 #include "../demo/demo.h"
 #include "../../graphics/gr.h"
 #include "../../graphics/weather.h"
@@ -1188,7 +1189,7 @@ namespace
         }
     }
 
-    void fx_update_loops(HullFx& fx)
+    void fx_update_loops(rf::Entity* ep, HullFx& fx)
     {
         if (fx.hold_loops) {
             fx.hold_loops = false;
@@ -1202,10 +1203,11 @@ namespace
             }
             // Linear in closeness from silence at the edge, so a fighter hovering there does not cut it in and out.
             const float volume = std::sqrt(fx.wash_level);
-            fx_update_loop(fx.wash_snd, fx.wash_snd_retry, fx.last_pos, fx.vel, volume, [&] {
+            const rf::Vector3 wash_pos = vehicle_cabin_sound_pos(ep, fx.last_pos);
+            fx_update_loop(fx.wash_snd, fx.wash_snd_retry, wash_pos, fx.vel, volume, [&] {
                 fx.wash_snd_pitch = 0.0f;
                 const int sound = g_fx_wash_sounds[fx.wash.water ? 1 : 0];
-                return sound >= 0 ? snd_play_3d_looping(sound, fx.last_pos, volume, rf::SOUND_GROUP_EFFECTS) : -1;
+                return sound >= 0 ? snd_play_3d_looping(sound, wash_pos, volume, rf::SOUND_GROUP_EFFECTS) : -1;
             });
             const float pitch = 0.85f + 0.25f * fx.wash_level;
             if (pitch != fx.wash_snd_pitch) {
@@ -1428,7 +1430,7 @@ void vehicle_fx_do_frame()
     // A paused demo has paused the loops with it.
     if (dt > 0.0f) {
         for (auto& [handle, fx] : g_hull_fx) {
-            fx_update_loops(fx);
+            fx_update_loops(rf::entity_from_handle(handle), fx);
         }
     }
 }
