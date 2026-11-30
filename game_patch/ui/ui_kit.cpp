@@ -19,6 +19,8 @@ namespace
 constexpr size_t pending_key_max = 64; // each key word queues one entry; the key ring holds 16
 constexpr uint32_t fnv_offset_basis = 2166136261u;
 constexpr uint32_t fnv_prime = 16777619u;
+// How long the wheel must rest, after the mouse moved, before a widget under the cursor may take it.
+constexpr int64_t wheel_hold_rest_ms = 300;
 
 uint32_t fnv1a(std::string_view text)
 {
@@ -390,6 +392,14 @@ void UiContext::begin_frame(int mouse_x, int mouse_y, int wheel_delta, bool lmb_
     }
     if (mouse_moved_) {
         focus_visible_ = false;
+        wheel_hold_moved_ = true;
+    }
+    const int64_t now = timer::get_i64(1000);
+    if (wheel_delta != 0) {
+        last_wheel_ms_ = now;
+    }
+    if (wheel_held_ && wheel_hold_moved_ && now - last_wheel_ms_ >= wheel_hold_rest_ms) {
+        wheel_held_ = false;
     }
 }
 
@@ -418,6 +428,8 @@ void UiContext::begin_pass(UiPass pass_kind)
     }
 
     hovered_id_ = 0;
+    wheel_claimant_prev_ = wheel_claimant_;
+    wheel_claimant_ = 0;
     focusables_.clear();
     text_seen_this_pass_ = false;
     popup_seen_this_pass_ = false;
@@ -489,6 +501,10 @@ void UiContext::reset()
     toasts_.clear();
     hovered_id_ = 0;
     prev_hovered_id_ = 0;
+    wheel_claimant_ = 0;
+    wheel_claimant_prev_ = 0;
+    wheel_held_ = false;
+    wheel_hold_moved_ = false;
     repeat_id_ = 0;
     repeat_dir_ = 0;
     repeat_count_ = 0;
@@ -650,6 +666,11 @@ void UiContext::focus_text(UiId id)
 void UiContext::set_text_commit_callback(std::function<void(bool commit)> fn)
 {
     text_commit_ = std::move(fn);
+}
+
+bool UiContext::click_outside_text() const
+{
+    return click && text_focus_ != 0 && !ui_point_in(mx, my, text_rect_);
 }
 
 void UiContext::release_text_focus(bool commit)
@@ -961,6 +982,7 @@ UiTextInputResult ui_text_input(UiContext& ctx, const UiRect& r, UiId id, std::s
         }
         if (focused_at_entry) {
             ctx.text_seen_this_pass_ = true;
+            ctx.text_rect_ = r;
         }
         if (!focused_at_entry && enabled && ctx.consume_activation(id)) {
             ctx.focus_text(id);
@@ -971,6 +993,7 @@ UiTextInputResult ui_text_input(UiContext& ctx, const UiRect& r, UiId id, std::s
             if (inside && !focused_at_entry) {
                 ctx.release_text_focus(true); // commit whatever box held it
                 ctx.text_focus_ = id;
+                ctx.text_rect_ = r;
                 // Latch on gain as well as on hold.
                 ctx.text_seen_this_pass_ = true;
                 res.gained_focus = true;
@@ -1041,9 +1064,10 @@ UiScrollRegion ui_scroll_begin(UiContext& ctx, const UiRect& view, int content_h
     region.max_scroll = static_cast<float>(std::max(0, content_h - view.h));
 
     // An open popup owns the wheel, and scrolling would carry its owner away from under it.
-    if (!ctx.draw && region.max_scroll > 0.0f && ctx.wheel != 0 && ctx.popup_id() == 0
+    if (!ctx.draw && region.max_scroll > 0.0f && ctx.wheel != 0 && ctx.popup_id() == 0 && !ctx.wheel_claimed_prev()
         && ui_point_in(ctx.mx, ctx.my, view)) {
         scroll += (ctx.wheel > 0 ? -1.0f : 1.0f) * static_cast<float>(wheel_step);
+        ctx.hold_wheel_claims();
     }
     // Also clamps after the content shrinks.
     scroll = std::clamp(scroll, 0.0f, region.max_scroll);

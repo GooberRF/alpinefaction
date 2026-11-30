@@ -189,6 +189,13 @@ struct AccFnString
     std::string (*get)(rf::Player*);
     void (*set)(rf::Player*, const std::string&) = nullptr;
 };
+// Color held outside AlpineGameSettings' top level. An optional color's get returns nullopt while unset (it reads back
+// as "default"); a required color's get always has a value.
+struct AccFnOptColor
+{
+    std::optional<uint32_t> (*get)(rf::Player*);
+    void (*set)(rf::Player*, std::optional<uint32_t>) = nullptr;
+};
 struct AccRegString
 {
     std::string (*get)();
@@ -199,7 +206,7 @@ struct AccNone
 
 using SettingAccess = std::variant<AccBool, AccInt, AccUint, AccFloat, AccColor, AccOptColor, AccOptFloat,
                                    AccString, AccCoreBool, AccFnBool, AccFnInt, AccFnFloat, AccFnString,
-                                   AccRegString, AccNone>;
+                                   AccFnOptColor, AccRegString, AccNone>;
 
 struct SettingRow
 {
@@ -225,6 +232,8 @@ struct SettingRow
     // Default in ini text form, for rows whose storage is not AlpineGameSettings /
     // AlpineCoreConfig / GameConfig (those compare against a default constructed struct instead).
     const char* default_str = nullptr;
+    // In place of default_str, for a default that changes at run time.
+    const char* (*default_fn)() = nullptr;
     // Presentation range for slider rows: what the track spans and how the readout reads. The
     // accessor's own clamp is the storage contract and is never widened by these; a slider whose
     // ui range reaches past the clamp simply cannot store the extreme. ui_max < ui_min means the
@@ -248,6 +257,9 @@ struct SettingRow
     // A sub-option of the row above it: the menu nests it under that row and lists it only while this is true.
     bool (*sub_option_shown)() = nullptr;
 };
+
+// Weapon type the options menu's crosshair editor edits, -1 = the default crosshair.
+extern int g_reticle_menu_slot;
 
 // Table access
 std::span<const SettingRow> settings_registry_all();

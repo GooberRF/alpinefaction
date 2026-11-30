@@ -328,8 +328,8 @@ void render_world(const rf::Vector3 pos, const rf::Matrix3 orient, const float f
     // The menus' 2D rects take the lit path, which would add the lights uploaded for the level.
     rf::gr::num_relevant_lights = 0;
     gr::d3d11::clear_mesh_lights();
-    // Drawn now, under the menu. Left for flip(), they would draw over it, after a stock popup's choice (Quit:
-    // multi_stop unloads the multiplayer characters) may have freed the meshes they point at.
+    // Drawn now, under the menu, while the meshes they point at are valid: a stock popup's choice later in the frame
+    // (Quit: multi_stop unloads the multiplayer characters) may free them.
     gr::d3d11::flush_scene_outlines();
     rf::gr::reset_clip();
 }

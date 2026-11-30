@@ -81,6 +81,16 @@ const char* hud_element_label(HudElement element);
 // The line under the reticle, shared by the vehicle Use prompt and the zip line hint.
 void hud_render_reticle_prompt();
 void hud_reticle_prompt_clear();
+// The weapon class name crosshair overrides are keyed by; empty for -1 (the default crosshair) or a bad slot.
+std::string_view reticle_weapon_name(int weapon_slot);
+// Whether a weapon has a crosshair bitmap (normal or locked on), which is its default for showing a crosshair.
+bool reticle_has_bitmap(int weapon_slot);
+// Whether a weapon draws a crosshair at all; the default crosshair (-1) always does.
+bool reticle_shown_for_slot(int weapon_slot);
+// Sets a weapon's "show crosshair", or returns it to its default when `show` is empty. No-op for the default.
+void reticle_set_shown(int weapon_slot, std::optional<bool> show);
+// weapon_slot -1 is the default crosshair; cx, cy are clip-relative.
+void hud_draw_reticle_preview(int weapon_slot, bool locked, int cx, int cy);
 
 void hud_apply_patches();
 int hud_get_small_font();

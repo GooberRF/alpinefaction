@@ -318,12 +318,14 @@ struct SkinListRow
     UiRect draw;            // `r` in draw space
 };
 SkinListRow skin_list_row(UiContext& ctx, const UiRect& r, bool selected, UiId id);
+// A group heading in a list, in place of a row: draw pass only, it takes no hover, focus or clicks.
+void skin_list_heading(UiContext& ctx, const UiRect& r, const char* text, int font);
 // A list row tall enough for `font`.
 int skin_list_row_h(const UiContext& ctx, int font);
 
 // A scrolling list of rows of one height in the black well `well`, each row's id `ui_id(row_id_name, i)`.
 // `empty_text`, when set, follows the rows and scrolls with them, each '\n'-separated line centered in a row of its
-// own.
+// own. Rows `heading` is true for are headings (skin_list_heading), which the keyboard skips.
 struct SkinScrollList
 {
     int count = 0;
@@ -332,6 +334,7 @@ struct SkinScrollList
     const char* row_id_name = "";
     const char* empty_text = nullptr;
     int font = 0;
+    std::function<bool(int index)> heading;
 };
 // What a skin_scroll_list row builder is handed, for every row in order. A row out of view is not to be built; the
 // keyboard can still step onto it, and `offscreen_activated` says Enter was pressed on it there.

@@ -1964,7 +1964,7 @@ ConsoleCommand2 worldhudcproletext_cmd{
         rf::console::print("World HUD control point Attack/Defend text is {}",
                            g_alpine_game_config.world_hud_cp_role_text ? "enabled" : "disabled");
     },
-    "Toggle the Attack/Defend text over control point medallions in Revolution and Escalation",
+    "Toggle the Attack/Defend text over control point medallions in Revolt and Escalation",
     "cl_wh_cproletext",
 };
 

@@ -59,6 +59,11 @@ Version 1.5.1 (Trillium): Not yet released
 - Add 40, 80, and 160 m/s options to the level editor camera speed dropdown
 - Mark cut-off player names on the scoreboard with `...` instead of `-`
 - Name the seat in vehicle enter prompts
+- Move the `Hide no-damage falls` and `Verbose timer` options behind the `Show advanced settings` option
+
+[@nickalreadyinuse](https://github.com/nickalreadyinuse)
+- Make the mouse wheel adjust menu sliders
+- Add custom vector crosshairs with a `Custom crosshairs` editor and `ui_reticle_*` console commands
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -87,6 +92,7 @@ Version 1.5.1 (Trillium): Not yet released
 - Fix vehicle engine, horn and downwash sounds being panned to one side for the player riding the vehicle
 - Fix the arms of female, merc, and civilian characters folding into the body while swimming
 - Fix some animations showing collapsed limbs when previewed on a mesh in the level editor
+- Fix outlines seen through walls drawing over the first-person weapon and the HUD (Direct3D 11 renderer only)
 
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------

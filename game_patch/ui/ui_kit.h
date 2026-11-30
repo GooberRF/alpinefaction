@@ -324,6 +324,9 @@ public:
     // Runs the commit callback (if any) and drops the focus. String boxes edit live, so for them
     // this only drops focus.
     void release_text_focus(bool commit);
+    // This pass's click lands outside the focused box, which commits it once that box runs. A host whose earlier
+    // widgets act on the edited value can commit first.
+    [[nodiscard]] bool click_outside_text() const;
     // Drops the keys the focused box has not applied yet, for a host replacing its text.
     void clear_pending_keys()
     {
@@ -374,6 +377,28 @@ public:
 
     // -------- per-widget scroll offsets --------
     float& scroll_offset(UiId id);
+    // A widget under the cursor that the wheel adjusts (a slider) claims it each hit-test pass. Scroll regions run
+    // before their rows, so both go by the previous pass's claim: the widget takes the wheel only if it held that
+    // claim, and a region scrolls only if nobody did. True when `id` may take the wheel.
+    bool claim_wheel(UiId id)
+    {
+        if (wheel_held_) {
+            return false;
+        }
+        wheel_claimant_ = id;
+        return id == wheel_claimant_prev_;
+    }
+    [[nodiscard]] bool wheel_claimed_prev() const
+    {
+        return wheel_claimant_prev_ != 0;
+    }
+    // After a region scroll, a widget under the cursor takes the wheel only once the mouse has moved and the wheel has
+    // rested a moment, so neither a resting cursor nor a scroll still running steps what scrolled under it.
+    void hold_wheel_claims()
+    {
+        wheel_held_ = true;
+        wheel_hold_moved_ = false;
+    }
 
     // -------- toasts --------
     void push_toast(std::string text);
@@ -432,6 +457,11 @@ private:
     void insert_char(char c);
 
     float scale_ = 1.0f;
+    UiId wheel_claimant_ = 0;
+    UiId wheel_claimant_prev_ = 0;
+    bool wheel_held_ = false;
+    bool wheel_hold_moved_ = false;
+    int64_t last_wheel_ms_ = 0;
 
     int prev_mx_ = 0;
     int prev_my_ = 0;
@@ -452,6 +482,7 @@ private:
     std::vector<Focusable> prev_focusables_;
 
     UiId text_focus_ = 0;
+    UiRect text_rect_{};
     bool text_seen_this_pass_ = false;
     bool text_changed_ = false;
     bool text_limit_hit_ = false;

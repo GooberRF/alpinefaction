@@ -1427,9 +1427,13 @@ bool skin_slider(UiContext& ctx, const UiRect& r, float& value, float min_value,
     bool activated = false;
     if (!ctx.draw && enabled) {
         activated = ctx.consume_activation(id);
+        // The wheel over the track steps the value like Left / Right, instead of scrolling the page.
+        int adjust = ctx.consume_adjust(id);
+        if (hovered && ctx.claim_wheel(id) && adjust == 0 && ctx.wheel != 0) {
+            adjust = ctx.wheel > 0 ? 1 : -1;
+        }
         // A stored value can sit outside the track's range; a step must not clamp it the wrong way.
-        if (const int adjust = ctx.consume_adjust(id);
-            adjust != 0 && !(adjust > 0 && value >= max_value) && !(adjust < 0 && value <= min_value)) {
+        if (adjust != 0 && !(adjust > 0 && value >= max_value) && !(adjust < 0 && value <= min_value)) {
             const float delta = step > 0.0f ? step : (nudge > 0.0f ? nudge : span / 20.0f);
             value = snap(value + delta * static_cast<float>(adjust));
         }
@@ -2100,6 +2104,17 @@ SkinListRow skin_list_row(UiContext& ctx, const UiRect& r, bool selected, UiId i
     return row;
 }
 
+void skin_list_heading(UiContext& ctx, const UiRect& r, const char* text, int font)
+{
+    if (!ctx.draw) {
+        return;
+    }
+    const UiRect d = ui_draw_rect(ctx, r);
+    const int x = d.x + skin_px(ctx, 10.0f);
+    rf::gr::set_color(skin::txt_hint);
+    rf::gr::string(x, d.y + (d.h - font_h(font)) / 2, ui_fit_end(text, d.x + d.w - x, font).c_str(), font);
+}
+
 int skin_list_row_h(const UiContext& ctx, int font)
 {
     return std::max(skin_px(ctx, skin::list_row_h), font_h(font) + skin_px(ctx, 10.0f));
@@ -2142,7 +2157,7 @@ void skin_scroll_list(UiContext& ctx, const UiRect& well, const SkinScrollList& 
             focus_rect = row.rect;
         }
         row.in_view = row.rect.y + row.rect.h >= view.y && row.rect.y <= view.y + view.h;
-        if (!row.in_view) {
+        if (!row.in_view && !(list.heading && list.heading(i))) {
             row.offscreen_activated = ui_offscreen_activatable(ctx, row.id);
         }
         build_row(row);
