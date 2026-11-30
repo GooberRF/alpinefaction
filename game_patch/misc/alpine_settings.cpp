@@ -92,6 +92,9 @@ static int16_t bind_field_from_ini(const std::string& text, bool allow_inherit, 
     return static_cast<int16_t>(value);
 }
 
+static constexpr std::string_view weapon_reticle_key_prefix = "WeaponReticle_";
+static constexpr std::string_view saved_reticle_key_prefix = "SavedReticle_";
+
 namespace
 {
 
@@ -587,11 +590,14 @@ bool alpine_player_settings_load(rf::Player* player)
         }
     }
 
-    // Vector reticle: default config fields plus per-weapon overrides. The default colors are registry rows
-    // (ReticleColor/ReticleLockedColor), loaded above.
     for (const auto& f : reticle_int_fields) {
         if (settings.count(f.ini_key)) {
-            reticle_set_int(g_alpine_game_config.reticle, f, std::atoi(settings[f.ini_key].c_str()));
+            if (const auto value = string_to_int(settings[f.ini_key])) {
+                reticle_set_int(g_alpine_game_config.reticle, f, *value);
+            }
+            else {
+                xlog::warn("[Settings] Invalid crosshair {}: {}", f.ini_key, settings[f.ini_key]);
+            }
             processed_keys.insert(f.ini_key);
         }
     }
@@ -600,22 +606,23 @@ bool alpine_player_settings_load(rf::Player* player)
             g_alpine_game_config.reticle.outline_color = *color;
         }
         else {
-            xlog::warn("Invalid reticle outline color: {}", settings["ReticleOutlineColor"]);
+            xlog::warn("[Settings] Invalid crosshair outline color: {}", settings["ReticleOutlineColor"]);
         }
         processed_keys.insert("ReticleOutlineColor");
     }
     // WeaponReticle_<weapon class name>=style=3;dot_size=3;...
     // SavedReticle_<name>=<share code>
+    g_alpine_game_config.weapon_reticles.clear();
     g_alpine_game_config.saved_reticles.clear();
     for (const auto& [key, value] : settings) {
-        if (string_starts_with(key, "WeaponReticle_") && key.size() > 14) {
+        if (string_starts_with(key, weapon_reticle_key_prefix) && key.size() > weapon_reticle_key_prefix.size()) {
             ReticleConfig cfg = g_alpine_game_config.reticle;
             reticle_config_from_string(cfg, value);
-            g_alpine_game_config.weapon_reticles[key.substr(14)] = cfg;
+            g_alpine_game_config.weapon_reticles[key.substr(weapon_reticle_key_prefix.size())] = cfg;
             processed_keys.insert(key);
         }
-        else if (string_starts_with(key, "SavedReticle_") && key.size() > 13) {
-            g_alpine_game_config.saved_reticles[key.substr(13)] = value;
+        else if (string_starts_with(key, saved_reticle_key_prefix) && key.size() > saved_reticle_key_prefix.size()) {
+            g_alpine_game_config.saved_reticles[key.substr(saved_reticle_key_prefix.size())] = value;
             processed_keys.insert(key);
         }
     }
@@ -821,10 +828,10 @@ static void alpine_settings_serialize_reticles(std::ostream& file)
     }
     file << "ReticleOutlineColor=" << format_hex_color_string(cfg.outline_color) << "\n";
     for (const auto& [name, weapon_cfg] : g_alpine_game_config.weapon_reticles) {
-        file << "WeaponReticle_" << name << "=" << reticle_config_to_string(weapon_cfg) << "\n";
+        file << weapon_reticle_key_prefix << name << "=" << reticle_config_to_string(weapon_cfg) << "\n";
     }
     for (const auto& [name, code] : g_alpine_game_config.saved_reticles) {
-        file << "SavedReticle_" << name << "=" << code << "\n";
+        file << saved_reticle_key_prefix << name << "=" << code << "\n";
     }
 }
 
@@ -1311,37 +1318,130 @@ void reticle_config_from_string(ReticleConfig& cfg, const std::string& s)
         }
         const std::string key = item.substr(0, eq);
         const std::string val = item.substr(eq + 1);
-        if (key == "color") {
-            cfg.color = parse_hex_color_string(val);
-        }
-        else if (key == "locked_color") {
-            cfg.locked_color = parse_hex_color_string(val);
-        }
-        else if (key == "outline_color") {
-            if (auto c = parse_hex_color_string(val)) {
-                cfg.outline_color = *c;
+        if (key == "color" || key == "locked_color" || key == "outline_color") {
+            const auto color = parse_hex_color_string(val);
+            if (!color) {
+                xlog::warn("[Settings] Invalid crosshair {}: {}", key, val);
             }
+            else if (key == "color") {
+                cfg.color = color;
+            }
+            else if (key == "locked_color") {
+                cfg.locked_color = color;
+            }
+            else {
+                cfg.outline_color = *color;
+            }
+            continue;
+        }
+        const auto field = std::ranges::find_if(reticle_int_fields, [&](const ReticleIntField& f) {
+            return key == f.cmd;
+        });
+        const auto value = string_to_int(val);
+        if (field != std::end(reticle_int_fields) && value) {
+            reticle_set_int(cfg, *field, *value);
         }
         else {
-            for (const auto& f : reticle_int_fields) {
-                if (key == f.cmd) {
-                    reticle_set_int(cfg, f, std::atoi(val.c_str()));
-                }
-            }
+            xlog::warn("[Settings] Invalid crosshair {}: {}", key, val);
         }
     }
+}
+
+struct ReticleShapeName
+{
+    int shape;
+    std::string_view name;
+};
+
+static constexpr ReticleShapeName reticle_shape_names[] = {
+    {reticle_shape_dot, "dot"},
+    {reticle_shape_cross, "cross"},
+    {reticle_shape_square, "square"},
+    {reticle_shape_circle, "circle"},
+    {reticle_shape_triangle, "triangle"},
+};
+
+std::string reticle_style_to_string(int style)
+{
+    std::string s;
+    for (const ReticleShapeName& shape : reticle_shape_names) {
+        if (style & shape.shape) {
+            s += (s.empty() ? "" : "+") + std::string{shape.name};
+        }
+    }
+    return s.empty() ? "default" : s;
+}
+
+std::optional<int> reticle_style_from_string(std::string_view text)
+{
+    if (string_iequals(text, "default") || string_iequals(text, "off") || string_iequals(text, "none")) {
+        return 0;
+    }
+    if (string_iequals(text, "all")) {
+        return reticle_shapes_all;
+    }
+    int style = 0;
+    for (std::size_t pos = 0; pos < text.size();) {
+        const std::size_t end = std::min(text.find_first_of("+, ", pos), text.size());
+        const std::string_view token = text.substr(pos, end - pos);
+        pos = end + 1;
+        if (token.empty()) {
+            continue;
+        }
+        const auto shape = std::ranges::find_if(reticle_shape_names, [&](const ReticleShapeName& entry) {
+            return string_iequals(token, entry.name);
+        });
+        if (shape != std::end(reticle_shape_names)) {
+            style |= shape->shape;
+        }
+        else if (const auto bits = string_to_int(token); bits && *bits >= 0) {
+            style |= *bits;
+        }
+        else {
+            return std::nullopt;
+        }
+    }
+    return style & reticle_shapes_all;
+}
+
+bool reticle_saved_name_valid(std::string_view name)
+{
+    return !name.empty() && name.size() <= reticle_saved_name_max_len && name.front() != ' ' && name.back() != ' '
+        && std::ranges::all_of(name, [](char c) {
+               return std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_' || c == '.';
+           });
+}
+
+std::map<std::string, std::string, std::less<>>::iterator AlpineGameSettings::saved_reticle_find(std::string_view name)
+{
+    return std::ranges::find_if(saved_reticles,
+                                [name](const auto& entry) { return string_iequals(entry.first, name); });
 }
 
 static constexpr std::string_view reticle_share_code_prefix = "AFX";
 static constexpr std::string_view reticle_share_code_digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // Crockford
 static constexpr uint8_t reticle_share_code_version = 1;
+static constexpr uint32_t reticle_share_code_has_outline_color = 1u << 0;
+static constexpr uint32_t reticle_share_code_has_color = 1u << 1;
+static constexpr uint32_t reticle_share_code_has_locked_color = 1u << 2;
+static constexpr uint32_t reticle_share_code_flags_all =
+    reticle_share_code_has_outline_color | reticle_share_code_has_color | reticle_share_code_has_locked_color;
 
-static int reticle_share_code_width(const ReticleIntField& f)
+static constexpr int reticle_share_code_width(const ReticleIntField& f)
 {
     return f.max > 255 ? 2 : 1;
 }
 
-static uint8_t reticle_share_code_checksum(std::span<const uint8_t> bytes)
+static constexpr std::size_t reticle_share_code_int_bytes()
+{
+    std::size_t bytes = 0;
+    for (const auto& f : reticle_int_fields) {
+        bytes += reticle_share_code_width(f);
+    }
+    return bytes;
+}
+
+static constexpr uint8_t reticle_share_code_checksum(std::span<const uint8_t> bytes)
 {
     uint8_t sum = 0;
     for (const uint8_t b : bytes) {
@@ -1350,7 +1450,7 @@ static uint8_t reticle_share_code_checksum(std::span<const uint8_t> bytes)
     return sum;
 }
 
-std::string reticle_share_code(const ReticleConfig& cfg)
+static constexpr std::string reticle_share_code_encode(const ReticleConfig& cfg)
 {
     std::vector<uint8_t> bytes{reticle_share_code_version};
     for (const auto& f : reticle_int_fields) {
@@ -1360,17 +1460,14 @@ std::string reticle_share_code(const ReticleConfig& cfg)
         }
         bytes.push_back(static_cast<uint8_t>(v));
     }
-    const std::optional<uint32_t> colors[] = {
-        cfg.outline_color != ReticleConfig::default_outline_color ? std::optional{cfg.outline_color} : std::nullopt,
-        cfg.color,
-        cfg.locked_color,
-    };
-    uint8_t flags = 0;
-    for (int i = 0; i < 3; ++i) {
-        flags |= colors[i] ? (1 << i) : 0;
-    }
-    bytes.push_back(flags);
-    for (const auto& color : colors) {
+    const std::optional<uint32_t> outline_color =
+        cfg.outline_color != ReticleConfig::default_outline_color ? std::optional{cfg.outline_color} : std::nullopt;
+    uint32_t flags = 0;
+    flags |= outline_color ? reticle_share_code_has_outline_color : 0;
+    flags |= cfg.color ? reticle_share_code_has_color : 0;
+    flags |= cfg.locked_color ? reticle_share_code_has_locked_color : 0;
+    bytes.push_back(static_cast<uint8_t>(flags));
+    for (const auto& color : {outline_color, cfg.color, cfg.locked_color}) {
         for (int shift = 24; color && shift >= 0; shift -= 8) {
             bytes.push_back(static_cast<uint8_t>(*color >> shift));
         }
@@ -1390,6 +1487,35 @@ std::string reticle_share_code(const ReticleConfig& cfg)
         s += reticle_share_code_digits[(acc << (5 - bits)) & 31];
     }
     return s;
+}
+
+// Golden version 1 codes: a field reordered, retyped or widened changes them.
+static_assert(reticle_share_code_encode(ReticleConfig{}) == "AFX040062010C50M301040G0000000HY017");
+static_assert(reticle_share_code_encode(ReticleConfig{
+                  .style = 5,
+                  .dot_size = 2,
+                  .cross_length = 9,
+                  .cross_thickness = 4,
+                  .cross_gap = 6,
+                  .square_size = 11,
+                  .circle_size = 13,
+                  .triangle_size = 14,
+                  .square_thickness = 7,
+                  .circle_thickness = 8,
+                  .triangle_thickness = 15,
+                  .square_angle = 300,
+                  .triangle_angle = 45,
+                  .outline = 10,
+                  .outline_shapes = 17,
+                  .outline_color = 0x11223344,
+                  .color = 0xAABBCCDD,
+                  .locked_color = 0x01020304,
+              })
+              == "AFX042G42840R5GT3G7107G2B005M5121RH48SM9ANVSKEG20G30HZG");
+
+std::string reticle_share_code(const ReticleConfig& cfg)
+{
+    return reticle_share_code_encode(cfg);
 }
 
 std::optional<ReticleConfig> reticle_from_share_code(std::string_view code)
@@ -1418,12 +1544,7 @@ std::optional<ReticleConfig> reticle_from_share_code(std::string_view code)
         }
     }
 
-    std::size_t int_bytes = 0;
-    for (const auto& f : reticle_int_fields) {
-        int_bytes += reticle_share_code_width(f);
-    }
-    // version, ints, flags, checksum
-    if (bytes.size() < int_bytes + 3 || bytes[0] != reticle_share_code_version
+    if (bytes.size() < reticle_share_code_int_bytes() + 3 || bytes[0] != reticle_share_code_version
         || bytes.back() != reticle_share_code_checksum(std::span{bytes}.first(bytes.size() - 1))) {
         return {};
     }
@@ -1440,16 +1561,16 @@ std::optional<ReticleConfig> reticle_from_share_code(std::string_view code)
         reticle_set_int(cfg, f, static_cast<int>(read(reticle_share_code_width(f))));
     }
     const uint32_t flags = read(1);
-    if (flags > 7 || bytes.size() != pos + 4 * std::popcount(flags) + 1) {
+    if ((flags & ~reticle_share_code_flags_all) != 0 || bytes.size() != pos + 4 * std::popcount(flags) + 1) {
         return {};
     }
-    if (flags & 1) {
+    if (flags & reticle_share_code_has_outline_color) {
         cfg.outline_color = read(4);
     }
-    if (flags & 2) {
+    if (flags & reticle_share_code_has_color) {
         cfg.color = read(4);
     }
-    if (flags & 4) {
+    if (flags & reticle_share_code_has_locked_color) {
         cfg.locked_color = read(4);
     }
     return cfg;

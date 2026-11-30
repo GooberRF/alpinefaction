@@ -4,7 +4,9 @@
 #include <string_view>
 #include <vector>
 #include <algorithm>
+#include <charconv>
 #include <iterator>
+#include <optional>
 #include <cctype>
 
 #ifdef __GNUC__
@@ -66,6 +68,17 @@ inline std::vector<std::string_view> string_split(std::string_view str, char del
     }
 
     return output;
+}
+
+// A whole decimal integer, nothing before or after it
+inline std::optional<int> string_to_int(std::string_view s)
+{
+    int value = 0;
+    const char* end = s.data() + s.size();
+    if (const auto [ptr, ec] = std::from_chars(s.data(), end, value); !s.empty() && ec == std::errc{} && ptr == end) {
+        return value;
+    }
+    return std::nullopt;
 }
 
 inline std::string string_to_lower(std::string_view str)

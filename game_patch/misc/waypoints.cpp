@@ -892,21 +892,6 @@ std::vector<std::string_view> tokenize_console_command_line(std::string_view com
     return tokens;
 }
 
-std::optional<int> parse_int_token(std::string_view token)
-{
-    if (token.empty()) {
-        return std::nullopt;
-    }
-
-    int value = 0;
-    const char* begin = token.data();
-    const char* end = begin + token.size();
-    if (auto [ptr, ec] = std::from_chars(begin, end, value); ec == std::errc{} && ptr == end) {
-        return value;
-    }
-    return std::nullopt;
-}
-
 std::optional<float> parse_float_token(std::string_view token)
 {
     if (token.empty()) {
@@ -10799,7 +10784,7 @@ ConsoleCommand2 waypoint_zone_add_cmd{
                     return;
                 }
 
-                auto trigger_uid = parse_int_token(tokens[3]);
+                auto trigger_uid = string_to_int(tokens[3]);
                 if (!trigger_uid) {
                     rf::console::print("Invalid trigger UID '{}'", tokens[3]);
                     return;
@@ -10814,7 +10799,7 @@ ConsoleCommand2 waypoint_zone_add_cmd{
                 zone.trigger_uid = trigger_uid.value();
                 if (waypoint_zone_type_is_bridge(zone.type) && tokens.size() > 4) {
                     for (size_t token_index = 4; token_index < tokens.size(); ++token_index) {
-                        auto bridge_waypoint_uid = parse_int_token(tokens[token_index]);
+                        auto bridge_waypoint_uid = string_to_int(tokens[token_index]);
                         if (!bridge_waypoint_uid) {
                             rf::console::print(
                                 "Invalid bridge waypoint UID '{}'",
@@ -10848,7 +10833,7 @@ ConsoleCommand2 waypoint_zone_add_cmd{
                     return;
                 }
 
-                auto room_uid = parse_int_token(tokens[3]);
+                auto room_uid = string_to_int(tokens[3]);
                 if (!room_uid) {
                     rf::console::print("Invalid room UID '{}'", tokens[3]);
                     return;
@@ -11137,7 +11122,7 @@ ConsoleCommand2 waypoint_delete_cmd{
                 return;
             }
 
-            auto waypoint_uid = parse_int_token(tokens[2]);
+            auto waypoint_uid = string_to_int(tokens[2]);
             if (!waypoint_uid) {
                 rf::console::print("Invalid waypoint UID '{}'", tokens[2]);
                 return;
@@ -11162,7 +11147,7 @@ ConsoleCommand2 waypoint_delete_cmd{
                 return;
             }
 
-            auto zone_uid = parse_int_token(tokens[2]);
+            auto zone_uid = string_to_int(tokens[2]);
             if (!zone_uid) {
                 rf::console::print("Invalid zone UID '{}'", tokens[2]);
                 return;
@@ -11187,7 +11172,7 @@ ConsoleCommand2 waypoint_delete_cmd{
                 return;
             }
 
-            auto target_uid = parse_int_token(tokens[2]);
+            auto target_uid = string_to_int(tokens[2]);
             if (!target_uid) {
                 rf::console::print("Invalid target UID '{}'", tokens[2]);
                 return;
@@ -11206,7 +11191,7 @@ ConsoleCommand2 waypoint_delete_cmd{
                 return;
             }
 
-            auto from_waypoint_uid = parse_int_token(tokens[2]);
+            auto from_waypoint_uid = string_to_int(tokens[2]);
             if (!from_waypoint_uid) {
                 rf::console::print("Invalid source waypoint UID '{}'", tokens[2]);
                 return;
@@ -11234,7 +11219,7 @@ ConsoleCommand2 waypoint_delete_cmd{
                 }
             }
             else {
-                auto to_waypoint_uid = parse_int_token(tokens[3]);
+                auto to_waypoint_uid = string_to_int(tokens[3]);
                 if (!to_waypoint_uid) {
                     rf::console::print("Invalid destination waypoint UID '{}'", tokens[3]);
                     return;

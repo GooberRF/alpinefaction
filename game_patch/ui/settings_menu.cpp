@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -21,8 +22,8 @@
 #include "settings_menu.h"
 #include "settings_skin.h"
 #include "ui_kit.h"
-#include "../input/bind_context.h"
 #include "../hud/hud.h"
+#include "../input/bind_context.h"
 #include "../input/input.h"
 #include "../main/main.h"
 #include "../misc/alpine_settings.h"
@@ -163,10 +164,15 @@ bool is_character_row(const SettingRow& row)
     return std::string_view{row.id} == "multi_character";
 }
 
+bool is_custom_crosshairs_row(const SettingRow& row)
+{
+    return std::string_view{row.id} == "reticle_editor";
+}
+
 // Its box opens a modal rather than stepping through its choices.
 bool row_opens_modal(const SettingRow& row)
 {
-    return picker_for_row(row) || is_character_row(row);
+    return picker_for_row(row) || is_character_row(row) || is_custom_crosshairs_row(row);
 }
 
 // The row the grid modal is editing, and which picker it is showing.
@@ -192,7 +198,7 @@ struct ColorPick
     std::string hex;
 };
 ColorPick g_color_pick;
-// The modal a colour pick opened from, which it hands back to: the crosshair editor, or None for the panel.
+// The modal a color pick opened from, which it hands back to: the crosshair editor, or None for the panel.
 Modal g_color_return = Modal::None;
 
 // Widget-local copies of every row that feeds a widget taking a reference. The kit's inline
@@ -293,35 +299,31 @@ UiNumberFormat row_number_format(const SettingRow& row)
 
 // The crosshair editor's rows read and write whichever weapon the editor has selected, so a row's text says
 // nothing on its own; the editor is tracked (and reverted) as one block, the "reticle_editor" row.
-bool reticle_editor_row(const SettingRow& row);
-
-std::string reticle_state_key()
-{
-    std::string key = reticle_config_to_string(g_alpine_game_config.default_reticle());
-    for (const auto& [name, cfg] : g_alpine_game_config.weapon_reticles) {
-        key += "|" + name + "=" + reticle_config_to_string(cfg);
-    }
-    return key;
-}
+bool is_crosshair_editor_row(const SettingRow& row);
 
 struct ReticleBaseline
 {
     ReticleConfig default_cfg;
     std::map<std::string, ReticleConfig, std::less<>> weapons;
-    std::string key;
 };
 ReticleBaseline g_reticle_baseline;
+
+bool reticles_at_baseline()
+{
+    return g_alpine_game_config.default_reticle() == g_reticle_baseline.default_cfg
+        && g_alpine_game_config.weapon_reticles == g_reticle_baseline.weapons;
+}
+
+void note_block_changed(const char* id, bool at_baseline);
 
 // Keeps g_changed in step with the baseline captured at menu entry. A write can move other rows
 // too (a preset expands over its members, a member edit makes it Custom), so every row is checked.
 // Rows without a setter (bindings, the autoswitch order) are tracked by their own blocks.
-void note_block_changed(const char* id, bool at_baseline);
-
 void note_rows_changed()
 {
-    note_block_changed("reticle_editor", reticle_state_key() == g_reticle_baseline.key);
+    note_block_changed("reticle_editor", reticles_at_baseline());
     for (const SettingRow& row : settings_registry_all()) {
-        if (!setting_has_setter(row) || reticle_editor_row(row)) {
+        if (!setting_has_setter(row) || is_crosshair_editor_row(row) || is_custom_crosshairs_row(row)) {
             continue;
         }
         const auto it = g_baseline.find(&row);
@@ -1206,6 +1208,21 @@ void push_binding_entries(std::vector<Entry>& entries)
     }
 }
 
+// Hangs each sub-option row off the row above it.
+void nest_sub_options(std::vector<Entry>& entries)
+{
+    for (Entry& entry : entries) {
+        if (entry.kind == EntryKind::Row && entry.row->sub_option_shown) {
+            entry.tree = FormTree::Branch;
+        }
+    }
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (entries[i].tree == FormTree::Branch && (i + 1 == entries.size() || entries[i + 1].tree == FormTree::None)) {
+            entries[i].tree = FormTree::Last;
+        }
+    }
+}
+
 std::vector<Entry> build_category_entries(SettingCategory category)
 {
     std::vector<const SettingRow*> rows;
@@ -1251,17 +1268,9 @@ std::vector<Entry> build_category_entries(SettingCategory category)
             entries.push_back(Entry{EntryKind::Reorder, nullptr, row, nullptr, -1, reorder_block_ref_h()});
             continue;
         }
-        Entry entry{EntryKind::Row, nullptr, row, nullptr, -1, skin::row_h};
-        if (row->sub_option_shown) {
-            entry.tree = FormTree::Branch;
-        }
-        entries.push_back(entry);
+        entries.push_back(Entry{EntryKind::Row, nullptr, row, nullptr, -1, skin::row_h});
     }
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        if (entries[i].tree == FormTree::Branch && (i + 1 == entries.size() || entries[i + 1].tree == FormTree::None)) {
-            entries[i].tree = FormTree::Last;
-        }
-    }
+    nest_sub_options(entries);
     return entries;
 }
 
@@ -1543,6 +1552,16 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
                 }
                 break;
             }
+            if (is_custom_crosshairs_row(row)) {
+                const bool custom = setting_get_as_string(row) == "1";
+                if (form_select_box(ctx, line, id, custom ? "Custom" : "Stock", fonts.body)) {
+                    // The footer would otherwise show this row's tooltip until a control is hovered.
+                    ctx.description().unpin();
+                    g_modal = Modal::ReticleEditor;
+                    ui_play_click();
+                }
+                break;
+            }
             if (row.flags & SF_ACTION_CHOICE) {
                 do_action_choice_widget(ctx, row, line, font, id);
                 break;
@@ -1629,17 +1648,6 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
                       });
             break;
         }
-        case SettingWidget::Action: {
-            const std::string_view action{row.id};
-            if (action == "reticle_editor") {
-                const UiRect r = form_control_rect(ctx, line, skin::control_w, 44.0f);
-                if (skin_button(ctx, r, "EDIT", fonts.body_bold, SkinButton::Secondary, enabled, id)) {
-                    g_modal = Modal::ReticleEditor;
-                    ui_play_click();
-                }
-            }
-            break;
-        }
         case SettingWidget::Label: {
             if (ctx.draw) {
                 form_value_text(ctx, line, setting_get_as_string(row).c_str(), font);
@@ -1665,9 +1673,8 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
 
 bool row_widget_enabled(const SettingRow& row)
 {
-    // Keybind / ListReorder / Action rows have no accessor: their gates alone decide.
-    const bool bespoke_widget = row.widget == SettingWidget::Action
-        || row.widget == SettingWidget::Keybind || row.widget == SettingWidget::ListReorder;
+    // Keybind / ListReorder rows have no accessor: their gates alone decide.
+    const bool bespoke_widget = row.widget == SettingWidget::Keybind || row.widget == SettingWidget::ListReorder;
     return setting_disabled_reason(row) == nullptr && (bespoke_widget || setting_has_setter(row));
 }
 
@@ -2196,8 +2203,7 @@ void capture_session_baseline()
             g_bind_baseline.overrides[c].push_back(value ? std::optional<BindOverride>{*value} : std::nullopt);
         }
     }
-    g_reticle_baseline = ReticleBaseline{g_alpine_game_config.default_reticle(), g_alpine_game_config.weapon_reticles,
-                                         reticle_state_key()};
+    g_reticle_baseline = ReticleBaseline{g_alpine_game_config.default_reticle(), g_alpine_game_config.weapon_reticles};
     g_weapon_prefs_baseline.reset();
     if (rf::local_player) {
         g_weapon_prefs_baseline.emplace();
@@ -2237,13 +2243,13 @@ void revert_session(UiContext& ctx)
                           std::begin(rf::local_player->weapon_prefs));
             }
         }
-        else if (std::string_view{row.id} == "reticle_editor") {
+        else if (is_custom_crosshairs_row(row)) {
             if (g_changed.count(&row)) {
                 g_alpine_game_config.set_default_reticle(g_reticle_baseline.default_cfg);
                 g_alpine_game_config.weapon_reticles = g_reticle_baseline.weapons;
             }
         }
-        else if (reticle_editor_row(row)) {
+        else if (is_crosshair_editor_row(row)) {
             continue;
         }
         else if (const auto it = g_baseline.find(&row);
@@ -2362,7 +2368,8 @@ void close_modal(UiContext& ctx)
 {
     // A picker opens from a click on its row, which pinned the row's description; as a dropdown's list does, it takes
     // the pin with it.
-    if (g_modal == Modal::GridPicker || g_modal == Modal::ColorPicker || g_modal == Modal::Character) {
+    if (g_modal == Modal::GridPicker || g_modal == Modal::ColorPicker || g_modal == Modal::Character
+        || g_modal == Modal::ReticleEditor) {
         ctx.description().unpin();
     }
     // Its mesh and render target go with it.
@@ -2644,421 +2651,6 @@ void register_offscreen_focus(UiContext& ctx, const Entry& entry)
     }
 }
 
-// ---------------------------------------------------------------------------
-// Crosshair editor
-// ---------------------------------------------------------------------------
-
-// The popout's controls, in order; the rows are hidden registry rows editing g_reticle_menu_slot's crosshair.
-// `shapes` gates an item on the crosshair's style bits: 0 always, -1 any shape on, else that shape's bit.
-struct ReticleEditorItem
-{
-    const char* header;
-    const char* row_id;
-    int shapes;
-};
-
-constexpr ReticleEditorItem reticle_editor_items[] = {
-    {"Shapes", nullptr, 0},
-    {nullptr, "reticle_weapon_override", 0},
-    {nullptr, "reticle_shape_dot", 0},
-    {nullptr, "reticle_shape_cross", 0},
-    {nullptr, "reticle_shape_square", 0},
-    {nullptr, "reticle_shape_circle", 0},
-    {nullptr, "reticle_shape_triangle", 0},
-    {"Color", nullptr, 0},
-    {nullptr, "reticle_target_color", 0},
-    {nullptr, "reticle_target_locked_color", 0},
-    {"Dot", nullptr, 1},
-    {nullptr, "reticle_dot_size", 1},
-    {"Cross", nullptr, 2},
-    {nullptr, "reticle_cross_length", 2},
-    {nullptr, "reticle_cross_gap", 2},
-    {nullptr, "reticle_cross_thickness", 2},
-    {"Square", nullptr, 4},
-    {nullptr, "reticle_square_size", 4},
-    {nullptr, "reticle_square_thickness", 4},
-    {nullptr, "reticle_square_angle", 4},
-    {"Circle", nullptr, 8},
-    {nullptr, "reticle_circle_size", 8},
-    {nullptr, "reticle_circle_thickness", 8},
-    {"Triangle", nullptr, 16},
-    {nullptr, "reticle_triangle_size", 16},
-    {nullptr, "reticle_triangle_thickness", 16},
-    {nullptr, "reticle_triangle_angle", 16},
-    {"Outline", nullptr, -1},
-    {nullptr, "reticle_outline", -1},
-    {nullptr, "reticle_outline_color", -1},
-    {nullptr, "reticle_outline_dot", 1},
-    {nullptr, "reticle_outline_cross", 2},
-    {nullptr, "reticle_outline_square", 4},
-    {nullptr, "reticle_outline_circle", 8},
-    {nullptr, "reticle_outline_triangle", 16},
-};
-
-bool reticle_editor_row(const SettingRow& row)
-{
-    return std::ranges::any_of(reticle_editor_items, [&row](const ReticleEditorItem& item) {
-        return item.row_id && std::string_view{item.row_id} == row.id;
-    });
-}
-
-constexpr const char* reticle_shape_row_ids[] = {
-    "reticle_shape_dot", "reticle_shape_cross", "reticle_shape_square", "reticle_shape_circle", "reticle_shape_triangle",
-};
-
-float g_reticle_list_scroll = 0.0f;
-float g_reticle_rows_scroll = 0.0f;
-UiId g_reticle_list_scrolled_to = 0;
-UiId g_reticle_rows_scrolled_to = 0;
-
-bool reticle_slot_valid(int slot)
-{
-    return weapon_pref_visible(slot) && !rf::weapon_types[slot].name.empty();
-}
-
-const char* reticle_slot_label(int slot)
-{
-    const rf::WeaponInfo& info = rf::weapon_types[slot];
-    return info.display_name.empty() ? info.name.c_str() : info.display_name.c_str();
-}
-
-bool reticle_slot_has_own(int slot)
-{
-    return g_alpine_game_config.weapon_reticles.contains(std::string_view{rf::weapon_types[slot].name.c_str()});
-}
-
-// The selected crosshair as it is drawn.
-ReticleConfig reticle_selected()
-{
-    const int slot = g_reticle_menu_slot;
-    return slot < 0 ? g_alpine_game_config.default_reticle()
-                    : g_alpine_game_config.reticle_for_weapon(rf::weapon_types[slot].name.c_str());
-}
-
-void reticle_apply(const ReticleConfig& cfg)
-{
-    // Replaces, never merges. A weapon gets a crosshair of its own.
-    const int slot = g_reticle_menu_slot;
-    if (slot < 0) {
-        g_alpine_game_config.set_default_reticle(cfg);
-    }
-    else {
-        g_alpine_game_config.weapon_reticles[rf::weapon_types[slot].name.c_str()] = cfg;
-    }
-    note_rows_changed();
-    ui_play_click();
-}
-
-// COPY / PASTE go through the system clipboard as a share code, so a crosshair can be pasted to and from anywhere.
-void reticle_copy(UiContext& ctx)
-{
-    write_clipboard_text(reticle_share_code(reticle_selected()));
-    ctx.push_toast("CROSSHAIR CODE COPIED");
-    ui_play_click();
-}
-
-void reticle_paste(UiContext& ctx)
-{
-    if (const auto cfg = reticle_from_share_code(read_clipboard_text(512))) {
-        reticle_apply(*cfg);
-        return;
-    }
-    ctx.push_toast("NO CROSSHAIR CODE ON THE CLIPBOARD");
-    ui_play_error();
-}
-
-std::string g_reticle_save_name;
-float g_reticle_saved_scroll = 0.0f;
-UiId g_reticle_saved_scrolled_to = 0;
-
-// Saved crosshairs under the weapon list: a click loads one into the selected crosshair, the X deletes it, and the
-// name field below saves the selected crosshair (replacing one of that name).
-void build_reticle_saved(UiContext& ctx, const UiRect& area, const Fonts& fonts)
-{
-    const auto s = [&](float v) { return skin_px(ctx, v); };
-    auto& saved = g_alpine_game_config.saved_reticles;
-    const int caption_h = s(30.0f);
-    const int form_h = s(44.0f);
-    const int gap = s(10.0f);
-    if (ctx.draw) {
-        const UiRect d = ui_draw_rect(ctx, UiRect{area.x, area.y, area.w, caption_h});
-        rf::gr::set_color(skin::ink_title);
-        rf::gr::string(d.x, d.y, std::format("SAVED ({}/{})", saved.size(), AlpineGameSettings::max_saved_reticles).c_str(),
-                       fonts.caption_bold);
-    }
-
-    const UiRect well{area.x, area.y + caption_h, area.w, area.h - caption_h - gap - form_h};
-    const SkinScrollList list{
-        .count = static_cast<int>(saved.size()),
-        .row_h = s(skin::list_row_h),
-        .id_name = "reticle_saved_list",
-        .row_id_name = "reticle_saved",
-        .empty_text = saved.empty() ? "Name the crosshair\nbelow and SAVE." : nullptr,
-        .font = fonts.body,
-    };
-    std::optional<std::string> load, remove;
-    skin_scroll_list(ctx, well, list, g_reticle_saved_scroll, g_reticle_saved_scrolled_to, [&](const SkinScrollListRow& row) {
-        // ponytail: std::next per row is O(n^2), fine for max_saved_reticles
-        const auto& [name, code] = *std::next(saved.begin(), row.index);
-        if (!row.in_view) {
-            if (row.offscreen_activated) {
-                load = name;
-            }
-            return;
-        }
-        const SkinListRow r = skin_list_row(ctx, row.rect, false, row.id);
-        const int icon = s(skin::icon_size);
-        const UiRect del{row.rect.x + row.rect.w - s(14.0f) - icon, row.rect.y + (row.rect.h - icon) / 2, icon, icon};
-        const bool del_pressed =
-            skin_icon_button(ctx, del, "af_close_icon", skin::txt_hint, skin::warn, ui_id("reticle_saved_delete", row.index));
-        if (ctx.draw) {
-            const int text_x = r.draw.x + s(24.0f);
-            const int text_w = std::max(1, r.draw.x + r.draw.w - (row.rect.x + row.rect.w - del.x) - s(12.0f) - text_x);
-            rf::gr::set_color(r.lit ? skin::txt_hi : skin::txt);
-            rf::gr::string(text_x, r.draw.y + (r.draw.h - rf::gr::get_font_height(fonts.body)) / 2,
-                           ui_fit_end(name, text_w, fonts.body).c_str(), fonts.body);
-            return;
-        }
-        if (del_pressed) {
-            remove = name;
-        }
-        else if (r.clicked || r.activated) {
-            load = name;
-        }
-    });
-    if (load) {
-        if (const auto cfg = reticle_from_share_code(saved[*load])) {
-            reticle_apply(*cfg);
-        }
-        else {
-            ctx.push_toast("SAVED CROSSHAIR CODE IS UNREADABLE");
-            ui_play_error();
-        }
-    }
-    if (remove) {
-        saved.erase(*remove);
-        ctx.push_toast(std::format("DELETED {}", string_to_upper(*remove)));
-        ui_play_toggle(false);
-    }
-
-    const int save_w = skin_button_width(ctx, "SAVE", fonts.body_bold, 110.0f);
-    const int form_y = area.y + area.h - form_h;
-    const UiRect field{area.x, form_y, area.w - save_w - gap, form_h};
-    skin_field(ctx, field, ui_id("reticle_save_name"), g_reticle_save_name, 32, ui_char_filter_filename, "Name",
-               fonts.body, true, false, nullptr);
-    const std::string name{trim(g_reticle_save_name)};
-    const bool can_save = reticle_saved_name_valid(name)
-        && (saved.contains(name) || saved.size() < AlpineGameSettings::max_saved_reticles);
-    if (skin_button(ctx, UiRect{field.x + field.w + gap, form_y, save_w, form_h}, "SAVE", fonts.body_bold,
-                    SkinButton::Secondary, can_save, ui_id("reticle_save"))) {
-        saved[name] = reticle_share_code(reticle_selected());
-        ctx.push_toast(std::format("SAVED {}", string_to_upper(name)));
-        g_reticle_save_name.clear();
-        ui_play_click();
-    }
-}
-
-int reticle_editor_style()
-{
-    int style = 0;
-    for (int i = 0; i < static_cast<int>(std::size(reticle_shape_row_ids)); ++i) {
-        const SettingRow* row = settings_find(reticle_shape_row_ids[i]);
-        if (row && setting_get_as_string(*row) == "1") {
-            style |= 1 << i;
-        }
-    }
-    return style;
-}
-
-// The selected crosshair at its in-game size, once on a dark backdrop and once on a light one, so the
-// crosshair and its outline read against both.
-void draw_reticle_preview_box(UiContext& ctx, const UiRect& box, bool locked, const char* caption, const Fonts& fonts)
-{
-    const UiRect d = ui_draw_rect(ctx, box);
-    rf::gr::set_color(24, 24, 24, 255);
-    rf::gr::rect(d.x, d.y, d.w / 2, d.h);
-    rf::gr::set_color(160, 160, 160, 255);
-    rf::gr::rect(d.x + d.w / 2, d.y, d.w - d.w / 2, d.h);
-    int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
-    rf::gr::get_clip(&clip_x, &clip_y, &clip_w, &clip_h);
-    const int half_w[2] = {d.w / 2, d.w - d.w / 2};
-    for (int i = 0; i < 2; ++i) {
-        rf::gr::set_clip(clip_x + d.x + i * half_w[0], clip_y + d.y, half_w[i], d.h);
-        hud_draw_reticle_preview(g_reticle_menu_slot, locked, half_w[i] / 2, d.h / 2);
-    }
-    rf::gr::set_clip(clip_x, clip_y, clip_w, clip_h);
-    rf::gr::set_color(skin::txt);
-    rf::gr::string(d.x + skin_px(ctx, 10.0f), d.y + skin_px(ctx, 8.0f), caption, fonts.caption_bold);
-}
-
-// Weapon list on the left (the default first), live preview top right, the selected crosshair's controls below it.
-// Every control writes through at once, like the panel's rows.
-void build_reticle_editor_modal(UiContext& ctx, const Fonts& fonts, bool sync_state)
-{
-    const auto s = [&](float v) { return skin_px(ctx, v); };
-    if (!reticle_slot_valid(g_reticle_menu_slot)) {
-        g_reticle_menu_slot = -1;
-    }
-    const int slot = g_reticle_menu_slot;
-
-    const MenuDialog frame = menu_dialog(ctx, s(1560.0f), s(940.0f), "CUSTOM CROSSHAIRS", fonts.section);
-    const UiRect& dialog = frame.frame;
-    const int pad = s(24.0f);
-    const int top = frame.band.y + frame.band.h + pad;
-    const int btn_h = s(44.0f);
-    const int footer_y = dialog.y + dialog.h - pad - btn_h;
-    const int bottom = footer_y - pad;
-
-    // The whole body is the panel's steel, which the rows' dark ink is drawn for; the list and the preview are black
-    // wells in it, as the panel's values are.
-    if (ctx.draw) {
-        const int inset = s(10.0f);
-        const UiRect d = ui_draw_rect(ctx, UiRect{dialog.x + inset, top - inset, dialog.w - 2 * inset,
-                                                  dialog.y + dialog.h - inset - (top - inset)});
-        skin_steel_field(ctx, d.x, d.y, d.w, d.h);
-    }
-
-    // Weapon list, saved crosshairs under it. * marks a weapon with a crosshair of its own.
-    const int saved_h = s(330.0f);
-    const UiRect list_view{dialog.x + pad, top, s(380.0f), bottom - top - saved_h - pad};
-    build_reticle_saved(ctx, UiRect{list_view.x, bottom - saved_h, list_view.w, saved_h}, fonts);
-    const int item_h = s(skin::list_row_h);
-    if (ctx.draw) {
-        const UiRect d = ui_draw_rect(ctx, list_view);
-        skin_slot(ctx, d.x, d.y, d.w, d.h);
-    }
-    int item_count = 1;
-    for (int i = 0; i < rf::num_weapon_types; ++i) {
-        item_count += reticle_slot_valid(i) ? 1 : 0;
-    }
-    FormScroll list = form_scroll_begin(ctx, list_view, item_count * item_h, g_reticle_list_scroll, item_h * 3,
-                                        ui_id("reticle_list"));
-    int y = list.region.start_y();
-    for (int i = -1; i < rf::num_weapon_types; ++i) {
-        if (i >= 0 && !reticle_slot_valid(i)) {
-            continue;
-        }
-        const UiId id = ui_id("reticle_weapon", i + 1);
-        const auto r = form_scroll_row(ctx, list, list_view.x, y, item_h, id, UiFocusKind::Activate);
-        if (!r) {
-            continue;
-        }
-        std::string label = i < 0 ? std::string{"All weapons"} : std::string{reticle_slot_label(i)};
-        if (i >= 0 && reticle_slot_has_own(i)) {
-            label += " *";
-        }
-        if (skin_reorder_row(ctx, *r, label.c_str(), i == slot, fonts.body, id)) {
-            g_reticle_menu_slot = i;
-            ui_play_click();
-        }
-    }
-    form_scroll_end(ctx, list, g_reticle_list_scrolled_to);
-
-    // Preview. The locked look only shows where the game can lock on: the rocket launcher (and the default).
-    const int right_x = list_view.x + list_view.w + pad;
-    const int right_w = dialog.x + dialog.w - pad - right_x;
-    const int preview_h = s(280.0f);
-    const int style = reticle_editor_style();
-    if (ctx.draw) {
-        if (slot < 0 || slot == rf::rocket_launcher_weapon_type) {
-            const int half = (right_w - s(16.0f)) / 2;
-            draw_reticle_preview_box(ctx, UiRect{right_x, top, half, preview_h}, false, "NORMAL", fonts);
-            draw_reticle_preview_box(ctx, UiRect{right_x + right_w - half, top, half, preview_h}, true, "LOCKED ON",
-                                     fonts);
-        }
-        else {
-            draw_reticle_preview_box(ctx, UiRect{right_x, top, right_w, preview_h}, false, "PREVIEW", fonts);
-        }
-        std::string status = slot < 0
-            ? std::string{"Used by every weapon unless overridden."}
-            : reticle_slot_has_own(slot)
-                ? std::format("{} has its own crosshair.", reticle_slot_label(slot))
-                : std::format("{} uses the default. Edit to override.", reticle_slot_label(slot));
-        if (!style) {
-            status += " No shapes: stock crosshair.";
-        }
-        const UiRect d = ui_draw_rect(ctx, UiRect{right_x, top + preview_h + s(10.0f), right_w, s(24.0f)});
-        rf::gr::set_color(skin::ink_status);
-        rf::gr::string(d.x, d.y, ui_fit_end(status, d.w, fonts.caption).c_str(), fonts.caption);
-    }
-
-    // Controls.
-    std::vector<Entry> entries;
-    for (const ReticleEditorItem& item : reticle_editor_items) {
-        if ((item.shapes < 0 && !style) || (item.shapes > 0 && !(style & item.shapes))) {
-            continue;
-        }
-        if (item.header) {
-            entries.push_back(Entry{EntryKind::SubHeader, item.header, nullptr, nullptr, -1, form_sub_header_h});
-            continue;
-        }
-        if (slot < 0 && std::string_view{item.row_id} == "reticle_weapon_override") {
-            continue;
-        }
-        if (const SettingRow* row = settings_find(item.row_id)) {
-            entries.push_back(Entry{EntryKind::Row, nullptr, row, nullptr, -1, skin::row_h});
-        }
-    }
-    const int rows_y = top + preview_h + s(44.0f);
-    const UiRect rows_view = form_rows_view(ctx, UiRect{right_x, rows_y, right_w, bottom - rows_y});
-    int readout_w = 0;
-    int content_h = 0;
-    for (const Entry& entry : entries) {
-        content_h += s(entry.ref_h);
-        if (entry.row) {
-            readout_w = std::max(readout_w, row_slider_readout_w(ctx, *entry.row, fonts.body));
-        }
-    }
-    FormScroll rows = form_scroll_begin(ctx, rows_view, content_h, g_reticle_rows_scroll, s(skin::row_h) * 3,
-                                        ui_id("reticle_rows"));
-    y = rows.region.start_y();
-    for (const Entry& entry : entries) {
-        const UiRect rect{rows_view.x, y, rows.inner_w, s(entry.ref_h)};
-        y += rect.h;
-        if (entry_owns_focus(entry, ctx.focus_id())) {
-            rows.focus_rect = rect;
-        }
-        if (form_scroll_culled(rows, rect)) {
-            register_offscreen_focus(ctx, entry);
-            continue;
-        }
-        if (entry.kind == EntryKind::SubHeader) {
-            form_draw_sub_header(ctx, rect, entry.header, fonts.body_bold);
-        }
-        else {
-            do_row(ctx, *entry.row, rect, nullptr, entry.tree, fonts, readout_w, sync_state);
-        }
-    }
-    form_scroll_end(ctx, rows, g_reticle_rows_scrolled_to);
-
-    // Footer: COPY / PASTE (as the create game screen's Map Settings), the hovered control's description, and DONE.
-    const int done_w = skin_button_width(ctx, "DONE", fonts.body_bold, 180.0f);
-    const int btn_w = skin_button_width(ctx, "PASTE CODE", fonts.body_bold, 200.0f);
-    const int btn_gap = s(16.0f);
-    const UiRect copy{dialog.x + pad, footer_y, btn_w, btn_h};
-    const UiRect paste{copy.x + btn_w + btn_gap, footer_y, btn_w, btn_h};
-    if (ctx.draw) {
-        const SettingRow* desc_row = desc_row_from_id(ctx.description().id);
-        const std::string text = desc_row && desc_row->tooltip
-            ? std::string{desc_row->tooltip}
-            : std::string{"The preview is at in-game size."};
-        const int desc_x = paste.x + paste.w + pad;
-        form_draw_description(ctx, UiRect{desc_x, footer_y, dialog.x + dialog.w - 2 * pad - done_w - desc_x, btn_h},
-                              text, fonts.caption);
-    }
-    if (skin_button(ctx, copy, "COPY CODE", fonts.body_bold, SkinButton::Secondary, true, ui_id("reticle_copy"))) {
-        reticle_copy(ctx);
-    }
-    if (skin_button(ctx, paste, "PASTE CODE", fonts.body_bold, SkinButton::Secondary, true, ui_id("reticle_paste"))) {
-        reticle_paste(ctx);
-    }
-    if (skin_button(ctx, UiRect{dialog.x + dialog.w - pad - done_w, footer_y, done_w, btn_h}, "DONE",
-                    fonts.body_bold, SkinButton::Secondary, true, ui_id("reticle_done"))) {
-        close_modal(ctx);
-        ui_play_click();
-    }
-}
-
 void build_category_column(UiContext& ctx, const MenuLayout& lay, int col_x, int col_y, const Fonts& fonts)
 {
     constexpr int category_count = static_cast<int>(SettingCategory::_count);
@@ -3247,8 +2839,18 @@ void build_bindings_header(UiContext& ctx, const UiRect& line, const Fonts& font
     }
 }
 
-void build_content(UiContext& ctx, const UiRect& view, const std::vector<Entry>& entries, bool searching,
-                   const Fonts& fonts, bool sync_state)
+// Where a list of entries keeps its scroll, and the readout width its sliders share.
+struct EntryList
+{
+    float& scroll;
+    UiId id;
+    UiId& scrolled_to;
+    int slider_readout_w = 0;
+    std::string empty_text;
+};
+
+void build_entry_list(UiContext& ctx, const UiRect& view, const std::vector<Entry>& entries, const EntryList& list,
+                      const Fonts& fonts, bool sync_state)
 {
     const auto s = [&](float v) { return ctx.scaled(v); };
 
@@ -3261,10 +2863,8 @@ void build_content(UiContext& ctx, const UiRect& view, const std::vector<Entry>&
         content_h += entry_h(entry);
     }
 
-    FormScroll scroll = form_scroll_begin(ctx, view, content_h, g_content_scroll, row_h * 3, ui_id("content"));
+    FormScroll scroll = form_scroll_begin(ctx, view, content_h, list.scroll, row_h * 3, list.id);
     const int inner_w = scroll.inner_w;
-    const int slider_readout_w = panel_slider_readout_w(ctx, entries,
-        searching ? std::nullopt : std::optional{g_category}, fonts.body);
     int y = scroll.region.start_y();
     for (const Entry& entry : entries) {
         const int h = entry_h(entry);
@@ -3283,7 +2883,7 @@ void build_content(UiContext& ctx, const UiRect& view, const std::vector<Entry>&
                 form_draw_sub_header(ctx, rect, entry.header, fonts.body_bold);
                 break;
             case EntryKind::Row:
-                do_row(ctx, *entry.row, rect, entry.crumb, entry.tree, fonts, slider_readout_w, sync_state);
+                do_row(ctx, *entry.row, rect, entry.crumb, entry.tree, fonts, list.slider_readout_w, sync_state);
                 break;
             case EntryKind::BindGroup:
                 do_bind_group(ctx, rect, entry.header, entry.bind_index, fonts);
@@ -3297,15 +2897,49 @@ void build_content(UiContext& ctx, const UiRect& view, const std::vector<Entry>&
         }
     }
 
-    if (ctx.draw && entries.empty()) {
+    if (ctx.draw && entries.empty() && !list.empty_text.empty()) {
         const UiRect d = ui_draw_rect(ctx, UiRect{view.x, view.y, inner_w, row_h});
-        const std::string empty = searching ? std::format("No results for \"{}\"", g_search)
-                                            : std::string{"Nothing to configure here."};
         rf::gr::set_color(skin::ink_hint);
-        rf::gr::string(d.x + s(form_row_inset), d.y + s(24.0f), empty.c_str(), fonts.body);
+        rf::gr::string(d.x + s(form_row_inset), d.y + s(24.0f), list.empty_text.c_str(), fonts.body);
     }
 
-    form_scroll_end(ctx, scroll, g_scrolled_to_focus);
+    form_scroll_end(ctx, scroll, list.scrolled_to);
+}
+
+void build_content(UiContext& ctx, const UiRect& view, const std::vector<Entry>& entries, bool searching,
+                   const Fonts& fonts, bool sync_state)
+{
+    const EntryList list{
+        .scroll = g_content_scroll,
+        .id = ui_id("content"),
+        .scrolled_to = g_scrolled_to_focus,
+        .slider_readout_w = panel_slider_readout_w(ctx, entries, searching ? std::nullopt : std::optional{g_category},
+                                                   fonts.body),
+        .empty_text = !ctx.draw || !entries.empty() ? std::string{}
+            : searching                             ? std::format("No results for \"{}\"", g_search)
+                                                    : std::string{"Nothing to configure here."},
+    };
+    build_entry_list(ctx, view, entries, list, fonts, sync_state);
+}
+
+// A row's tooltip, and why it is locked out or blocked by the server.
+std::string row_description(const SettingRow& row)
+{
+    std::string text = row.tooltip ? row.tooltip : "";
+    // A row can be both locked out and blocked by the server; saying only the first
+    // reason hides the one the player would act on.
+    const char* reason = setting_disabled_reason(row);
+    const bool blocked = setting_server_permission_blocked(row);
+    if (reason && blocked) {
+        text += std::format("  ({}; this server does not currently allow this)", reason);
+    }
+    else if (reason) {
+        text += std::format("  ({})", reason);
+    }
+    else if (blocked) {
+        text += "  (this server does not currently allow this)";
+    }
+    return text;
 }
 
 void draw_description_strip(UiContext& ctx, const UiRect& desc, const Fonts& fonts)
@@ -3318,25 +2952,412 @@ void draw_description_strip(UiContext& ctx, const UiRect& desc, const Fonts& fon
         text = g_desc_custom;
     }
     else if (desc_row) {
-        text = desc_row->tooltip ? desc_row->tooltip : "";
-        // A row can be both locked out and blocked by the server; saying only the first
-        // reason hides the one the player would act on.
-        const char* reason = setting_disabled_reason(*desc_row);
-        const bool blocked = setting_server_permission_blocked(*desc_row);
-        if (reason && blocked) {
-            text += std::format("  ({}; this server does not currently allow this)", reason);
-        }
-        else if (reason) {
-            text += std::format("  ({})", reason);
-        }
-        else if (blocked) {
-            text += "  (this server does not currently allow this)";
-        }
+        text = row_description(*desc_row);
     }
     else {
         text = category_summary(g_category);
     }
     form_draw_description(ctx, desc, text, fonts.caption);
+}
+
+// ---------------------------------------------------------------------------
+// Crosshair editor
+// ---------------------------------------------------------------------------
+
+// The editor's sections and rows, in order; the rows are hidden registry rows editing g_reticle_menu_slot's crosshair.
+// A section that `needs_shape` is left out, with its rows, while no shape is on.
+struct ReticleEditorItem
+{
+    const char* header;
+    const char* row_id;
+    bool needs_shape = false;
+    bool weapon_only = false;
+};
+
+constexpr ReticleEditorItem reticle_editor_items[] = {
+    {nullptr, "reticle_weapon_override", false, true},
+    {"Shapes", nullptr},
+    {nullptr, "reticle_shape_dot"},
+    {nullptr, "reticle_dot_size"},
+    {nullptr, "reticle_shape_cross"},
+    {nullptr, "reticle_cross_length"},
+    {nullptr, "reticle_cross_gap"},
+    {nullptr, "reticle_cross_thickness"},
+    {nullptr, "reticle_shape_square"},
+    {nullptr, "reticle_square_size"},
+    {nullptr, "reticle_square_thickness"},
+    {nullptr, "reticle_square_angle"},
+    {nullptr, "reticle_shape_circle"},
+    {nullptr, "reticle_circle_size"},
+    {nullptr, "reticle_circle_thickness"},
+    {nullptr, "reticle_shape_triangle"},
+    {nullptr, "reticle_triangle_size"},
+    {nullptr, "reticle_triangle_thickness"},
+    {nullptr, "reticle_triangle_angle"},
+    {"Colors", nullptr},
+    {nullptr, "reticle_target_color"},
+    {nullptr, "reticle_target_locked_color"},
+    {"Outline", nullptr, true},
+    {nullptr, "reticle_outline"},
+    {nullptr, "reticle_outline_color"},
+    {nullptr, "reticle_outline_dot"},
+    {nullptr, "reticle_outline_cross"},
+    {nullptr, "reticle_outline_square"},
+    {nullptr, "reticle_outline_circle"},
+    {nullptr, "reticle_outline_triangle"},
+};
+
+// reticle_editor_items with each row resolved; null for a header.
+const std::array<const SettingRow*, std::size(reticle_editor_items)>& reticle_editor_rows()
+{
+    static const auto rows = [] {
+        std::array<const SettingRow*, std::size(reticle_editor_items)> out{};
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            out[i] = reticle_editor_items[i].row_id ? settings_find(reticle_editor_items[i].row_id) : nullptr;
+        }
+        return out;
+    }();
+    return rows;
+}
+
+bool is_crosshair_editor_row(const SettingRow& row)
+{
+    return std::ranges::find(reticle_editor_rows(), &row) != reticle_editor_rows().end();
+}
+
+float g_reticle_list_scroll = 0.0f;
+float g_reticle_rows_scroll = 0.0f;
+UiId g_reticle_list_scrolled_to = 0;
+UiId g_reticle_rows_scrolled_to = 0;
+
+bool reticle_slot_valid(int slot)
+{
+    return weapon_pref_visible(slot) && !rf::weapon_types[slot].name.empty();
+}
+
+const char* reticle_slot_label(int slot)
+{
+    const rf::WeaponInfo& info = rf::weapon_types[slot];
+    return info.display_name.empty() ? info.name.c_str() : info.display_name.c_str();
+}
+
+bool reticle_slot_has_own(int slot)
+{
+    return g_alpine_game_config.weapon_reticles.contains(reticle_weapon_name(slot));
+}
+
+void reticle_apply(UiContext& ctx, const ReticleConfig& cfg, std::string toast)
+{
+    // Replaces, never merges. A weapon gets a crosshair of its own.
+    g_alpine_game_config.set_reticle(reticle_weapon_name(g_reticle_menu_slot), cfg);
+    note_rows_changed();
+    ctx.push_toast(std::move(toast));
+    ui_play_click();
+}
+
+void draw_reticle_list_label(UiContext& ctx, const SkinListRow& r, const std::string& label, int right_inset, int font)
+{
+    const int text_x = r.draw.x + skin_px(ctx, 24.0f);
+    const int text_w = std::max(1, r.draw.x + r.draw.w - right_inset - text_x);
+    rf::gr::set_color(r.lit ? skin::txt_hi : skin::txt);
+    rf::gr::string(text_x, r.draw.y + (r.draw.h - rf::gr::get_font_height(font)) / 2,
+                   ui_fit_end(label, text_w, font).c_str(), font);
+}
+
+void reticle_copy(UiContext& ctx)
+{
+    write_clipboard_text(reticle_share_code(g_alpine_game_config.reticle_for_slot(g_reticle_menu_slot)));
+    ctx.push_toast("CROSSHAIR CODE COPIED");
+    ui_play_click();
+}
+
+void reticle_paste(UiContext& ctx)
+{
+    if (const auto cfg = reticle_from_share_code(read_clipboard_text(512))) {
+        reticle_apply(ctx, *cfg, "CROSSHAIR CODE PASTED");
+        return;
+    }
+    ctx.push_toast("NO CROSSHAIR CODE ON THE CLIPBOARD");
+    ui_play_error();
+}
+
+void build_reticle_weapons(UiContext& ctx, const UiRect& well, const Fonts& fonts)
+{
+    const auto s = [&](float v) { return skin_px(ctx, v); };
+    std::vector<int> slots{-1};
+    for (int i = 0; i < rf::num_weapon_types; ++i) {
+        if (reticle_slot_valid(i)) {
+            slots.push_back(i);
+        }
+    }
+    const SkinScrollList list{
+        .count = static_cast<int>(slots.size()),
+        .row_h = skin_list_row_h(ctx, fonts.body),
+        .id_name = "reticle_list",
+        .row_id_name = "reticle_weapon",
+        .font = fonts.body,
+    };
+    std::optional<int> picked;
+    skin_scroll_list(ctx, well, list, g_reticle_list_scroll, g_reticle_list_scrolled_to,
+                     [&](const SkinScrollListRow& row) {
+        const int slot = slots[row.index];
+        if (!row.in_view) {
+            if (row.offscreen_activated) {
+                picked = slot;
+            }
+            return;
+        }
+        const SkinListRow r = skin_list_row(ctx, row.rect, slot == g_reticle_menu_slot, row.id);
+        if (ctx.draw) {
+            std::string label = slot < 0 ? std::string{"All weapons"} : std::string{reticle_slot_label(slot)};
+            if (slot >= 0 && reticle_slot_has_own(slot)) {
+                label += " *";
+            }
+            draw_reticle_list_label(ctx, r, label, s(12.0f), fonts.body);
+        }
+        else if (r.clicked || r.activated) {
+            picked = slot;
+        }
+    });
+    if (picked && *picked != g_reticle_menu_slot) {
+        g_reticle_menu_slot = *picked;
+        ui_play_click();
+    }
+}
+
+std::string g_reticle_save_name;
+float g_reticle_saved_scroll = 0.0f;
+UiId g_reticle_saved_scrolled_to = 0;
+
+void build_reticle_saved(UiContext& ctx, const UiRect& area, const Fonts& fonts)
+{
+    const auto s = [&](float v) { return skin_px(ctx, v); };
+    auto& saved = g_alpine_game_config.saved_reticles;
+    const int caption_h = s(30.0f);
+    const int form_h = s(44.0f);
+    const int gap = s(10.0f);
+    if (ctx.draw) {
+        const UiRect d = ui_draw_rect(ctx, UiRect{area.x, area.y, area.w, caption_h});
+        rf::gr::set_color(skin::ink_title);
+        const std::string caption = std::format("SAVED ({}/{})", saved.size(), AlpineGameSettings::max_saved_reticles);
+        rf::gr::string(d.x, d.y, caption.c_str(), fonts.caption_bold);
+    }
+
+    const UiRect well{area.x, area.y + caption_h, area.w, area.h - caption_h - gap - form_h};
+    const SkinScrollList list{
+        .count = static_cast<int>(saved.size()),
+        .row_h = skin_list_row_h(ctx, fonts.body),
+        .id_name = "reticle_saved_list",
+        .row_id_name = "reticle_saved",
+        .empty_text = saved.empty() ? "Name the crosshair\nbelow and SAVE." : nullptr,
+        .font = fonts.body,
+    };
+    std::optional<std::string> load, remove;
+    skin_scroll_list(ctx, well, list, g_reticle_saved_scroll, g_reticle_saved_scrolled_to,
+                     [&](const SkinScrollListRow& row) {
+        const auto& [name, code] = *std::next(saved.begin(), row.index);
+        if (!row.in_view) {
+            if (row.offscreen_activated) {
+                load = name;
+            }
+            return;
+        }
+        const SkinListRow r = skin_list_row(ctx, row.rect, false, row.id);
+        const int icon = s(skin::icon_size);
+        const UiRect del{row.rect.x + row.rect.w - s(14.0f) - icon, row.rect.y + (row.rect.h - icon) / 2, icon, icon};
+        const bool del_pressed = skin_icon_button(ctx, del, "af_close_icon", skin::txt_hint, skin::warn,
+                                                  ui_id("reticle_saved_delete", row.index));
+        if (ctx.draw) {
+            draw_reticle_list_label(ctx, r, name, row.rect.x + row.rect.w - del.x + s(12.0f), fonts.body);
+            return;
+        }
+        if (del_pressed) {
+            remove = name;
+        }
+        else if (r.clicked || r.activated) {
+            load = name;
+        }
+    });
+    if (load) {
+        if (const auto cfg = reticle_from_share_code(saved[*load])) {
+            reticle_apply(ctx, *cfg, std::format("LOADED {}", string_to_upper(*load)));
+        }
+        else {
+            ctx.push_toast("SAVED CROSSHAIR CODE IS UNREADABLE");
+            ui_play_error();
+        }
+    }
+    if (remove) {
+        saved.erase(*remove);
+        ctx.push_toast(std::format("DELETED {}", string_to_upper(*remove)));
+        ui_play_toggle(false);
+    }
+
+    const int save_w = skin_button_width(ctx, "SAVE", fonts.body_bold, 110.0f);
+    const int form_y = area.y + area.h - form_h;
+    const UiRect field{area.x, form_y, area.w - save_w - gap, form_h};
+    skin_field(ctx, field, ui_id("reticle_save_name"), g_reticle_save_name, reticle_saved_name_max_len,
+               ui_char_filter_filename, "Name", fonts.body, true, false, nullptr);
+    const std::string name{trim(g_reticle_save_name)};
+    const auto existing = g_alpine_game_config.saved_reticle_find(name);
+    const bool can_save = reticle_saved_name_valid(name)
+        && (existing != saved.end() || saved.size() < AlpineGameSettings::max_saved_reticles);
+    if (skin_button(ctx, UiRect{field.x + field.w + gap, form_y, save_w, form_h}, "SAVE", fonts.body_bold,
+                    SkinButton::Secondary, can_save, ui_id("reticle_save"))) {
+        // Replaced under the name as now typed, whatever case the old one had.
+        if (existing != saved.end()) {
+            saved.erase(existing);
+        }
+        saved[name] = reticle_share_code(g_alpine_game_config.reticle_for_slot(g_reticle_menu_slot));
+        ctx.push_toast(std::format("SAVED {}", string_to_upper(name)));
+        g_reticle_save_name.clear();
+        ui_play_click();
+    }
+}
+
+// The selected crosshair at its in-game size, once on a dark backdrop and once on a light one, so the
+// crosshair and its outline read against both.
+void draw_reticle_preview_box(UiContext& ctx, const UiRect& box, bool locked, const char* caption, const Fonts& fonts)
+{
+    const UiRect d = ui_draw_rect(ctx, box);
+    rf::gr::set_color(24, 24, 24, 255);
+    rf::gr::rect(d.x, d.y, d.w / 2, d.h);
+    rf::gr::set_color(160, 160, 160, 255);
+    rf::gr::rect(d.x + d.w / 2, d.y, d.w - d.w / 2, d.h);
+    int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
+    rf::gr::get_clip(&clip_x, &clip_y, &clip_w, &clip_h);
+    const int half_w[2] = {d.w / 2, d.w - d.w / 2};
+    for (int i = 0; i < 2; ++i) {
+        rf::gr::set_clip(clip_x + d.x + i * half_w[0], clip_y + d.y, half_w[i], d.h);
+        hud_draw_reticle_preview(g_reticle_menu_slot, locked, half_w[i] / 2, d.h / 2);
+    }
+    rf::gr::set_clip(clip_x, clip_y, clip_w, clip_h);
+    rf::gr::set_color(skin::txt);
+    rf::gr::string(d.x + skin_px(ctx, 10.0f), d.y + skin_px(ctx, 8.0f), caption, fonts.caption_bold);
+}
+
+// Every control writes through at once, like the panel's rows.
+void build_reticle_editor_modal(UiContext& ctx, const Fonts& fonts, bool sync_state)
+{
+    const auto s = [&](float v) { return skin_px(ctx, v); };
+    if (!reticle_slot_valid(g_reticle_menu_slot)) {
+        g_reticle_menu_slot = -1;
+    }
+    // A typed readout commits to the crosshair it was typed for, before the click switches or drops that crosshair.
+    // Keys reach only the focused box, so a click is the one way to act while it holds the focus.
+    if (!ctx.draw && ctx.click_outside_text()) {
+        ctx.release_text_focus(true);
+        write_committed_values();
+    }
+
+    const MenuDialog frame = menu_dialog(ctx, s(1560.0f), s(940.0f), "CUSTOM CROSSHAIRS", fonts.section);
+    const UiRect& dialog = frame.frame;
+    const int pad = s(24.0f);
+    const int top = frame.band.y + frame.band.h + pad;
+    const int btn_h = s(44.0f);
+    const int footer_y = dialog.y + dialog.h - pad - btn_h;
+    const int bottom = footer_y - pad;
+
+    // Steel body, as on the panel, so the rows' dark ink reads.
+    if (ctx.draw) {
+        const int inset = s(10.0f);
+        const UiRect d = ui_draw_rect(ctx, UiRect{dialog.x + inset, top - inset, dialog.w - 2 * inset,
+                                                  dialog.y + dialog.h - inset - (top - inset)});
+        skin_steel_field(ctx, d.x, d.y, d.w, d.h);
+    }
+
+    const int saved_h = s(330.0f);
+    const UiRect list_view{dialog.x + pad, top, s(380.0f), bottom - top - saved_h - pad};
+    build_reticle_weapons(ctx, list_view, fonts);
+    build_reticle_saved(ctx, UiRect{list_view.x, bottom - saved_h, list_view.w, saved_h}, fonts);
+    const int slot = g_reticle_menu_slot;
+
+    // The locked look only shows where the game can lock on: the rocket launcher (and the default).
+    const int right_x = list_view.x + list_view.w + pad;
+    const int right_w = dialog.x + dialog.w - pad - right_x;
+    const int preview_h = s(280.0f);
+    const int style = g_alpine_game_config.reticle_for_slot(slot).style;
+    if (ctx.draw) {
+        if (slot < 0 || slot == rf::rocket_launcher_weapon_type) {
+            const int half = (right_w - s(16.0f)) / 2;
+            draw_reticle_preview_box(ctx, UiRect{right_x, top, half, preview_h}, false, "NORMAL", fonts);
+            draw_reticle_preview_box(ctx, UiRect{right_x + right_w - half, top, half, preview_h}, true, "LOCKED ON",
+                                     fonts);
+        }
+        else {
+            draw_reticle_preview_box(ctx, UiRect{right_x, top, right_w, preview_h}, false, "PREVIEW", fonts);
+        }
+        const std::string status = slot < 0
+            ? std::string{style ? "Used by every weapon without its own."
+                                : "No shapes on: weapons without their own keep their stock crosshairs."}
+            : reticle_slot_has_own(slot)
+                ? std::format("{} {}.", reticle_slot_label(slot),
+                              style ? "has its own crosshair" : "uses its stock crosshair with its own colors")
+                : std::format("{} uses {}. Edit to give it its own.", reticle_slot_label(slot),
+                              style ? "the All weapons crosshair" : "its stock crosshair");
+        const UiRect d = ui_draw_rect(ctx, UiRect{right_x, top + preview_h + s(10.0f), right_w, s(24.0f)});
+        rf::gr::set_color(skin::ink_status);
+        rf::gr::string(d.x, d.y, ui_fit_end(status, d.w, fonts.caption).c_str(), fonts.caption);
+    }
+
+    std::vector<Entry> entries;
+    int readout_w = 0;
+    bool section_shown = true;
+    for (std::size_t i = 0; i < std::size(reticle_editor_items); ++i) {
+        const ReticleEditorItem& item = reticle_editor_items[i];
+        if (item.header) {
+            section_shown = !item.needs_shape || style != 0;
+            if (section_shown) {
+                entries.push_back(Entry{EntryKind::SubHeader, item.header, nullptr, nullptr, -1, form_sub_header_h});
+            }
+            continue;
+        }
+        const SettingRow* row = reticle_editor_rows()[i];
+        if (!row) {
+            continue;
+        }
+        // Measured whether shown or not, so the tracks hold still as shapes come and go.
+        readout_w = std::max(readout_w, row_slider_readout_w(ctx, *row, fonts.body));
+        if (!section_shown || (row->sub_option_shown && !row->sub_option_shown()) || (slot < 0 && item.weapon_only)) {
+            continue;
+        }
+        entries.push_back(Entry{EntryKind::Row, nullptr, row, nullptr, -1, skin::row_h});
+    }
+    nest_sub_options(entries);
+    const int rows_y = top + preview_h + s(44.0f);
+    const EntryList list{
+        .scroll = g_reticle_rows_scroll,
+        .id = ui_id("reticle_rows"),
+        .scrolled_to = g_reticle_rows_scrolled_to,
+        .slider_readout_w = readout_w,
+    };
+    build_entry_list(ctx, form_rows_view(ctx, UiRect{right_x, rows_y, right_w, bottom - rows_y}), entries, list, fonts,
+                     sync_state);
+
+    const int done_w = skin_button_width(ctx, "DONE", fonts.body_bold, 180.0f);
+    const int btn_w = skin_button_width(ctx, "PASTE CODE", fonts.body_bold, 200.0f);
+    const int btn_gap = s(16.0f);
+    const UiRect copy{dialog.x + pad, footer_y, btn_w, btn_h};
+    const UiRect paste{copy.x + btn_w + btn_gap, footer_y, btn_w, btn_h};
+    if (ctx.draw) {
+        if (const SettingRow* desc_row = desc_row_from_id(ctx.description().id)) {
+            const int desc_x = paste.x + paste.w + pad;
+            form_draw_description(ctx,
+                                  UiRect{desc_x, footer_y, dialog.x + dialog.w - 2 * pad - done_w - desc_x, btn_h},
+                                  row_description(*desc_row), fonts.caption);
+        }
+    }
+    if (skin_button(ctx, copy, "COPY CODE", fonts.body_bold, SkinButton::Secondary, true, ui_id("reticle_copy"))) {
+        reticle_copy(ctx);
+    }
+    if (skin_button(ctx, paste, "PASTE CODE", fonts.body_bold, SkinButton::Secondary, true, ui_id("reticle_paste"))) {
+        reticle_paste(ctx);
+    }
+    if (skin_button(ctx, UiRect{dialog.x + dialog.w - pad - done_w, footer_y, done_w, btn_h}, "DONE",
+                    fonts.body_bold, SkinButton::Secondary, true, ui_id("reticle_done"))) {
+        close_modal(ctx);
+        ui_play_click();
+    }
 }
 
 void build_panel_footer(UiContext& ctx, const UiRect& line, bool searching, const Fonts& fonts)
@@ -3487,8 +3508,7 @@ std::vector<MenuHint> frame_hints(const UiContext& ctx, Modal modal)
     else if (modal == Modal::None) {
         menu_add_nav_hints(ctx, hints, g_search.empty() ? "Back" : "Clear search");
     }
-    else if (modal == Modal::ReticleEditor) {
-        // As settings_menu_key_callback(), and the create game screen's map list.
+    else if (modal == Modal::ReticleEditor && ctx.focused_text_id() == 0) {
         hints.push_back({"CTRL+C", "Copy crosshair code"});
         hints.push_back({"CTRL+V", "Paste crosshair code"});
     }

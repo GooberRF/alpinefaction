@@ -624,7 +624,7 @@ void setting_reset_to_default(const SettingRow& row)
                 g_alpine_system_config.*acc.member = g_asc_defaults.*acc.member;
             }
             else if constexpr (std::is_same_v<T, AccFnOptColor>) {
-                // An optional colour's default is unset ("default"); a fixed one goes through default_str below.
+                // An optional color's default is unset ("default"); a fixed one goes through default_str below.
                 if (acc.set && (!row.default_str || string_iequals(row.default_str, "default"))) {
                     acc.set(nullptr, std::nullopt);
                 }

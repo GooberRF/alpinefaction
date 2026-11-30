@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <iterator>
 #include <map>
@@ -24,8 +23,16 @@ extern bool g_loaded_alpine_settings_file;
 // forward declaration (in sprays.cpp)
 int spray_count();
 
-// Reticle config. One default plus optional per-weapon overrides (keyed by weapon class name).
-// style bitmask: 0 = stock bitmap, 1 dot, 2 cross, 4 square, 8 circle, 16 triangle. Sizes in px.
+// Bits of ReticleConfig::style and outline_shapes. A style of 0 draws the stock bitmap.
+constexpr int reticle_shape_dot = 1 << 0;
+constexpr int reticle_shape_cross = 1 << 1;
+constexpr int reticle_shape_square = 1 << 2;
+constexpr int reticle_shape_circle = 1 << 3;
+constexpr int reticle_shape_triangle = 1 << 4;
+constexpr int reticle_shapes_all =
+    reticle_shape_dot | reticle_shape_cross | reticle_shape_square | reticle_shape_circle | reticle_shape_triangle;
+
+// Sizes in px.
 struct ReticleConfig
 {
     int style = 0;
@@ -41,17 +48,25 @@ struct ReticleConfig
     int triangle_thickness = 1;
     int square_angle = 0;   // degrees clockwise
     int triangle_angle = 0; // degrees clockwise, 0 = tip up
-    int outline = 1;        // px, 0 = off
-    int outline_shapes = 31; // style bitmask of shapes that get the outline
+    int outline = 1;        // 0 = off
+    int outline_shapes = reticle_shapes_all;
     static constexpr uint32_t default_outline_color = 0x000000FF;
     uint32_t outline_color = default_outline_color;
-    // Per-weapon overrides only. The default config's colors are AlpineGameSettings::reticle_color_override /
-    // reticle_locked_color_override (registry rows); AlpineGameSettings::default_reticle() fills them in.
-    std::optional<uint32_t> color{};        // unset = green (bitmap path: engine default)
+    // Per-weapon overrides only: the default config's colors live in the ReticleColor / ReticleLockedColor rows.
+    std::optional<uint32_t> color{};        // unset = green
     std::optional<uint32_t> locked_color{}; // unset = red
+
+    bool operator==(const ReticleConfig&) const = default;
 };
 
-// Table driving console commands, ini load/save and per-weapon serialization for the int fields.
+enum class ReticleFieldKind
+{
+    Size,  // clamped to min..max
+    Angle, // degrees, wrapped into [0, 360)
+    Mask,  // shape bits
+};
+
+// Table order and ranges are part of the share code format.
 struct ReticleIntField
 {
     const char* cmd;     // console command suffix and per-weapon key, e.g. "dot_size"
@@ -60,35 +75,60 @@ struct ReticleIntField
     int ReticleConfig::* member;
     int min;
     int max;
-    bool wrap; // angle: wrap into [0, 360) instead of clamping
+    ReticleFieldKind kind = ReticleFieldKind::Size;
 };
 
-inline const ReticleIntField reticle_int_fields[] = {
-    {"style", "ReticleStyle", "Reticle style", &ReticleConfig::style, 0, 31, false},
-    {"dot_size", "ReticleDotSize", "Reticle dot size", &ReticleConfig::dot_size, 1, 100, false},
-    {"cross_length", "ReticleCrossLength", "Reticle crosshair arm length", &ReticleConfig::cross_length, 1, 100, false},
-    {"cross_thickness", "ReticleCrossThickness", "Reticle crosshair thickness", &ReticleConfig::cross_thickness, 1, 20, false},
-    {"cross_gap", "ReticleCrossGap", "Reticle crosshair center gap", &ReticleConfig::cross_gap, 0, 100, false},
-    {"square_size", "ReticleSquareSize", "Reticle square half-width", &ReticleConfig::square_size, 1, 200, false},
-    {"circle_size", "ReticleCircleSize", "Reticle circle radius", &ReticleConfig::circle_size, 1, 200, false},
-    {"triangle_size", "ReticleTriangleSize", "Reticle triangle size (center to tip)", &ReticleConfig::triangle_size, 1, 200, false},
-    {"square_thickness", "ReticleSquareThickness", "Reticle square line thickness", &ReticleConfig::square_thickness, 1, 20, false},
-    {"circle_thickness", "ReticleCircleThickness", "Reticle circle line thickness", &ReticleConfig::circle_thickness, 1, 20, false},
-    {"triangle_thickness", "ReticleTriangleThickness", "Reticle triangle line thickness", &ReticleConfig::triangle_thickness, 1, 20, false},
-    {"square_angle", "ReticleSquareAngle", "Reticle square rotation", &ReticleConfig::square_angle, 0, 359, true},
-    {"triangle_angle", "ReticleTriangleAngle", "Reticle triangle rotation", &ReticleConfig::triangle_angle, 0, 359, true},
-    {"outline", "ReticleOutline", "Reticle outline thickness", &ReticleConfig::outline, 0, 10, false},
-    {"outline_shapes", "ReticleOutlineShapes", "Reticle outline shapes", &ReticleConfig::outline_shapes, 0, 31, false},
+inline constexpr ReticleIntField reticle_int_fields[] = {
+    {"style", "ReticleStyle", "Crosshair shapes", &ReticleConfig::style, 0, reticle_shapes_all,
+     ReticleFieldKind::Mask},
+    {"dot_size", "ReticleDotSize", "Crosshair dot size", &ReticleConfig::dot_size, 1, 100},
+    {"cross_length", "ReticleCrossLength", "Crosshair cross arm length", &ReticleConfig::cross_length, 1, 100},
+    {"cross_thickness", "ReticleCrossThickness", "Crosshair cross thickness", &ReticleConfig::cross_thickness, 1, 20},
+    {"cross_gap", "ReticleCrossGap", "Crosshair cross center gap", &ReticleConfig::cross_gap, 0, 100},
+    {"square_size", "ReticleSquareSize", "Crosshair square half-width", &ReticleConfig::square_size, 1, 200},
+    {"circle_size", "ReticleCircleSize", "Crosshair circle radius", &ReticleConfig::circle_size, 1, 200},
+    {"triangle_size", "ReticleTriangleSize", "Crosshair triangle size", &ReticleConfig::triangle_size, 1, 200},
+    {"square_thickness", "ReticleSquareThickness", "Crosshair square thickness", &ReticleConfig::square_thickness, 1,
+     20},
+    {"circle_thickness", "ReticleCircleThickness", "Crosshair circle thickness", &ReticleConfig::circle_thickness, 1,
+     20},
+    {"triangle_thickness", "ReticleTriangleThickness", "Crosshair triangle thickness",
+     &ReticleConfig::triangle_thickness, 1, 20},
+    {"square_angle", "ReticleSquareAngle", "Crosshair square rotation", &ReticleConfig::square_angle, 0, 359,
+     ReticleFieldKind::Angle},
+    {"triangle_angle", "ReticleTriangleAngle", "Crosshair triangle rotation", &ReticleConfig::triangle_angle, 0, 359,
+     ReticleFieldKind::Angle},
+    {"outline", "ReticleOutline", "Crosshair outline thickness", &ReticleConfig::outline, 0, 10},
+    {"outline_shapes", "ReticleOutlineShapes", "Crosshair outline shapes", &ReticleConfig::outline_shapes, 0,
+     reticle_shapes_all, ReticleFieldKind::Mask},
 };
 
-inline void reticle_set_int(ReticleConfig& cfg, const ReticleIntField& f, int v)
+consteval const ReticleIntField& reticle_int_field(int ReticleConfig::* member)
 {
-    cfg.*f.member = f.wrap ? ((v % 360) + 360) % 360 : std::clamp(v, f.min, f.max);
+    for (const ReticleIntField& f : reticle_int_fields) {
+        if (f.member == member) {
+            return f;
+        }
+    }
+    throw "not a reticle_int_fields member";
+}
+
+constexpr void reticle_set_int(ReticleConfig& cfg, const ReticleIntField& f, int v)
+{
+    switch (f.kind) {
+        case ReticleFieldKind::Angle: cfg.*f.member = ((v % 360) + 360) % 360; break;
+        case ReticleFieldKind::Mask: cfg.*f.member = v & reticle_shapes_all; break;
+        case ReticleFieldKind::Size: cfg.*f.member = std::clamp(v, f.min, f.max); break;
+    }
 }
 
 // "style=3;dot_size=3;...;color=00FF00" (colors only when set)
 std::string reticle_config_to_string(const ReticleConfig& cfg);
 void reticle_config_from_string(ReticleConfig& cfg, const std::string& s);
+// Shape bits as "dot+circle"; "default" for none.
+std::string reticle_style_to_string(int style);
+// Shape names joined by '+', ',' or ' ', or a number; "none" / "off" / "default" for none. Nullopt when unreadable.
+std::optional<int> reticle_style_from_string(std::string_view text);
 
 // Share code: "AFX" then Crockford base32 (letters and digits, case-insensitive) of a version byte, the
 // reticle_int_fields values in table order (2 bytes big-endian when the field's max exceeds 255, else 1), a flags byte
@@ -97,14 +137,9 @@ void reticle_config_from_string(ReticleConfig& cfg, const std::string& s);
 std::string reticle_share_code(const ReticleConfig& cfg);
 std::optional<ReticleConfig> reticle_from_share_code(std::string_view code);
 
+constexpr std::size_t reticle_saved_name_max_len = 32;
 // Saved crosshair names become ini keys (SavedReticle_<name>): letters, digits, space - _ . and no outer spaces.
-inline bool reticle_saved_name_valid(std::string_view name)
-{
-    return !name.empty() && name.size() <= 32 && name.front() != ' ' && name.back() != ' '
-        && std::ranges::all_of(name, [](char c) {
-               return std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_' || c == '.';
-           });
-}
+bool reticle_saved_name_valid(std::string_view name);
 
 struct AlpineGameSettings
 {
@@ -660,7 +695,7 @@ struct AlpineGameSettings
         reticle_scale.reset();
     }
 
-    // reticle: default config plus per-weapon overrides keyed by weapon class name (e.g. "Assault Rifle")
+    // Per-weapon overrides keyed by weapon class name; an empty name below means the default.
     ReticleConfig reticle{};
     std::map<std::string, ReticleConfig, std::less<>> weapon_reticles{};
     // Saved crosshairs: name (reticle_saved_name_valid) -> share code, kept as text so a newer client's code survives.
@@ -676,14 +711,56 @@ struct AlpineGameSettings
     void set_default_reticle(const ReticleConfig& cfg)
     {
         reticle = cfg;
+        reticle.color.reset();
+        reticle.locked_color.reset();
         reticle_color_override = cfg.color;
         reticle_locked_color_override = cfg.locked_color;
+    }
+    void reset_reticles()
+    {
+        set_default_reticle(ReticleConfig{});
+        weapon_reticles.clear();
     }
     ReticleConfig reticle_for_weapon(std::string_view weapon_name) const
     {
         auto it = weapon_reticles.find(weapon_name);
         return it != weapon_reticles.end() ? it->second : default_reticle();
     }
+    ReticleConfig reticle_for_slot(int weapon_slot) const
+    {
+        return reticle_for_weapon(reticle_weapon_name(weapon_slot));
+    }
+    void set_reticle(std::string_view weapon_name, const ReticleConfig& cfg)
+    {
+        if (weapon_name.empty()) {
+            set_default_reticle(cfg);
+        }
+        else {
+            weapon_reticles.insert_or_assign(std::string{weapon_name}, cfg);
+        }
+    }
+    // A weapon's override, created from the default on first use. Its colors are in reticle_edit_color.
+    ReticleConfig& reticle_edit(std::string_view weapon_name)
+    {
+        if (weapon_name.empty()) {
+            return reticle;
+        }
+        auto it = weapon_reticles.find(weapon_name);
+        if (it == weapon_reticles.end()) {
+            it = weapon_reticles.emplace(std::string{weapon_name}, default_reticle()).first;
+        }
+        return it->second;
+    }
+    std::optional<uint32_t>& reticle_edit_color(std::string_view weapon_name, bool locked)
+    {
+        if (weapon_name.empty()) {
+            return locked ? reticle_locked_color_override : reticle_color_override;
+        }
+        ReticleConfig& cfg = reticle_edit(weapon_name);
+        return locked ? cfg.locked_color : cfg.color;
+    }
+    // Ignores case.
+    std::map<std::string, std::string, std::less<>>::iterator saved_reticle_find(std::string_view name);
 
     std::optional<float> world_hud_damage_text_scale{};
     float get_world_hud_damage_text_scale() const

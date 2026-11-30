@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
-#include <cstring>
+#include <numbers>
+#include <common/utils/string-utils.h>
 #include <patch_common/CallHook.h>
 #include <patch_common/FunHook.h>
 #include <patch_common/CodeInjection.h>
@@ -14,6 +15,7 @@
 #include "../rf/player/player.h"
 #include "../rf/multi.h"
 #include "../graphics/gr.h"
+#include "../graphics/ui_draw.h"
 #include "../main/main.h"
 #include "../misc/alpine_settings.h"
 #include "../misc/misc.h"
@@ -25,11 +27,9 @@
 #include "hud.h"
 #include "hud_internal.h"
 #include "multi_spectate.h"
-#include <common/utils/string-utils.h>
 
 float g_hud_ammo_scale = 1.0f;
 bool g_displaying_custom_reticle = false;
-static bool g_reticle_locked = false;
 static int g_reticle_weapon_slot = -1; // weapon whose reticle is being drawn this frame
 
 static float hud_reticle_scale()
@@ -37,34 +37,20 @@ static float hud_reticle_scale()
     return (g_alpine_game_config.big_hud ? 2.0f : 1.0f) * g_alpine_game_config.get_reticle_scale();
 }
 
-static ReticleConfig reticle_active_config()
+std::string_view reticle_weapon_name(int weapon_slot)
 {
-    if (g_reticle_weapon_slot >= 0 && g_reticle_weapon_slot < rf::num_weapon_types) {
-        const char* name = rf::weapon_types[g_reticle_weapon_slot].name;
-        return g_alpine_game_config.reticle_for_weapon(name ? name : "");
-    }
-    return g_alpine_game_config.default_reticle();
+    return weapon_slot >= 0 && weapon_slot < rf::num_weapon_types
+        ? std::string_view{rf::weapon_types[weapon_slot].name.c_str()}
+        : std::string_view{};
 }
 
-constexpr rf::gr::Mode reticle_aa_mode{
-    rf::gr::TEXTURE_SOURCE_NONE,
-    rf::gr::COLOR_SOURCE_VERTEX,
-    rf::gr::ALPHA_SOURCE_VERTEX,
-    rf::gr::ALPHA_BLEND_ALPHA,
-    rf::gr::ZBUFFER_TYPE_NONE,
-    rf::gr::FOG_NOT_ALLOWED,
-};
-
-// Fills the band between loop(s_in) and loop(s_out), built from n quads via tmapper, same as gr_rect does internally.
-// loop(s, i, x, y) gives vertex i of a closed n-point outline (clip-relative) pushed out by edge offset s.
-// Each real edge gets a 1 px alpha ramp centered on it (anti-aliasing): a pixel center half a pixel inside gets full alpha,
-// one half a pixel outside none, so pixel-aligned edges stay crisp. inner_edge: loop(s_in) is an edge (a ring's hole).
+// loop(s, i, x, y): vertex i of a closed n-point outline offset outward by s. Each edge gets a 1 px alpha ramp centered
+// on it, so pixel-aligned edges stay crisp. inner_edge: loop(s_in) is an edge too (a ring's hole).
 template<typename Loop>
 static void reticle_draw_band(Loop loop, int n, float s_in, float s_out, bool inner_edge, rf::Color clr)
 {
     rf::gr::set_texture(-1, -1);
     constexpr auto flags = static_cast<rf::gr::TMapperFlags>(rf::gr::TMAP_FLAG_RGB | rf::gr::TMAP_FLAG_ALPHA);
-    // quads between loop(s0) at alpha f0 and loop(s1) at alpha f1, s1 > s0
     auto band = [&](float s0, float f0, float s1, float f1) {
         for (int i = 0; i < n; ++i) {
             rf::gr::Vertex v[4]{};
@@ -83,37 +69,35 @@ static void reticle_draw_band(Loop loop, int n, float s_in, float s_out, bool in
             set(1, s1, i + 1, f1);
             set(2, s0, i + 1, f0);
             set(3, s0, i, f0);
-            rf::gr::tmapper(4, vp, flags, reticle_aa_mode);
+            rf::gr::tmapper(4, vp, flags, ui_sdf_mode);
         }
     };
-    constexpr float h = 0.5f;
+    constexpr float half_ramp = 0.5f;
     float core_in = s_in;
     if (inner_edge) {
-        band(std::max(0.0f, s_in - h), 0.0f, s_in + h, 1.0f);
-        core_in = s_in + h;
+        band(std::max(0.0f, s_in - half_ramp), 0.0f, s_in + half_ramp, 1.0f);
+        core_in = s_in + half_ramp;
     }
-    if (s_out - h > core_in) {
-        band(core_in, 1.0f, s_out - h, 1.0f);
+    if (s_out - half_ramp > core_in) {
+        band(core_in, 1.0f, s_out - half_ramp, 1.0f);
     }
-    band(s_out - h, 1.0f, s_out + h, 0.0f);
+    band(s_out - half_ramp, 1.0f, s_out + half_ramp, 0.0f);
 }
 
-// Hollow regular n-gon (ring) centered at cx,cy (clip-relative, float) with inradius r and line thickness t.
-// a0 = angle of first vertex.
-static void hud_draw_ngon_ring(float cx, float cy, int n, float r, float t, float a0, rf::Color clr)
+static void hud_draw_ngon_ring(float cx, float cy, int n, float inradius, float thickness, float first_vertex_angle,
+                               rf::Color clr)
 {
-    constexpr float pi = 3.14159265f;
-    const float k = 1.0f / std::cos(pi / n); // inradius -> circumradius
+    constexpr float pi = std::numbers::pi_v<float>;
+    const float circumradius_scale = 1.0f / std::cos(pi / n);
     auto loop = [=](float s, int i, float& x, float& y) {
-        const float ang = a0 + 2 * pi * i / n;
-        x = cx + s * k * std::cos(ang);
-        y = cy + s * k * std::sin(ang);
+        const float ang = first_vertex_angle + 2 * pi * i / n;
+        x = cx + s * circumradius_scale * std::cos(ang);
+        y = cy + s * circumradius_scale * std::sin(ang);
     };
-    const float ri = std::max(0.0f, r - t * 0.5f);
-    reticle_draw_band(loop, n, ri, r + t * 0.5f, ri > 0.0f, clr);
+    const float ri = std::max(0.0f, inradius - thickness * 0.5f);
+    reticle_draw_band(loop, n, ri, inradius + thickness * 0.5f, ri > 0.0f, clr);
 }
 
-// Filled axis-aligned rect: a band out from its center line.
 static void hud_draw_reticle_rect(int x, int y, int w, int h, rf::Color clr)
 {
     const float cx = x + w * 0.5f;
@@ -121,15 +105,12 @@ static void hud_draw_reticle_rect(int x, int y, int w, int h, rf::Color clr)
     const float hw = w * 0.5f;
     const float hh = h * 0.5f;
     auto loop = [=](float s, int i, float& px, float& py) {
-        // clockwise from the top left, like the ring
         px = cx + (i == 0 || i == 3 ? -1.0f : 1.0f) * (hw + s);
         py = cy + (i < 2 ? -1.0f : 1.0f) * (hh + s);
     };
     reticle_draw_band(loop, 4, -std::min(hw, hh), 0.0f, false, clr);
 }
 
-// Reticle tint, as the stock render path's set_color hooks apply it. A mod-supplied bitmap stays white unless the
-// player asked to tint those too.
 static rf::Color reticle_tint(const ReticleConfig& cfg, bool locked, bool custom_bitmap)
 {
     const auto color_override = locked ? cfg.locked_color : cfg.color;
@@ -145,79 +126,143 @@ static rf::Color reticle_tint(const ReticleConfig& cfg, bool locked, bool custom
     return locked ? rf::Color{255, 0, 0, 255} : rf::Color{0, 255, 0, 255};
 }
 
-// Vector reticle: any mix of dot, crosshair, square, circle, triangle centered on clip-relative cx, cy.
-// Rects for dot/cross, n-gon rings for the outline shapes, all with anti-aliased edges.
+// A shape of odd line thickness is centered on the pixel center of (cx, cy), one of even thickness on its top left
+// corner, so every edge lands on a pixel boundary.
 static void hud_render_vector_reticle(const ReticleConfig& cfg, int cx, int cy, bool locked, float scale)
 {
-    constexpr float pi = 3.14159265f;
+    if (scale <= 0.0f) {
+        return;
+    }
+    constexpr float pi = std::numbers::pi_v<float>;
     const int style = cfg.style;
     auto px = [scale](int v) { return static_cast<int>(v * scale + 0.5f); };
-    const int d = std::max(1, px(cfg.dot_size));
-    const int l = std::max(1, px(cfg.cross_length));
-    const int t = std::max(1, px(cfg.cross_thickness));
-    const int g = px(cfg.cross_gap);
-    const int o = px(cfg.outline);
+    const int dot = std::max(1, px(cfg.dot_size));
+    const int arm = std::max(1, px(cfg.cross_length));
+    const int thick = std::max(1, px(cfg.cross_thickness));
+    const int gap = px(cfg.cross_gap);
+    const int outline = px(cfg.outline);
     auto deg = [](int v) { return v * pi / 180.0f; };
 
-    // shape = the style bit each primitive belongs to, used to pick which get an outline
-    struct R { int shape, x, y, w, h; };
-    R rects[5];
-    int n = 0;
-    if (style & 1) {
-        rects[n++] = {1, cx - d / 2, cy - d / 2, d, d};
+    struct Rect
+    {
+        int shape, x, y, w, h;
+    };
+    // The dot, then at most 8 for the cross: two horizontal pieces and each vertical arm cut into at most 3.
+    Rect rects[9];
+    int rect_count = 0;
+    if (style & reticle_shape_dot) {
+        rects[rect_count++] = {reticle_shape_dot, cx - dot / 2, cy - dot / 2, dot, dot};
     }
-    if (style & 2) {
-        rects[n++] = {2, cx - g - l, cy - t / 2, l, t}; // left
-        rects[n++] = {2, cx + g, cy - t / 2, l, t};     // right
-        rects[n++] = {2, cx - t / 2, cy - g - l, t, l}; // top
-        rects[n++] = {2, cx - t / 2, cy + g, t, l};     // bottom
+    if (style & reticle_shape_cross) {
+        // Disjoint pieces, so a translucent color doesn't darken where the arms meet.
+        const int far_gap = gap + (thick & 1);
+        const int band_y = cy - thick / 2;
+        const int column_x = cx - thick / 2;
+        const int horizontal_begin = rect_count;
+        Rect vertical[2];
+        int vertical_count = 0;
+        if (gap == 0) {
+            rects[rect_count++] = {reticle_shape_cross, cx - arm, band_y, 2 * arm + (thick & 1), thick};
+            vertical[vertical_count++] = {reticle_shape_cross, column_x, cy - arm, thick, 2 * arm + (thick & 1)};
+        }
+        else {
+            rects[rect_count++] = {reticle_shape_cross, cx - gap - arm, band_y, arm, thick};
+            rects[rect_count++] = {reticle_shape_cross, cx + far_gap, band_y, arm, thick};
+            vertical[vertical_count++] = {reticle_shape_cross, column_x, cy - gap - arm, thick, arm};
+            vertical[vertical_count++] = {reticle_shape_cross, column_x, cy + far_gap, thick, arm};
+        }
+        const int horizontal_end = rect_count;
+        // Appends the parts of `r` outside `cut`.
+        auto subtract = [](const Rect& r, const Rect& cut, Rect* out, int& count) {
+            const int x0 = std::max(r.x, cut.x);
+            const int x1 = std::min(r.x + r.w, cut.x + cut.w);
+            const int y0 = std::max(r.y, cut.y);
+            const int y1 = std::min(r.y + r.h, cut.y + cut.h);
+            if (x0 >= x1 || y0 >= y1) {
+                out[count++] = r;
+                return;
+            }
+            if (y0 > r.y) {
+                out[count++] = {r.shape, r.x, r.y, r.w, y0 - r.y};
+            }
+            if (r.y + r.h > y1) {
+                out[count++] = {r.shape, r.x, y1, r.w, r.y + r.h - y1};
+            }
+            if (x0 > r.x) {
+                out[count++] = {r.shape, r.x, y0, x0 - r.x, y1 - y0};
+            }
+            if (r.x + r.w > x1) {
+                out[count++] = {r.shape, x1, y0, r.x + r.w - x1, y1 - y0};
+            }
+        };
+        for (int v = 0; v < vertical_count; ++v) {
+            Rect pieces[4] = {vertical[v]};
+            int piece_count = 1;
+            for (int c = horizontal_begin; c < horizontal_end; ++c) {
+                Rect remaining[4];
+                int remaining_count = 0;
+                for (int i = 0; i < piece_count; ++i) {
+                    subtract(pieces[i], rects[c], remaining, remaining_count);
+                }
+                std::copy_n(remaining, remaining_count, pieces);
+                piece_count = remaining_count;
+            }
+            std::copy_n(pieces, piece_count, rects + rect_count);
+            rect_count += piece_count;
+        }
     }
 
-    // ring shapes: {shape, sides, inradius, line thickness, first vertex angle}
-    struct Ring { int shape, sides; float r; float t; float a0; };
+    struct Ring
+    {
+        int shape;
+        int sides;
+        float inradius;
+        int thickness;
+        float first_vertex_angle;
+    };
     Ring rings[3];
-    int nr = 0;
-    if (style & 4) {
-        rings[nr++] = {4, 4, static_cast<float>(px(cfg.square_size)),
-                       static_cast<float>(std::max(1, px(cfg.square_thickness))),
-                       -0.75f * pi + deg(cfg.square_angle)};
+    int ring_count = 0;
+    if (style & reticle_shape_square) {
+        rings[ring_count++] = {reticle_shape_square, 4, static_cast<float>(px(cfg.square_size)),
+                               std::max(1, px(cfg.square_thickness)), -0.75f * pi + deg(cfg.square_angle)};
     }
-    if (style & 8) {
+    if (style & reticle_shape_circle) {
         const float r = static_cast<float>(px(cfg.circle_size));
-        rings[nr++] = {8, std::clamp(static_cast<int>(r * 2), 24, 128), r,
-                       static_cast<float>(std::max(1, px(cfg.circle_thickness))), 0.0f};
+        rings[ring_count++] = {reticle_shape_circle, std::clamp(static_cast<int>(r * 2), 24, 128), r,
+                               std::max(1, px(cfg.circle_thickness)), 0.0f};
     }
-    if (style & 16) {
-        rings[nr++] = {16, 3, px(cfg.triangle_size) * 0.5f, // inradius = circumradius/2
-                       static_cast<float>(std::max(1, px(cfg.triangle_thickness))),
-                       -0.5f * pi + deg(cfg.triangle_angle)}; // 0 deg = tip up
+    if (style & reticle_shape_triangle) {
+        // Inradius is half the circumradius; 0 degrees points a tip up.
+        rings[ring_count++] = {reticle_shape_triangle, 3, px(cfg.triangle_size) * 0.5f,
+                               std::max(1, px(cfg.triangle_thickness)), -0.5f * pi + deg(cfg.triangle_angle)};
     }
-
-    // ring center on the pixel center of (cx, cy), matching the rect convention
-    const float fcx = cx + 0.5f;
-    const float fcy = cy + 0.5f;
+    auto draw_ring = [cx, cy](const Ring& ring, int thickness, rf::Color clr) {
+        const float center_offset = (ring.thickness & 1) ? 0.5f : 0.0f;
+        hud_draw_ngon_ring(cx + center_offset, cy + center_offset, ring.sides, ring.inradius,
+                           static_cast<float>(thickness), ring.first_vertex_angle, clr);
+    };
 
     const rf::Color clr = reticle_tint(cfg, locked, false);
 
-    if (o > 0) {
-        const int om = cfg.outline_shapes;
-        const rf::Color oclr = rf::Color::from_hex(cfg.outline_color);
-        for (int i = 0; i < n; ++i) {
-            if (rects[i].shape & om) {
-                hud_draw_reticle_rect(rects[i].x - o, rects[i].y - o, rects[i].w + 2 * o, rects[i].h + 2 * o, oclr);
+    if (outline > 0) {
+        const rf::Color outline_clr = rf::Color::from_hex(cfg.outline_color);
+        for (int i = 0; i < rect_count; ++i) {
+            const Rect& r = rects[i];
+            if (r.shape & cfg.outline_shapes) {
+                hud_draw_reticle_rect(r.x - outline, r.y - outline, r.w + 2 * outline, r.h + 2 * outline, outline_clr);
             }
         }
-        for (int i = 0; i < nr; ++i) {
-            if (rings[i].shape & om) {
-                hud_draw_ngon_ring(fcx, fcy, rings[i].sides, rings[i].r, rings[i].t + 2 * o, rings[i].a0, oclr);
+        for (int i = 0; i < ring_count; ++i) {
+            if (rings[i].shape & cfg.outline_shapes) {
+                draw_ring(rings[i], rings[i].thickness + 2 * outline, outline_clr);
             }
         }
     }
-    for (int i = 0; i < n; ++i) {
+    for (int i = 0; i < rect_count; ++i) {
         hud_draw_reticle_rect(rects[i].x, rects[i].y, rects[i].w, rects[i].h, clr);
     }
-    for (int i = 0; i < nr; ++i) {
-        hud_draw_ngon_ring(fcx, fcy, rings[i].sides, rings[i].r, rings[i].t, rings[i].a0, clr);
+    for (int i = 0; i < ring_count; ++i) {
+        draw_ring(rings[i], rings[i].thickness, clr);
     }
 }
 
@@ -322,68 +367,75 @@ CallHook<void(int, int, int, rf::gr::Mode)> hud_render_ammo_gr_bitmap_hook{
     },
 };
 
-CallHook<void(int, int, int, rf::gr::Mode)> render_reticle_gr_bitmap_hook{
-    {
-        0x0043A499,
-        0x0043A4FE,
-    },
+static void render_reticle_bitmap(int bm_handle, int x, int y, rf::gr::Mode mode, bool locked)
+{
+    float aim_dx = 0.0f;
+    float aim_dy = 0.0f;
+    if (!vehicle_physics_camera_reticle_offset(&aim_dx, &aim_dy)) {
+        return;
+    }
+    const float scale = hud_reticle_scale();
+    const ReticleConfig cfg = g_alpine_game_config.reticle_for_slot(g_reticle_weapon_slot);
+    if (cfg.style) {
+        hud_render_vector_reticle(cfg, rf::gr::clip_width() / 2 + static_cast<int>(aim_dx),
+                                  rf::gr::clip_height() / 2 + static_cast<int>(aim_dy), locked, scale);
+        return;
+    }
+    int clip_w = rf::gr::clip_width();
+    int clip_h = rf::gr::clip_height();
+
+    x = static_cast<int>((x - clip_w / 2.0F) * scale + clip_w / 2.0F + aim_dx);
+    y = static_cast<int>((y - clip_h / 2.0F) * scale + clip_h / 2.0F + aim_dy);
+
+    hud_scaled_bitmap(bm_handle, x, y, scale, mode);
+}
+
+CallHook<void(int, int, int, rf::gr::Mode)> render_reticle_locked_gr_bitmap_hook{
+    0x0043A499,
     [](int bm_handle, int x, int y, rf::gr::Mode mode) {
-        float aim_dx = 0.0f;
-        float aim_dy = 0.0f;
-        if (!vehicle_physics_camera_reticle_offset(&aim_dx, &aim_dy)) {
-            return;
-        }
-        const ReticleConfig cfg = reticle_active_config();
-        if (cfg.style) {
-            hud_render_vector_reticle(cfg, rf::gr::clip_width() / 2 + static_cast<int>(aim_dx),
-                                      rf::gr::clip_height() / 2 + static_cast<int>(aim_dy), g_reticle_locked,
-                                      hud_reticle_scale());
-            return;
-        }
-        float scale = hud_reticle_scale();
-        int clip_w = rf::gr::clip_width();
-        int clip_h = rf::gr::clip_height();
-
-        x = static_cast<int>((x - clip_w / 2.0F) * scale + clip_w / 2.0F + aim_dx);
-        y = static_cast<int>((y - clip_h / 2.0F) * scale + clip_h / 2.0F + aim_dy);
-
-        hud_scaled_bitmap(bm_handle, x, y, scale, mode);
+        render_reticle_bitmap(bm_handle, x, y, mode, true);
     },
 };
 
-int g_reticle_menu_slot = -1;
+CallHook<void(int, int, int, rf::gr::Mode)> render_reticle_gr_bitmap_hook{
+    0x0043A4FE,
+    [](int bm_handle, int x, int y, rf::gr::Mode mode) {
+        render_reticle_bitmap(bm_handle, x, y, mode, false);
+    },
+};
 
 void hud_draw_reticle_preview(int weapon_slot, bool locked, int cx, int cy)
 {
-    const char* name = weapon_slot >= 0 && weapon_slot < rf::num_weapon_types
-        ? static_cast<const char*>(rf::weapon_types[weapon_slot].name) : nullptr;
-    const ReticleConfig cfg = name ? g_alpine_game_config.reticle_for_weapon(name) : g_alpine_game_config.default_reticle();
+    const std::string_view name = reticle_weapon_name(weapon_slot);
+    const ReticleConfig cfg = g_alpine_game_config.reticle_for_weapon(name);
     if (cfg.style) {
         hud_render_vector_reticle(cfg, cx, cy, locked, hud_reticle_scale());
         return;
     }
 
-    // Stock bitmap. The default shows reticle_0, the one most weapons share; borrow a weapon's handle to it (weapon
+    // The default shows reticle_0, the one most weapons share; borrow a weapon's handle to it (weapon
     // init loads them) rather than loading one the level code might free.
     int bmh = -1;
     bool custom = false;
-    for (int i = 0; i < rf::num_weapon_types && bmh <= 0; ++i) {
+    const float scale = hud_reticle_scale();
+    const bool big_reticle = scale > 1.0f;
+    for (int i = 0; i < rf::num_weapon_types && bmh < 0; ++i) {
         const int handle = rf::weapon_types[i].hud_reticle_bitmap;
-        const char* file = handle > 0 ? rf::bm::get_filename(handle) : nullptr;
+        const char* file = handle >= 0 ? rf::bm::get_filename(handle) : nullptr;
         if (file && string_iequals(file, "reticle_0.tga")) {
-            bmh = rf::weapon_types[i].hud_reticle_bitmap;
-            custom = weapon_reticle_is_customized(i, hud_reticle_scale() > 1.0f);
+            bmh = handle;
+            custom = weapon_reticle_is_customized(i, big_reticle);
         }
     }
-    const float scale = hud_reticle_scale();
-    if (name) {
+    if (!name.empty()) {
         const rf::WeaponInfo& info = rf::weapon_types[weapon_slot];
-        const bool use_locked = locked && weapon_slot == rf::rocket_launcher_weapon_type && info.hud_locked_reticle_bitmap > 0;
+        const bool use_locked = locked && info.hud_locked_reticle_bitmap >= 0;
         bmh = use_locked ? info.hud_locked_reticle_bitmap : info.hud_reticle_bitmap;
-        custom = use_locked ? rocket_locked_reticle_is_customized(hud_reticle_scale() > 1.0f)
-                            : weapon_reticle_is_customized(weapon_slot, hud_reticle_scale() > 1.0f);
+        custom = use_locked && weapon_slot == rf::rocket_launcher_weapon_type
+            ? rocket_locked_reticle_is_customized(big_reticle)
+            : weapon_reticle_is_customized(weapon_slot, big_reticle);
     }
-    if (bmh <= 0) {
+    if (bmh < 0) {
         return;
     }
     int w = 0;
@@ -395,16 +447,18 @@ void hud_draw_reticle_preview(int weapon_slot, bool locked, int cx, int cy)
 
 CallHook<void(int, int, int, int)> render_reticle_set_color_hook{
     0x0043A4D7,
-    [](int r, int g, int b, int a) {
-        const rf::Color clr = reticle_tint(reticle_active_config(), false, g_displaying_custom_reticle);
+    [](int, int, int, int) {
+        const ReticleConfig cfg = g_alpine_game_config.reticle_for_slot(g_reticle_weapon_slot);
+        const rf::Color clr = reticle_tint(cfg, false, g_displaying_custom_reticle);
         render_reticle_set_color_hook.call_target(clr.red, clr.green, clr.blue, clr.alpha);
     },
 };
 
 CallHook<void(int, int, int, int)> render_reticle_locked_set_color_hook{
     0x0043A472,
-    [](int r, int g, int b, int a) {
-        const rf::Color clr = reticle_tint(reticle_active_config(), true, g_displaying_custom_reticle);
+    [](int, int, int, int) {
+        const ReticleConfig cfg = g_alpine_game_config.reticle_for_slot(g_reticle_weapon_slot);
+        const rf::Color clr = reticle_tint(cfg, true, g_displaying_custom_reticle);
         render_reticle_locked_set_color_hook.call_target(clr.red, clr.green, clr.blue, clr.alpha);
     },
 };
@@ -413,7 +467,6 @@ CodeInjection render_reticle_check_custom_injection{
     0x0043A3B1,
     [](auto& regs) {
         int weap_slot = regs.eax;
-        g_reticle_locked = false;
         g_reticle_weapon_slot = weap_slot;
 
         if (weap_slot >= 0) {
@@ -424,7 +477,6 @@ CodeInjection render_reticle_check_custom_injection{
             if (weap_slot == rf::rocket_launcher_weapon_type) {
                 rf::Player* pp = regs.edi;
                 if (rf::player_fpgun_locked_on(pp)) {
-                    g_reticle_locked = true;
                     g_displaying_custom_reticle = rocket_locked_reticle_is_customized(big_reticle);
                 }
             }
@@ -656,29 +708,20 @@ FunHook<void(rf::Player*, int, bool)> player_select_prev_primary_hook{
     },
 };
 
-// ---- reticle console commands ----
-// All ui_reticle_* / ui_color_reticle* commands edit one target: the default config, or one weapon's override.
 static std::string g_reticle_edit_weapon; // canonical weapon class name, empty = default
 
 ReticleConfig& reticle_edit_target()
 {
-    if (!g_reticle_edit_weapon.empty()) {
-        auto it = g_alpine_game_config.weapon_reticles.find(g_reticle_edit_weapon);
-        if (it != g_alpine_game_config.weapon_reticles.end()) {
-            return it->second;
-        }
+    if (!g_reticle_edit_weapon.empty() && !g_alpine_game_config.weapon_reticles.contains(g_reticle_edit_weapon)) {
         g_reticle_edit_weapon.clear(); // override was removed
     }
-    return g_alpine_game_config.reticle;
+    return g_alpine_game_config.reticle_edit(g_reticle_edit_weapon);
 }
 
 std::optional<uint32_t>& reticle_edit_color(bool locked)
 {
-    ReticleConfig& cfg = reticle_edit_target();
-    if (&cfg == &g_alpine_game_config.reticle) {
-        return locked ? g_alpine_game_config.reticle_locked_color_override : g_alpine_game_config.reticle_color_override;
-    }
-    return locked ? cfg.locked_color : cfg.color;
+    reticle_edit_target();
+    return g_alpine_game_config.reticle_edit_color(g_reticle_edit_weapon, locked);
 }
 
 bool reticle_editing_default()
@@ -691,80 +734,17 @@ std::string reticle_edit_target_label()
     return g_reticle_edit_weapon.empty() ? "default" : "weapon: " + g_reticle_edit_weapon;
 }
 
-static const char* reticle_shape_names[] = {"dot", "cross", "square", "circle", "triangle"}; // bit i = 1 << i
-
-static std::string reticle_style_to_string(int style)
-{
-    std::string s;
-    for (int i = 0; i < 5; ++i) {
-        if (style & (1 << i)) {
-            s += (s.empty() ? "" : "+") + std::string(reticle_shape_names[i]);
-        }
-    }
-    return s.empty() ? "default" : s;
-}
-
-// "dot+circle", "dot,cross", "cross circle" (quoted), "both", "all", "default", or a numeric bitmask
-static std::optional<int> reticle_style_from_string(std::string s)
-{
-    s = string_to_lower(s);
-    if (s == "default" || s == "off" || s == "none") {
-        return 0;
-    }
-    if (s == "both") {
-        return 3;
-    }
-    if (s == "all") {
-        return 31;
-    }
-    int style = 0;
-    size_t pos = 0;
-    while (pos < s.size()) {
-        size_t end = s.find_first_of("+, ", pos);
-        if (end == std::string::npos) {
-            end = s.size();
-        }
-        if (end > pos) {
-            std::string tok = s.substr(pos, end - pos);
-            int bit = -1;
-            for (int i = 0; i < 5; ++i) {
-                if (tok == reticle_shape_names[i]) {
-                    bit = 1 << i;
-                }
-            }
-            if (bit < 0) {
-                if (tok.find_first_not_of("0123456789") != std::string::npos) {
-                    return {};
-                }
-                bit = std::atoi(tok.c_str());
-            }
-            style |= bit;
-        }
-        pos = end + 1;
-    }
-    return style;
-}
-
-static const ReticleIntField& reticle_field(const char* cmd)
-{
-    for (const auto& f : reticle_int_fields) {
-        if (std::strcmp(f.cmd, cmd) == 0) {
-            return f;
-        }
-    }
-    return reticle_int_fields[0];
-}
-
-static void handle_reticle_int_cmd(std::optional<int> v, const ReticleIntField& f)
+static void handle_reticle_int_cmd(std::optional<int> value, const ReticleIntField& f)
 {
     ReticleConfig& cfg = reticle_edit_target();
-    if (v) {
-        reticle_set_int(cfg, f, *v);
+    if (value) {
+        reticle_set_int(cfg, f, *value);
     }
-    rf::console::print("{} is {} {} ({})", f.label, cfg.*f.member, f.wrap ? "degrees" : "px", reticle_edit_target_label());
+    rf::console::print("{} is {} {} ({})", f.label, cfg.*f.member, f.kind == ReticleFieldKind::Angle ? "degrees" : "px",
+                       reticle_edit_target_label());
 }
 
-// "current" = held weapon, otherwise a weapon class name (case-insensitive). Returns slot or -1.
+// "current" is the held weapon.
 static int reticle_resolve_weapon(const std::string& s)
 {
     if (string_to_lower(s) == "current") {
@@ -774,28 +754,49 @@ static int reticle_resolve_weapon(const std::string& s)
     return rf::weapon_lookup_type(s.c_str());
 }
 
-static std::string reticle_weapon_name(int slot)
-{
-    const char* name = (slot >= 0 && slot < rf::num_weapon_types) ? rf::weapon_types[slot].name : nullptr;
-    return name ? name : "";
-}
+#define RETICLE_INT_CMD(field, description, unit)                                                 \
+    ConsoleCommand2 reticle_##field##_cmd{                                                        \
+        "ui_reticle_" #field,                                                                     \
+        [](std::optional<int> value) {                                                            \
+            handle_reticle_int_cmd(value, reticle_int_field(&ReticleConfig::field));              \
+        },                                                                                        \
+        description ".",                                                                          \
+        "ui_reticle_" #field " [" unit "]",                                                       \
+    }
+
+RETICLE_INT_CMD(dot_size, "Set the crosshair dot size", "px");
+RETICLE_INT_CMD(cross_length, "Set the crosshair cross arm length", "px");
+RETICLE_INT_CMD(cross_thickness, "Set the crosshair cross thickness", "px");
+RETICLE_INT_CMD(cross_gap, "Set the crosshair cross center gap", "px");
+RETICLE_INT_CMD(square_size, "Set the crosshair square half-width", "px");
+RETICLE_INT_CMD(circle_size, "Set the crosshair circle radius", "px");
+RETICLE_INT_CMD(triangle_size, "Set the crosshair triangle size, center to tip", "px");
+RETICLE_INT_CMD(square_thickness, "Set the crosshair square thickness", "px");
+RETICLE_INT_CMD(circle_thickness, "Set the crosshair circle thickness", "px");
+RETICLE_INT_CMD(triangle_thickness, "Set the crosshair triangle thickness", "px");
+RETICLE_INT_CMD(square_angle, "Set the crosshair square rotation, clockwise", "degrees");
+RETICLE_INT_CMD(triangle_angle, "Set the crosshair triangle rotation, clockwise", "degrees");
+RETICLE_INT_CMD(outline, "Set the crosshair outline thickness (0 disables)", "px");
 
 ConsoleCommand2 reticle_style_cmd{
     "ui_reticle_style",
     [](std::optional<std::string> style_opt) {
         ReticleConfig& cfg = reticle_edit_target();
         if (style_opt) {
-            auto style = reticle_style_from_string(*style_opt);
+            const auto style = reticle_style_from_string(*style_opt);
             if (!style) {
-                rf::console::print("Invalid style. Combine dot, cross, square, circle, triangle with '+' (e.g. dot+circle), or use default.");
+                rf::console::print("Invalid shapes. Join dot, cross, square, circle, triangle with '+' (e.g. "
+                                   "dot+circle), or use default.");
                 return;
             }
-            reticle_set_int(cfg, reticle_field("style"), *style);
+            reticle_set_int(cfg, reticle_int_field(&ReticleConfig::style), *style);
         }
-        rf::console::print("Reticle style is {} ({})", reticle_style_to_string(cfg.style), reticle_edit_target_label());
+        rf::console::print("Crosshair shapes are {} ({})", reticle_style_to_string(cfg.style),
+                           reticle_edit_target_label());
     },
-    "Select reticle shapes: default (weapon bitmap) or any '+'-joined mix of dot, cross, square, circle, triangle. Color: ui_color_reticle / ui_color_reticle_locked. Scale: ui_scale_reticle. Per-weapon: ui_reticle_weapon.",
-    "ui_reticle_style <default|dot|cross|square|circle|triangle|a+b+c>",
+    "Select the crosshair shapes: default (weapon bitmap) or any '+'-joined mix of dot, cross, square, circle, "
+    "triangle.",
+    "ui_reticle_style [default|all|dot|cross|square|circle|triangle|a+b+c]",
 };
 
 ConsoleCommand2 reticle_outline_shapes_cmd{
@@ -803,88 +804,105 @@ ConsoleCommand2 reticle_outline_shapes_cmd{
     [](std::optional<std::string> shapes_opt) {
         ReticleConfig& cfg = reticle_edit_target();
         if (shapes_opt) {
-            auto mask = reticle_style_from_string(*shapes_opt);
+            const auto mask = string_iequals(*shapes_opt, "default") ? std::optional{ReticleConfig{}.outline_shapes}
+                                                                      : reticle_style_from_string(*shapes_opt);
             if (!mask) {
-                rf::console::print("Invalid input. Use all, none, or a '+'-joined mix of dot, cross, square, circle, triangle.");
+                rf::console::print("Invalid shapes. Use all, none, or a '+'-joined mix of dot, cross, square, "
+                                   "circle, triangle.");
                 return;
             }
-            reticle_set_int(cfg, reticle_field("outline_shapes"), *mask);
+            reticle_set_int(cfg, reticle_int_field(&ReticleConfig::outline_shapes), *mask);
         }
-        const int m = cfg.outline_shapes;
-        rf::console::print("Reticle outline applies to {} ({})", m == 31 ? "all shapes" : m == 0 ? "no shapes" : reticle_style_to_string(m), reticle_edit_target_label());
+        const int shapes = cfg.outline_shapes;
+        rf::console::print("Crosshair outline applies to {} ({})",
+                           shapes == reticle_shapes_all ? "all shapes"
+                           : shapes == 0                ? "no shapes"
+                                                        : reticle_style_to_string(shapes),
+                           reticle_edit_target_label());
     },
-    "Select which reticle shapes get the outline (thickness via ui_reticle_outline, color via ui_color_reticle_outline).",
-    "ui_reticle_outline_shapes <all|none|dot|cross|square|circle|triangle|a+b+c>",
+    "Select which crosshair shapes get the outline (thickness via ui_reticle_outline, color via "
+    "ui_color_reticle_outline).",
+    "ui_reticle_outline_shapes [default|all|none|dot|cross|square|circle|triangle|a+b+c]",
 };
 
 ConsoleCommand2 reticle_weapon_cmd{
     "ui_reticle_weapon",
     [](std::optional<std::string> arg) {
-        if (arg) {
-            if (string_to_lower(*arg) == "default") {
-                g_reticle_edit_weapon.clear();
-            }
-            else {
-                const std::string name = reticle_weapon_name(reticle_resolve_weapon(*arg));
-                if (name.empty()) {
-                    rf::console::print("Unknown weapon '{}'. Use default, current, or a weapon class name (quote names with spaces).", *arg);
-                    return;
-                }
-                if (!g_alpine_game_config.weapon_reticles.count(name)) {
-                    g_alpine_game_config.weapon_reticles[name] = g_alpine_game_config.default_reticle();
-                    rf::console::print("Created reticle override for {} (copied from default).", name);
-                }
-                g_reticle_edit_weapon = name;
-            }
-        }
-        rf::console::print("Reticle commands now edit: {}", reticle_edit_target_label());
         if (!arg) {
+            rf::console::print("Crosshair commands edit: {}", reticle_edit_target_label());
             if (g_alpine_game_config.weapon_reticles.empty()) {
-                rf::console::print("No per-weapon reticle overrides.");
+                rf::console::print("No per-weapon crosshairs.");
             }
             for (const auto& [name, cfg] : g_alpine_game_config.weapon_reticles) {
                 rf::console::print("  {}: {}", name, reticle_style_to_string(cfg.style));
             }
+            return;
         }
+        if (string_iequals(*arg, "default")) {
+            g_reticle_edit_weapon.clear();
+        }
+        else {
+            const std::string_view name = reticle_weapon_name(reticle_resolve_weapon(*arg));
+            if (name.empty()) {
+                rf::console::print("Unknown weapon '{}'. Use default, current, or a weapon class name (quote names "
+                                   "with spaces).", *arg);
+                return;
+            }
+            if (!g_alpine_game_config.weapon_reticles.contains(name)) {
+                g_alpine_game_config.reticle_edit(name);
+                rf::console::print("Created a crosshair for {} (copied from the default).", name);
+            }
+            g_reticle_edit_weapon = name;
+        }
+        rf::console::print("Crosshair commands now edit: {}", reticle_edit_target_label());
     },
-    "Select which reticle the ui_reticle_* and ui_color_reticle* commands edit: default, current (held weapon), or a weapon class name. Creates the per-weapon override if missing. No argument lists overrides.",
+    "Select which crosshair the ui_reticle_* and ui_color_reticle* commands edit: default, current (held weapon), or "
+    "a weapon class name. Creates the per-weapon crosshair if missing. No argument lists per-weapon crosshairs.",
     "ui_reticle_weapon [default|current|<weapon name>]",
 };
 
 ConsoleCommand2 reticle_weapon_reset_cmd{
     "ui_reticle_weapon_reset",
     [](std::optional<std::string> arg) {
-        const std::string name = arg ? reticle_weapon_name(reticle_resolve_weapon(*arg)) : g_reticle_edit_weapon;
+        std::string name = arg ? std::string{reticle_weapon_name(reticle_resolve_weapon(*arg))} : g_reticle_edit_weapon;
+        if (arg && name.empty()) {
+            // A weapon a mod no longer defines can still have an override.
+            const auto& weapons = g_alpine_game_config.weapon_reticles;
+            const auto it = std::ranges::find_if(weapons, [&](const auto& e) { return string_iequals(e.first, *arg); });
+            if (it != weapons.end()) {
+                name = it->first;
+            }
+        }
         if (name.empty()) {
             rf::console::print("Specify a weapon, or select one first with ui_reticle_weapon.");
             return;
         }
         if (g_alpine_game_config.weapon_reticles.erase(name)) {
-            rf::console::print("Removed reticle override for {}; it now uses the default reticle.", name);
+            rf::console::print("Removed the crosshair of {}; it now uses the default crosshair.", name);
         }
         else {
-            rf::console::print("{} has no reticle override.", name);
+            rf::console::print("{} has no crosshair of its own.", name);
         }
         if (g_reticle_edit_weapon == name) {
             g_reticle_edit_weapon.clear();
         }
     },
-    "Remove a per-weapon reticle override (the selected weapon, or the named one) so that weapon uses the default reticle.",
+    "Remove a per-weapon crosshair (the selected weapon, or the named one) so that weapon uses the default crosshair.",
     "ui_reticle_weapon_reset [current|<weapon name>]",
 };
 
-// Copy a reticle config between targets. Source: default, current, or a weapon (its effective config,
-// so a weapon without an override copies the default). Destination: default, current, or a weapon (override created).
+// The source is a weapon's effective config, so a weapon without an override copies the default.
 ConsoleCommand2 reticle_weapon_copy_cmd{
     "ui_reticle_weapon_copy",
     [](std::string from, std::string to) {
         auto resolve = [](const std::string& s, std::string& name) {
-            if (string_to_lower(s) == "default") {
-                return true; // name stays empty = default
+            if (string_iequals(s, "default")) {
+                return true;
             }
             name = reticle_weapon_name(reticle_resolve_weapon(s));
             if (name.empty()) {
-                rf::console::print("Unknown weapon '{}'. Use default, current, or a weapon class name (quote names with spaces).", s);
+                rf::console::print("Unknown weapon '{}'. Use default, current, or a weapon class name (quote names "
+                                   "with spaces).", s);
                 return false;
             }
             return true;
@@ -894,32 +912,24 @@ ConsoleCommand2 reticle_weapon_copy_cmd{
             return;
         }
         const ReticleConfig src = g_alpine_game_config.reticle_for_weapon(from_name); // copy: dest may alias
-        if (to_name.empty()) {
-            g_alpine_game_config.set_default_reticle(src);
-        }
-        else {
-            g_alpine_game_config.weapon_reticles[to_name] = src;
-        }
-        rf::console::print("Copied reticle from {} to {}.", from_name.empty() ? "default" : from_name, to_name.empty() ? "default" : to_name);
+        g_alpine_game_config.set_reticle(to_name, src);
+        rf::console::print("Copied the crosshair from {} to {}.", from_name.empty() ? "default" : from_name,
+                           to_name.empty() ? "default" : to_name);
     },
-    "Copy a reticle config: from/to are default, current (held weapon), or a weapon class name. Copying to a weapon creates its override.",
+    "Copy a crosshair: from/to are default, current (held weapon), or a weapon class name. Copying to a weapon "
+    "creates its per-weapon crosshair.",
     "ui_reticle_weapon_copy <from> <to>",
 };
-
-// The edit target with its effective colors: the default's live in the ReticleColor / ReticleLockedColor rows.
-static ReticleConfig reticle_edit_target_effective()
-{
-    return reticle_editing_default() ? g_alpine_game_config.default_reticle() : reticle_edit_target();
-}
 
 ConsoleCommand2 reticle_code_cmd{
     "ui_reticle_code",
     []() {
-        const std::string code = reticle_share_code(reticle_edit_target_effective());
+        reticle_edit_target();
+        const std::string code = reticle_share_code(g_alpine_game_config.reticle_for_weapon(g_reticle_edit_weapon));
         write_clipboard_text(code);
         rf::console::print("Crosshair code for {} (copied to clipboard): {}", reticle_edit_target_label(), code);
     },
-    "Print the share code of the crosshair chosen with ui_reticle_weapon and copy it to the clipboard.",
+    "Print the share code of the crosshair selected with ui_reticle_weapon and copy it to the clipboard.",
 };
 
 ConsoleCommand2 reticle_load_cmd{
@@ -937,7 +947,7 @@ ConsoleCommand2 reticle_load_cmd{
         }
         auto cfg = reticle_from_share_code(*arg);
         if (!cfg) {
-            const auto it = std::ranges::find_if(saved, [&](const auto& e) { return string_iequals(e.first, *arg); });
+            const auto it = g_alpine_game_config.saved_reticle_find(*arg);
             if (it == saved.end()) {
                 rf::console::print("'{}' is not a crosshair code or a saved crosshair name.", *arg);
                 return;
@@ -948,45 +958,53 @@ ConsoleCommand2 reticle_load_cmd{
                 return;
             }
         }
-        if (reticle_editing_default()) {
-            g_alpine_game_config.set_default_reticle(*cfg);
-        }
-        else {
-            reticle_edit_target() = *cfg;
-        }
-        rf::console::print("Loaded crosshair into {}.", reticle_edit_target_label());
+        reticle_edit_target();
+        g_alpine_game_config.set_reticle(g_reticle_edit_weapon, *cfg);
+        rf::console::print("Loaded the crosshair into {}.", reticle_edit_target_label());
     },
-    "Load a crosshair share code or saved crosshair into the target chosen with ui_reticle_weapon. No argument lists saved crosshairs.",
+    "Load a crosshair share code or saved crosshair into the crosshair selected with ui_reticle_weapon. No argument "
+    "lists saved crosshairs.",
     "ui_reticle_load [code|saved name]",
 };
 
 ConsoleCommand2 reticle_save_cmd{
     "ui_reticle_save",
-    [](std::string name) {
+    [](ConsoleCasedString arg) {
+        const std::string& name = arg.value;
         auto& saved = g_alpine_game_config.saved_reticles;
         if (!reticle_saved_name_valid(name)) {
-            rf::console::print("Invalid name. Use up to 32 letters, digits, spaces, '-', '_' or '.' (quote names with spaces).");
+            rf::console::print("Invalid name. Use up to {} letters, digits, spaces, '-', '_' or '.' (quote names "
+                               "with spaces).", reticle_saved_name_max_len);
             return;
         }
-        if (!saved.contains(name) && saved.size() >= AlpineGameSettings::max_saved_reticles) {
-            rf::console::print("You have {} saved crosshairs, the most allowed. Delete one with ui_reticle_delete.", saved.size());
+        const auto existing = g_alpine_game_config.saved_reticle_find(name);
+        if (existing == saved.end() && saved.size() >= AlpineGameSettings::max_saved_reticles) {
+            rf::console::print("You have {} saved crosshairs, the most allowed. Delete one with ui_reticle_delete.",
+                               saved.size());
             return;
         }
-        saved[name] = reticle_share_code(reticle_edit_target_effective());
-        rf::console::print("Saved crosshair from {} as '{}'.", reticle_edit_target_label(), name);
+        if (existing != saved.end()) {
+            saved.erase(existing);
+        }
+        reticle_edit_target();
+        saved[name] = reticle_share_code(g_alpine_game_config.reticle_for_weapon(g_reticle_edit_weapon));
+        rf::console::print("Saved the crosshair of {} as '{}'.", reticle_edit_target_label(), name);
     },
-    "Save the crosshair chosen with ui_reticle_weapon under a name (replacing one of that name). Load it with ui_reticle_load.",
+    "Save the crosshair selected with ui_reticle_weapon under a name (replacing one of that name). Load it with "
+    "ui_reticle_load.",
     "ui_reticle_save <name>",
 };
 
 ConsoleCommand2 reticle_delete_cmd{
     "ui_reticle_delete",
-    [](std::string name) {
-        if (g_alpine_game_config.saved_reticles.erase(name)) {
-            rf::console::print("Deleted saved crosshair '{}'.", name);
+    [](ConsoleCasedString arg) {
+        auto& saved = g_alpine_game_config.saved_reticles;
+        if (const auto it = g_alpine_game_config.saved_reticle_find(arg.value); it != saved.end()) {
+            rf::console::print("Deleted saved crosshair '{}'.", it->first);
+            saved.erase(it);
         }
         else {
-            rf::console::print("No saved crosshair named '{}'.", name);
+            rf::console::print("No saved crosshair named '{}'.", arg.value);
         }
     },
     "Delete a saved crosshair.",
@@ -1002,6 +1020,7 @@ void hud_weapons_apply_patches()
     hud_weapons_render_jeep_gunner_hook.install();
 
     // reticle color, scale and vector reticle
+    render_reticle_locked_gr_bitmap_hook.install();
     render_reticle_gr_bitmap_hook.install();
     render_reticle_set_color_hook.install();
     render_reticle_locked_set_color_hook.install();
@@ -1016,23 +1035,19 @@ void hud_weapons_apply_patches()
     reticle_load_cmd.register_cmd();
     reticle_save_cmd.register_cmd();
     reticle_delete_cmd.register_cmd();
-    // one ui_reticle_<field> <value> command per int field (style/outline_shapes have string forms above)
-    for (const auto& f : reticle_int_fields) {
-        if (std::strcmp(f.cmd, "style") == 0 || std::strcmp(f.cmd, "outline_shapes") == 0) {
-            continue;
-        }
-        const char* unit = f.wrap ? "degrees" : "px";
-        auto* name = new std::string("ui_reticle_" + std::string(f.cmd));
-        auto* desc = new std::string(std::string(f.label) + " in " + unit + " (edits the target chosen with ui_reticle_weapon).");
-        auto* usage = new std::string(*name + " <" + unit + ">");
-        auto* cmd = new ConsoleCommand2{
-            name->c_str(),
-            [&f](std::optional<int> v) { handle_reticle_int_cmd(v, f); },
-            desc->c_str(),
-            usage->c_str(),
-        };
-        cmd->register_cmd();
-    }
+    reticle_dot_size_cmd.register_cmd();
+    reticle_cross_length_cmd.register_cmd();
+    reticle_cross_thickness_cmd.register_cmd();
+    reticle_cross_gap_cmd.register_cmd();
+    reticle_square_size_cmd.register_cmd();
+    reticle_circle_size_cmd.register_cmd();
+    reticle_triangle_size_cmd.register_cmd();
+    reticle_square_thickness_cmd.register_cmd();
+    reticle_circle_thickness_cmd.register_cmd();
+    reticle_triangle_thickness_cmd.register_cmd();
+    reticle_square_angle_cmd.register_cmd();
+    reticle_triangle_angle_cmd.register_cmd();
+    reticle_outline_cmd.register_cmd();
 
     // Disable weapon cycle selection, if `Mouse 3` is pressed.
     player_select_next_primary_hook.install();

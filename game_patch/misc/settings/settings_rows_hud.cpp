@@ -1,8 +1,10 @@
+#include <array>
 #include "../../hud/hud.h"
 #include "../../rf/hud.h"
-#include "../../rf/weapon.h"
 #include "../waypoints.h"
 #include "settings_rows.h"
+
+int g_reticle_menu_slot = -1;
 
 namespace
 {
@@ -21,41 +23,57 @@ bool damage_flash_offered(const int value)
     return value != 2 || is_d3d11();
 }
 
-// Crosshair editor rows (the options menu's crosshair popout). They edit g_reticle_menu_slot's crosshair: the default
-// (every weapon without its own) or one weapon's override, which the first edit creates from the default. SF_HIDDEN:
-// only the popout draws them. Persisted by the [Reticles] section of alpine_settings.ini, hence SF_BESPOKE_INI.
-const char* reticle_weapon_name(int slot)
+std::string_view menu_reticle_weapon()
 {
-    return slot >= 0 && slot < rf::num_weapon_types ? static_cast<const char*>(rf::weapon_types[slot].name) : nullptr;
+    return reticle_weapon_name(g_reticle_menu_slot);
 }
 
-// Effective config of the selected target, for display.
 ReticleConfig menu_reticle_view()
 {
-    const char* name = reticle_weapon_name(g_reticle_menu_slot);
-    return name ? g_alpine_game_config.reticle_for_weapon(name) : g_alpine_game_config.default_reticle();
+    return g_alpine_game_config.reticle_for_weapon(menu_reticle_weapon());
 }
 
 ReticleConfig& menu_reticle_edit()
 {
-    const char* name = reticle_weapon_name(g_reticle_menu_slot);
-    if (!name) {
-        return g_alpine_game_config.reticle;
-    }
-    return g_alpine_game_config.weapon_reticles.try_emplace(name, g_alpine_game_config.default_reticle()).first->second;
+    return g_alpine_game_config.reticle_edit(menu_reticle_weapon());
 }
 
-// The default config's colours live in the ReticleColor / ReticleLockedColor rows' fields.
-std::optional<uint32_t>& menu_reticle_color(bool locked)
+bool menu_reticle_shape_on(int shape)
 {
-    if (!reticle_weapon_name(g_reticle_menu_slot)) {
-        return locked ? g_alpine_game_config.reticle_locked_color_override : g_alpine_game_config.reticle_color_override;
-    }
-    ReticleConfig& cfg = menu_reticle_edit();
-    return locked ? cfg.locked_color : cfg.color;
+    return (menu_reticle_view().style & shape) != 0;
 }
 
-#define RETICLE_BIT_ROW(field, bit, row_id, row_label, row_tooltip, def)                                \
+bool menu_reticle_outline_shape_shown(int shape)
+{
+    const ReticleConfig cfg = menu_reticle_view();
+    return cfg.outline > 0 && (cfg.style & shape) != 0;
+}
+
+bool reticles_customized()
+{
+    return g_alpine_game_config.default_reticle() != ReticleConfig{} || !g_alpine_game_config.weapon_reticles.empty();
+}
+
+constexpr std::array<char, 12> reticle_int_text(int value)
+{
+    std::array<char, 12> text{};
+    int digits = 1;
+    for (int rest = value / 10; rest > 0; rest /= 10) {
+        ++digits;
+    }
+    for (int i = digits - 1, rest = value; i >= 0; --i, rest /= 10) {
+        text[i] = static_cast<char>('0' + rest % 10);
+    }
+    return text;
+}
+
+// The default_str of a row whose default is a (non-negative) ReticleConfig field.
+template<int value>
+constexpr std::array<char, 12> reticle_default_text = reticle_int_text(value);
+
+// Hidden rows drawn only by the crosshair editor; they edit g_reticle_menu_slot's crosshair and are saved in
+// [Reticles].
+#define RETICLE_BIT_ROW(field, bit, row_id, row_label, row_tooltip, shown)                             \
     {                                                                                                  \
         .id = row_id,                                                                                  \
         .label = row_label,                                                                            \
@@ -70,10 +88,11 @@ std::optional<uint32_t>& menu_reticle_color(bool locked)
                 bits = v ? (bits | (bit)) : (bits & ~(bit));                                           \
             }},                                                                                        \
         .flags = SF_HIDDEN | SF_BESPOKE_INI,                                                           \
-        .default_str = def,                                                                            \
+        .default_str = (ReticleConfig{}.field & (bit)) ? "1" : "0",                                    \
+        .sub_option_shown = shown,                                                                     \
     }
 
-#define RETICLE_INT_ROW(field, row_label, row_tooltip, lo, hi, def, suffix, zero)                      \
+#define RETICLE_INT_ROW(field, row_label, row_tooltip, suffix, zero, shown)                            \
     {                                                                                                  \
         .id = "reticle_" #field,                                                                       \
         .label = row_label,                                                                            \
@@ -83,13 +102,16 @@ std::optional<uint32_t>& menu_reticle_color(bool locked)
         .widget = Wid::Slider,                                                                         \
         .access = AccFnInt{                                                                            \
             [](rf::Player*) { return menu_reticle_view().field; },                                     \
-            [](rf::Player*, int v) { menu_reticle_edit().field = v; },                                 \
-            (lo), (hi)},                                                                               \
+            [](rf::Player*, int v) {                                                                   \
+                reticle_set_int(menu_reticle_edit(), reticle_int_field(&ReticleConfig::field), v);     \
+            },                                                                                         \
+            reticle_int_field(&ReticleConfig::field).min,                                              \
+            reticle_int_field(&ReticleConfig::field).max},                                             \
         .flags = SF_HIDDEN | SF_BESPOKE_INI,                                                           \
-        .console_cmd = "ui_reticle_" #field,                                                           \
-        .default_str = #def,                                                                           \
+        .default_str = reticle_default_text<ReticleConfig{}.field>.data(),                             \
         .ui_suffix = suffix,                                                                           \
         .ui_zero_label = zero,                                                                         \
+        .sub_option_shown = shown,                                                                     \
     }
 
 #define RETICLE_COLOR_ROW(locked, row_id, row_label, row_tooltip, extra_flags)                         \
@@ -101,8 +123,12 @@ std::optional<uint32_t>& menu_reticle_color(bool locked)
         .subcategory = "Crosshair",                                                                    \
         .widget = Wid::OptionalColor,                                                                  \
         .access = AccFnOptColor{                                                                       \
-            [](rf::Player*) { return (locked) ? menu_reticle_view().locked_color : menu_reticle_view().color; }, \
-            [](rf::Player*, std::optional<uint32_t> v) { menu_reticle_color(locked) = v; }},           \
+            [](rf::Player*) {                                                                          \
+                return (locked) ? menu_reticle_view().locked_color : menu_reticle_view().color;        \
+            },                                                                                         \
+            [](rf::Player*, std::optional<uint32_t> v) {                                               \
+                g_alpine_game_config.reticle_edit_color(menu_reticle_weapon(), locked) = v;            \
+            }},                                                                                        \
         .flags = SF_HIDDEN | SF_BESPOKE_INI | (extra_flags),                                           \
         .default_str = "default",                                                                      \
     }
@@ -336,7 +362,7 @@ const SettingRow rows[] = {
         .subcategory = "Core",
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::hide_disabled_fall_damage_feedback},
-        .flags = SF_MP_ONLY,
+        .flags = SF_MP_ONLY | SF_ADVANCED,
         .console_cmd = "cl_hidenofalldamage",
     },
     {
@@ -379,7 +405,7 @@ const SettingRow rows[] = {
         .id = "show_gametype_help",
         .key = "ShowGametypeHelp",
         .label = "Game type tips",
-        .tooltip = "Show a game-type tip when you spawn.",
+        .tooltip = "Show a game type tip when you spawn.",
         .category = Cat::Hud,
         .subcategory = "Core",
         .widget = Wid::Toggle,
@@ -396,7 +422,7 @@ const SettingRow rows[] = {
         .subcategory = "Timers",
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::verbose_time_left_display},
-        .flags = SF_MP_ONLY | SF_APPLY_ON_LOAD,
+        .flags = SF_MP_ONLY | SF_APPLY_ON_LOAD | SF_ADVANCED,
         .apply = build_time_left_string_format,
         .console_cmd = "ui_verbosetimer",
     },
@@ -404,7 +430,7 @@ const SettingRow rows[] = {
         .id = "show_run_timer",
         .key = "ShowRunTimer",
         .label = "RUN timer",
-        .tooltip = "Show the RUN game-type timer.",
+        .tooltip = "Show the RUN game type timer.",
         .category = Cat::Hud,
         .subcategory = "Timers",
         .widget = Wid::Toggle,
@@ -450,6 +476,27 @@ const SettingRow rows[] = {
         .sub_option_shown = crosshair_shown,
     },
     {
+        .id = "reticle_editor",
+        .label = "Custom crosshairs",
+        .tooltip = "Build crosshairs from shapes, for all weapons or per weapon.",
+        .category = Cat::Hud,
+        .subcategory = "Crosshair",
+        .widget = Wid::Enum,
+        .access = AccFnBool{
+            [](rf::Player*) { return reticles_customized(); },
+            [](rf::Player*, bool v) {
+                // Only a reset writes this row; it keeps the saved crosshairs.
+                if (!v) {
+                    g_alpine_game_config.reset_reticles();
+                }
+            }},
+        .persistence = Pers::None,
+        // Search terms for the commands the editor stands in for.
+        .console_cmd = "ui_reticle_* ui_color_reticle*",
+        .default_str = "0",
+        .sub_option_shown = crosshair_shown,
+    },
+    {
         .id = "reticle_color",
         .key = "ReticleColor",
         .label = "Crosshair color",
@@ -459,8 +506,6 @@ const SettingRow rows[] = {
         .widget = Wid::OptionalColor,
         .access = AccOptColor{&AGS::reticle_color_override},
         .flags = SF_HIDDEN,
-        .console_cmd = "ui_color_reticle",
-        .sub_option_shown = crosshair_shown,
     },
     {
         .id = "reticle_locked_color",
@@ -472,13 +517,11 @@ const SettingRow rows[] = {
         .widget = Wid::OptionalColor,
         .access = AccOptColor{&AGS::reticle_locked_color_override},
         .flags = SF_SP_ONLY | SF_HIDDEN,
-        .console_cmd = "ui_color_reticle_locked",
-        .sub_option_shown = crosshair_shown,
     },
     {
         .id = "colorize_custom_reticles",
         .key = "ColorizeCustomReticles",
-        .label = "Tint mod reticles",
+        .label = "Tint mod crosshairs",
         .tooltip = "Also tint mod-supplied crosshair textures.",
         .category = Cat::Hud,
         .subcategory = "Crosshair",
@@ -501,63 +544,73 @@ const SettingRow rows[] = {
         .console_cmd = "mp_crit_flash",
     },
     {
-        .id = "reticle_editor",
-        .label = "Custom crosshairs",
-        .tooltip = "Shapes, colors and outline, for all weapons or each one.",
-        .category = Cat::Hud,
-        .subcategory = "Crosshair",
-        .widget = Wid::Action,
-        .persistence = Pers::None,
-    },
-    {
         .id = "reticle_weapon_override",
         .label = "Own crosshair",
-        .tooltip = "Off: this weapon uses the default crosshair.",
+        .tooltip = "Give this weapon its own crosshair instead of the All weapons one.",
         .category = Cat::Hud,
         .subcategory = "Crosshair",
         .widget = Wid::Toggle,
         .access = AccFnBool{
             [](rf::Player*) {
-                const char* name = reticle_weapon_name(g_reticle_menu_slot);
-                return name && g_alpine_game_config.weapon_reticles.contains(std::string_view{name});
+                const std::string_view name = menu_reticle_weapon();
+                return !name.empty() && g_alpine_game_config.weapon_reticles.contains(name);
             },
             [](rf::Player*, bool v) {
-                if (const char* name = reticle_weapon_name(g_reticle_menu_slot)) {
-                    if (v) {
-                        menu_reticle_edit();
-                    }
-                    else {
-                        g_alpine_game_config.weapon_reticles.erase(std::string{name});
-                    }
+                const std::string_view name = menu_reticle_weapon();
+                if (name.empty()) {
+                    return;
+                }
+                if (v) {
+                    menu_reticle_edit();
+                }
+                else {
+                    g_alpine_game_config.weapon_reticles.erase(std::string{name});
                 }
             }},
         .flags = SF_HIDDEN | SF_BESPOKE_INI,
-        .console_cmd = "ui_reticle_weapon_reset",
         .default_str = "0",
     },
-    RETICLE_BIT_ROW(style, 1, "reticle_shape_dot", "Dot", "No shapes on: the stock crosshair is drawn.", "0"),
-    RETICLE_BIT_ROW(style, 2, "reticle_shape_cross", "Cross", "No shapes on: the stock crosshair is drawn.", "0"),
-    RETICLE_BIT_ROW(style, 4, "reticle_shape_square", "Square", "No shapes on: the stock crosshair is drawn.", "0"),
-    RETICLE_BIT_ROW(style, 8, "reticle_shape_circle", "Circle", "No shapes on: the stock crosshair is drawn.", "0"),
-    RETICLE_BIT_ROW(style, 16, "reticle_shape_triangle", "Triangle", "No shapes on: the stock crosshair is drawn.", "0"),
-    RETICLE_COLOR_ROW(false, "reticle_target_color", "Color", "Reset for stock green.", SF_NONE),
-    RETICLE_COLOR_ROW(true, "reticle_target_locked_color", "Locked color", "Rocket launcher lock-on. Reset for stock red.", SF_SP_ONLY),
-    RETICLE_INT_ROW(dot_size, "Dot size", "Width of the dot.", 1, 100, 3, " px", nullptr),
-    RETICLE_INT_ROW(cross_length, "Arm length", "Length of each arm.", 1, 100, 8, " px", nullptr),
-    RETICLE_INT_ROW(cross_gap, "Center gap", "Gap between the center and each arm.", 0, 100, 3, " px", nullptr),
-    RETICLE_INT_ROW(cross_thickness, "Thickness", "Line thickness.", 1, 20, 1, " px", nullptr),
-    RETICLE_INT_ROW(square_size, "Size", "Center to each side.", 1, 200, 10, " px", nullptr),
-    RETICLE_INT_ROW(square_thickness, "Thickness", "Line thickness.", 1, 20, 1, " px", nullptr),
-    RETICLE_INT_ROW(square_angle, "Rotation", "Clockwise.", 0, 359, 0, " deg", nullptr),
-    RETICLE_INT_ROW(circle_size, "Radius", "Center to the line.", 1, 200, 10, " px", nullptr),
-    RETICLE_INT_ROW(circle_thickness, "Thickness", "Line thickness.", 1, 20, 1, " px", nullptr),
-    RETICLE_INT_ROW(triangle_size, "Size", "Center to each tip.", 1, 200, 12, " px", nullptr),
-    RETICLE_INT_ROW(triangle_thickness, "Thickness", "Line thickness.", 1, 20, 1, " px", nullptr),
-    RETICLE_INT_ROW(triangle_angle, "Rotation", "Clockwise. 0 points a tip up.", 0, 359, 0, " deg", nullptr),
-    RETICLE_INT_ROW(outline, "Outline thickness", "Border drawn around the shapes.", 0, 10, 1, " px", "Off"),
+    RETICLE_BIT_ROW(style, reticle_shape_dot, "reticle_shape_dot", "Dot", "A filled square at the center.", nullptr),
+    RETICLE_INT_ROW(dot_size, "Size", "Width of the dot.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_dot); }),
+    RETICLE_BIT_ROW(style, reticle_shape_cross, "reticle_shape_cross", "Cross", "Four arms around the center.",
+                    nullptr),
+    RETICLE_INT_ROW(cross_length, "Arm length", "Length of each arm.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_cross); }),
+    RETICLE_INT_ROW(cross_gap, "Center gap", "Space between the center and each arm. 0 joins the arms.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_cross); }),
+    RETICLE_INT_ROW(cross_thickness, "Thickness", "Width of each arm.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_cross); }),
+    RETICLE_BIT_ROW(style, reticle_shape_square, "reticle_shape_square", "Square",
+                    "A square outline around the center.", nullptr),
+    RETICLE_INT_ROW(square_size, "Size", "Distance from the center to each side.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_square); }),
+    RETICLE_INT_ROW(square_thickness, "Thickness", "Line width of the square.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_square); }),
+    RETICLE_INT_ROW(square_angle, "Rotation", "Clockwise turn of the square. 45 makes a diamond.", " deg", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_square); }),
+    RETICLE_BIT_ROW(style, reticle_shape_circle, "reticle_shape_circle", "Circle", "A ring around the center.",
+                    nullptr),
+    RETICLE_INT_ROW(circle_size, "Radius", "Distance from the center to the ring.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_circle); }),
+    RETICLE_INT_ROW(circle_thickness, "Thickness", "Line width of the ring.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_circle); }),
+    RETICLE_BIT_ROW(style, reticle_shape_triangle, "reticle_shape_triangle", "Triangle",
+                    "A triangle outline around the center.", nullptr),
+    RETICLE_INT_ROW(triangle_size, "Size", "Distance from the center to each tip.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_triangle); }),
+    RETICLE_INT_ROW(triangle_thickness, "Thickness", "Line width of the triangle.", " px", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_triangle); }),
+    RETICLE_INT_ROW(triangle_angle, "Rotation", "Clockwise turn of the triangle. 0 points a tip up.", " deg", nullptr,
+                    [] { return menu_reticle_shape_on(reticle_shape_triangle); }),
+    RETICLE_COLOR_ROW(false, "reticle_target_color", "Normal", "Crosshair color. Reset for the stock green.", SF_NONE),
+    RETICLE_COLOR_ROW(true, "reticle_target_locked_color", "Locked on",
+                      "Color while locked on a target. Reset for the stock red.", SF_SP_ONLY),
+    RETICLE_INT_ROW(outline, "Outline thickness", "Border around the shapes, so they show on any background.", " px",
+                    "Off", nullptr),
     {
         .id = "reticle_outline_color",
-        .label = "Outline color",
+        .label = "Color",
         .tooltip = "Color of the outline.",
         .category = Cat::Hud,
         .subcategory = "Crosshair",
@@ -568,13 +621,19 @@ const SettingRow rows[] = {
                 menu_reticle_edit().outline_color = v.value_or(ReticleConfig::default_outline_color);
             }},
         .flags = SF_HIDDEN | SF_BESPOKE_INI,
-        .default_str = "000000FF",
+        .default_str = "000000",
+        .sub_option_shown = [] { return menu_reticle_view().outline > 0; },
     },
-    RETICLE_BIT_ROW(outline_shapes, 1, "reticle_outline_dot", "Outline dot", "Outline the center dot.", "1"),
-    RETICLE_BIT_ROW(outline_shapes, 2, "reticle_outline_cross", "Outline cross", "Outline the cross.", "1"),
-    RETICLE_BIT_ROW(outline_shapes, 4, "reticle_outline_square", "Outline square", "Outline the square.", "1"),
-    RETICLE_BIT_ROW(outline_shapes, 8, "reticle_outline_circle", "Outline circle", "Outline the circle.", "1"),
-    RETICLE_BIT_ROW(outline_shapes, 16, "reticle_outline_triangle", "Outline triangle", "Outline the triangle.", "1"),
+    RETICLE_BIT_ROW(outline_shapes, reticle_shape_dot, "reticle_outline_dot", "Dot", "Outline the dot.",
+                    [] { return menu_reticle_outline_shape_shown(reticle_shape_dot); }),
+    RETICLE_BIT_ROW(outline_shapes, reticle_shape_cross, "reticle_outline_cross", "Cross", "Outline the cross.",
+                    [] { return menu_reticle_outline_shape_shown(reticle_shape_cross); }),
+    RETICLE_BIT_ROW(outline_shapes, reticle_shape_square, "reticle_outline_square", "Square", "Outline the square.",
+                    [] { return menu_reticle_outline_shape_shown(reticle_shape_square); }),
+    RETICLE_BIT_ROW(outline_shapes, reticle_shape_circle, "reticle_outline_circle", "Circle", "Outline the circle.",
+                    [] { return menu_reticle_outline_shape_shown(reticle_shape_circle); }),
+    RETICLE_BIT_ROW(outline_shapes, reticle_shape_triangle, "reticle_outline_triangle", "Triangle",
+                    "Outline the triangle.", [] { return menu_reticle_outline_shape_shown(reticle_shape_triangle); }),
     {
         .id = "sniper_scope_color",
         .key = "SniperScopeColor",
@@ -820,7 +879,7 @@ const SettingRow rows[] = {
         .id = "world_hud_ping_label_text_scale",
         .key = "PingLabelTextScale",
         .label = "Ping label size",
-        .tooltip = "Size of location-ping labels.",
+        .tooltip = "Size of location ping labels.",
         .category = Cat::Hud,
         .subcategory = "Location pings",
         .widget = Wid::OptionalScale,
@@ -872,7 +931,7 @@ const SettingRow rows[] = {
         .id = "world_hud_hill_overdraw",
         .key = "WorldHUDHillOverdraw",
         .label = "Point markers through walls",
-        .tooltip = "Draw control-point markers through walls.",
+        .tooltip = "Draw control point markers through walls.",
         .category = Cat::Hud,
         .subcategory = "Objectives",
         .widget = Wid::Toggle,
@@ -896,7 +955,7 @@ const SettingRow rows[] = {
         .id = "world_hud_cp_role_text",
         .key = "WorldHUDCPRoleText",
         .label = "Attack/Defend text on points",
-        .tooltip = "Show Attack or Defend over control point medallions in Revolution and Escalation.",
+        .tooltip = "Show Attack or Defend over control point medallions in Revolt and Escalation.",
         .category = Cat::Hud,
         .subcategory = "Objectives",
         .widget = Wid::Toggle,

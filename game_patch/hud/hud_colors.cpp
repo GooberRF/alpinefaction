@@ -209,34 +209,32 @@ ConsoleCommand2 teammate_label_color_cmd{
 ConsoleCommand2 reticle_color_cmd{
     "ui_color_reticle",
     [](std::optional<std::string> color_opt) {
-        handle_hex_color_console_command(
-            color_opt,
-            "Reticle color override (" + reticle_edit_target_label() + ")",
-            reticle_editing_default() ? "reticle_color" : nullptr,
-            reticle_edit_color(false));
+        const bool editing_default = reticle_editing_default();
+        const std::string label = "Crosshair color override (" + reticle_edit_target_label() + ")";
+        handle_hex_color_console_command(color_opt, label, editing_default ? "reticle_color" : nullptr,
+                                         reticle_edit_color(false));
 
         if (reticle_edit_color(false)) {
             rf::console::print("Color override is {}being applied to custom reticles. Use ui_colorize_custom_reticles to change this behavior.", g_alpine_game_config.colorize_custom_reticles ? "" : "NOT ");
         }
     },
-    "Set reticle color override.",
+    "Set crosshair color override.",
     "ui_color_reticle <RRGGBB|RRGGBBAA|clear>",
 };
 
 ConsoleCommand2 reticle_locked_color_cmd{
     "ui_color_reticle_locked",
     [](std::optional<std::string> color_opt) {
-        handle_hex_color_console_command(
-            color_opt,
-            "Locked reticle color override (" + reticle_edit_target_label() + ")",
-            reticle_editing_default() ? "reticle_locked_color" : nullptr,
-            reticle_edit_color(true));
+        const bool editing_default = reticle_editing_default();
+        const std::string label = "Locked crosshair color override (" + reticle_edit_target_label() + ")";
+        handle_hex_color_console_command(color_opt, label, editing_default ? "reticle_locked_color" : nullptr,
+                                         reticle_edit_color(true));
 
         if (reticle_edit_color(true)) {
             rf::console::print("Color override is {}being applied to custom reticles. Use ui_colorize_custom_reticles to change this behavior.", g_alpine_game_config.colorize_custom_reticles ? "" : "NOT ");
         }
     },
-    "Set locked reticle color override (SP only).",
+    "Set locked crosshair color override (SP only).",
     "ui_color_reticle_locked <RRGGBB|RRGGBBAA|clear>",
 };
 
@@ -325,11 +323,12 @@ static void handle_required_color_command(
 ConsoleCommand2 reticle_outline_color_cmd{
     "ui_color_reticle_outline",
     [](std::optional<std::string> color_opt) {
-        handle_required_color_command(color_opt, "Vector reticle outline color (" + reticle_edit_target_label() + ")",
-                                      nullptr, reticle_edit_target().outline_color, ReticleConfig::default_outline_color);
+        uint32_t& outline_color = reticle_edit_target().outline_color;
+        const std::string label = "Crosshair outline color (" + reticle_edit_target_label() + ")";
+        handle_required_color_command(color_opt, label, nullptr, outline_color, ReticleConfig::default_outline_color);
     },
-    "Set vector reticle outline color (clear resets to black).",
-    "ui_color_reticle_outline <RRGGBB|RRGGBBAA|clear>",
+    "Set the crosshair outline color (clear resets to black).",
+    "ui_color_reticle_outline [RRGGBB|RRGGBBAA|clear]",
 };
 
 ConsoleCommand2 r_outlines_color_cmd{

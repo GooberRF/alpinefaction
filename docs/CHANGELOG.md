@@ -4,18 +4,15 @@
 Version 1.5.1 (Trillium): Not yet released
 --------------------------------
 ### Major features
-
-### Minor features, changes, and enhancements
 [@nickalreadyinuse](https://github.com/nickalreadyinuse)
 - Add custom vector crosshairs, built from any mix of dot, cross, square, circle and triangle shapes
-  - Adjust each shape's size, thickness, gap, rotation, colors and outline in the options menu's crosshair editor
+  - Adjust each shape's size, thickness, gap, rotation, colors and outline in the `Custom crosshairs` editor
   - Give individual weapons their own crosshair, or keep the stock weapon bitmaps
-  - Crosshair edges are anti-aliased
-  - Share crosshairs as short codes (COPY CODE / PASTE CODE in the editor, `ui_reticle_code` / `ui_reticle_load`)
-  - Save up to 128 named crosshairs in the editor or with `ui_reticle_save`, `ui_reticle_load` and `ui_reticle_delete`
-  - Add `ui_reticle_*` console commands to set crosshair options, and `ui_reticle_weapon`, `ui_reticle_weapon_reset` and `ui_reticle_weapon_copy` to manage per-weapon crosshairs
-- Mouse wheel over a menu slider adjusts its value
+  - Share crosshairs as codes (`COPY CODE` / `PASTE CODE` in the `Custom crosshairs` editor, `ui_reticle_code` / `ui_reticle_load`)
+  - Save named crosshairs in the `Custom crosshairs` editor or with `ui_reticle_save`
+  - Add `ui_reticle_*` and `ui_color_reticle_outline` console commands to edit crosshairs
 
+### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
 - Show terrain textures at full resolution in the level editor, as the game draws them (Direct3D 11 renderer only)
 - Add a `nameplate` HUD element (`cl_hudelement nameplate` and the spectate HUD elements menu) to hide the spectate nameplate and the compact demo playback bar
@@ -66,6 +63,9 @@ Version 1.5.1 (Trillium): Not yet released
 - Show the `Burning glow` option in multiplayer, where it controls the light from burning vehicles (Direct3D 11 renderer only)
 - Add `Objective countdown size` option (`ui_scale_objective_countdown` console command) to size objective countdowns separately from damage numbers
 - Show `Host Game` options and mutators for the selected game type even when no map of that type is in the rotation yet
+
+[@nickalreadyinuse](https://github.com/nickalreadyinuse)
+- Make the mouse wheel adjust menu sliders
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

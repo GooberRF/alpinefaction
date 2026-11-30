@@ -183,7 +183,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_wh_cartstatus` | | Toggles the Payload cart's status text over its medallion, such as its pushers or countdown. The Payload panel of the HUD always shows the cart's state. Default: on. |
 | `cl_wh_cpmedallions` | | Toggles spinning medallions with a capture progress ring for control points, instead of sprites. Default: on. |
 | `cl_wh_cpoverdraw` | | Toggles drawing control point world HUD sprites or medallions and the Payload cart medallion on top of everything. Default: on. |
-| `cl_wh_cproletext` | | Toggles the Attack/Defend text over control point medallions in Revolution and Escalation. Default: on. |
+| `cl_wh_cproletext` | | Toggles the Attack/Defend text over control point medallions in Revolt and Escalation. Default: on. |
 | `cl_wh_ctf` | | Toggles world HUD indicators for CTF flags. Default: on. |
 | `cl_wh_flagoverdraw` | | Toggles drawing CTF flag world HUD sprites on top of everything. Default: on. |
 | `cl_wh_hitnumbers` | | Toggles damage numbers when you hit players in multiplayer, if the Alpine Faction server enables them. Default: on. |
@@ -212,6 +212,28 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `ui_minisb_dm` | | Toggles the mini scoreboard in Deathmatch. Default: on. |
 | `ui_playernames` | | Toggles names of targeted players. Default: on. |
 | `ui_realarmor` | | Toggles showing armor as real values (1:1 with effective health) instead of classic (2:1). Default: off. |
+| `ui_reticle_circle_size` | `[px]` | Sets the crosshair circle radius (1-200). Default: 10. |
+| `ui_reticle_circle_thickness` | `[px]` | Sets the crosshair circle line thickness (1-20). Default: 1. |
+| `ui_reticle_code` | | Prints the share code of the crosshair selected with `ui_reticle_weapon` and copies it to the clipboard. |
+| `ui_reticle_cross_gap` | `[px]` | Sets the crosshair cross center gap (0-100). Default: 3. |
+| `ui_reticle_cross_length` | `[px]` | Sets the crosshair cross arm length (1-100). Default: 8. |
+| `ui_reticle_cross_thickness` | `[px]` | Sets the crosshair cross thickness (1-20). Default: 1. |
+| `ui_reticle_delete` | `<name>` | Deletes a saved crosshair. Names match ignoring case. |
+| `ui_reticle_dot_size` | `[px]` | Sets the crosshair dot size (1-100). Default: 3. |
+| `ui_reticle_load` | `[code\|saved name]` | Loads a crosshair share code or saved crosshair (names match ignoring case) into the crosshair selected with `ui_reticle_weapon`. No argument lists saved crosshairs. |
+| `ui_reticle_outline` | `[px]` | Sets the crosshair outline thickness (0-10, 0 disables). Default: 1. |
+| `ui_reticle_outline_shapes` | `[default\|all\|none\|dot\|cross\|square\|circle\|triangle\|a+b+c]` | Selects which crosshair shapes get the outline. Default: all. |
+| `ui_reticle_save` | `<name>` | Saves the crosshair selected with `ui_reticle_weapon` under a name of up to 32 letters, digits, spaces, `-`, `_` or `.` (up to 128 saved crosshairs). Replaces a saved crosshair of that name, ignoring case. |
+| `ui_reticle_square_angle` | `[degrees]` | Sets the crosshair square rotation, clockwise (wraps at 360). Default: 0. |
+| `ui_reticle_square_size` | `[px]` | Sets the crosshair square half-width (1-200). Default: 10. |
+| `ui_reticle_square_thickness` | `[px]` | Sets the crosshair square line thickness (1-20). Default: 1. |
+| `ui_reticle_style` | `[default\|all\|dot\|cross\|square\|circle\|triangle\|a+b+c]` | Selects the crosshair shapes: `default` (stock weapon bitmap) or any `+`-joined mix of vector shapes. Default: `default`. |
+| `ui_reticle_triangle_angle` | `[degrees]` | Sets the crosshair triangle rotation, clockwise (0 = tip up, wraps at 360). Default: 0. |
+| `ui_reticle_triangle_size` | `[px]` | Sets the crosshair triangle size, center to tip (1-200). Default: 12. |
+| `ui_reticle_triangle_thickness` | `[px]` | Sets the crosshair triangle line thickness (1-20). Default: 1. |
+| `ui_reticle_weapon` | `[default\|current\|weapon name]` | Selects which crosshair the `ui_reticle_*` and `ui_color_reticle*` commands edit: the default, the held weapon, or a weapon class name. Creates the per-weapon crosshair if missing. No argument lists per-weapon crosshairs. |
+| `ui_reticle_weapon_copy` | `<from> <to>` | Copies a crosshair. `from` and `to` are `default`, `current` (held weapon), or a weapon class name. Copying to a weapon creates its per-weapon crosshair. |
+| `ui_reticle_weapon_reset` | `[current\|weapon name]` | Removes a per-weapon crosshair (the selected weapon, or the named one) so that weapon uses the default crosshair. Also takes the name of a weapon that no longer exists. |
 | `ui_runtimer` | | Toggles the RUN game type timer. Default: on. |
 | `ui_scoreboard_cursor` | | Toggles the scoreboard cursor, used to hover over players and scroll the player list. Default: on. |
 | `ui_scoreboard_cursor_hint` | | Toggles the scoreboard cursor hint text. Default: on. |
@@ -241,35 +263,13 @@ Colors are hex `RRGGBB` or `RRGGBBAA`, or comma-separated `R,G,B[,A]` values in 
 | `ui_color_multi_timer` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the multiplayer timer color override. Ignored if a client-side mod sets it. |
 | `ui_color_precision_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Precision Rifle scope color override. Ignored if a client-side mod sets it. |
 | `ui_color_rail_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Rail Driver scope color override. Ignored if a client-side mod sets it. |
-| `ui_color_reticle` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the reticle color override for the crosshair selected with `ui_reticle_weapon`. |
-| `ui_color_reticle_locked` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the locked reticle color override (single player) for the crosshair selected with `ui_reticle_weapon`. |
-| `ui_color_reticle_outline` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the vector crosshair outline color for the crosshair selected with `ui_reticle_weapon`. Default: black. |
+| `ui_color_reticle` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the crosshair color override for the crosshair selected with `ui_reticle_weapon`. |
+| `ui_color_reticle_locked` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the locked crosshair color override (single player) for the crosshair selected with `ui_reticle_weapon`. |
+| `ui_color_reticle_outline` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the crosshair outline color for the crosshair selected with `ui_reticle_weapon`. Default: black. |
 | `ui_color_sniper_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Sniper Rifle scope color override. Ignored if a client-side mod sets it. |
 | `ui_color_team_label` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the teammate world label color override. |
 | `ui_color_thermal` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the thermal (IR) entity color override for the Rail Driver scanner. D3D11 only. |
 | `ui_colorize_custom_reticles` | | Toggles applying reticle color overrides to custom reticles (looks wrong on non-greyscale reticle textures). Default: off. |
-| `ui_reticle_circle_size` | `[px]` | Sets the vector crosshair circle radius (1-200). Default: 10. |
-| `ui_reticle_circle_thickness` | `[px]` | Sets the vector crosshair circle line thickness (1-20). Default: 1. |
-| `ui_reticle_code` | | Prints the share code of the crosshair selected with `ui_reticle_weapon` and copies it to the clipboard. |
-| `ui_reticle_cross_gap` | `[px]` | Sets the vector crosshair cross center gap (0-100). Default: 3. |
-| `ui_reticle_cross_length` | `[px]` | Sets the vector crosshair cross arm length (1-100). Default: 8. |
-| `ui_reticle_cross_thickness` | `[px]` | Sets the vector crosshair cross thickness (1-20). Default: 1. |
-| `ui_reticle_delete` | `<name>` | Deletes a saved crosshair. |
-| `ui_reticle_dot_size` | `[px]` | Sets the vector crosshair dot size (1-100). Default: 3. |
-| `ui_reticle_load` | `[code\|saved name]` | Loads a crosshair share code or saved crosshair into the crosshair selected with `ui_reticle_weapon`. No argument lists saved crosshairs. |
-| `ui_reticle_outline` | `[px]` | Sets the vector crosshair outline thickness (0-10, 0 disables). Default: 1. |
-| `ui_reticle_outline_shapes` | `<all\|none\|dot\|cross\|square\|circle\|triangle\|a+b+c>` | Selects which vector crosshair shapes get the outline. Default: all. |
-| `ui_reticle_save` | `<name>` | Saves the crosshair selected with `ui_reticle_weapon` under a name (up to 128 saved crosshairs), replacing one of that name. |
-| `ui_reticle_square_angle` | `[degrees]` | Sets the vector crosshair square rotation, clockwise. Default: 0. |
-| `ui_reticle_square_size` | `[px]` | Sets the vector crosshair square half-width (1-200). Default: 10. |
-| `ui_reticle_square_thickness` | `[px]` | Sets the vector crosshair square line thickness (1-20). Default: 1. |
-| `ui_reticle_style` | `<default\|dot\|cross\|square\|circle\|triangle\|a+b+c>` | Selects the crosshair shapes: `default` (stock weapon bitmap) or any `+`-joined mix of vector shapes. Default: `default`. |
-| `ui_reticle_triangle_angle` | `[degrees]` | Sets the vector crosshair triangle rotation, clockwise (0 = tip up). Default: 0. |
-| `ui_reticle_triangle_size` | `[px]` | Sets the vector crosshair triangle size, center to tip (1-200). Default: 12. |
-| `ui_reticle_triangle_thickness` | `[px]` | Sets the vector crosshair triangle line thickness (1-20). Default: 1. |
-| `ui_reticle_weapon` | `[default\|current\|weapon name]` | Selects which crosshair the `ui_reticle_*` and `ui_color_reticle*` commands edit: the default, the held weapon, or a weapon class name. Creates the per-weapon crosshair if missing. No argument lists per-weapon crosshairs. |
-| `ui_reticle_weapon_copy` | `<from> <to>` | Copies a crosshair. `from` and `to` are `default`, `current` (held weapon), or a weapon class name. Copying to a weapon creates its per-weapon crosshair. |
-| `ui_reticle_weapon_reset` | `[current\|weapon name]` | Removes a per-weapon crosshair (the selected weapon, or the named one) so that weapon uses the default crosshair. |
 | `ui_scale_damage_notify` | `[scale\|clear]` | Scales damage notification text (0.5-3). Default: 1.0. |
 | `ui_scale_objective_countdown` | `[scale\|clear]` | Scales objective countdown text, such as a dropped bag's return timer (0.5-3). Default: 1.0. |
 | `ui_scale_ping_label` | `[scale\|clear]` | Scales location ping label text (0.5-3). Default: 1.0. |

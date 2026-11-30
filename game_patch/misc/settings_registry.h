@@ -31,7 +31,6 @@ enum class SettingWidget
     Text,
     Keybind,
     ListReorder,
-    Action,
     Label,
 };
 
@@ -190,7 +189,8 @@ struct AccFnString
     std::string (*get)(rf::Player*);
     void (*set)(rf::Player*, const std::string&) = nullptr;
 };
-// Colour held outside AlpineGameSettings' top level. nullopt is "unset" (a stored nullopt reads back as "default").
+// Color held outside AlpineGameSettings' top level. An optional color's get returns nullopt while unset (it reads back
+// as "default"); a required color's get always has a value.
 struct AccFnOptColor
 {
     std::optional<uint32_t> (*get)(rf::Player*);
@@ -255,6 +255,9 @@ struct SettingRow
     // A sub-option of the row above it: the menu nests it under that row and lists it only while this is true.
     bool (*sub_option_shown)() = nullptr;
 };
+
+// Weapon type the options menu's crosshair editor edits, -1 = the default crosshair.
+extern int g_reticle_menu_slot;
 
 // Table access
 std::span<const SettingRow> settings_registry_all();
