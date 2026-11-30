@@ -224,7 +224,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `ui_reticle_outline` | `[px]` | Sets the crosshair outline thickness (0-10, 0 disables). Default: 1. |
 | `ui_reticle_outline_shapes` | `[default\|all\|none\|dot\|cross\|square\|circle\|triangle\|a+b+c]` | Selects which crosshair shapes get the outline. Default: `all`. |
 | `ui_reticle_save` | `<name>` | Saves the crosshair selected with `ui_reticle_weapon` under a name of up to 32 letters, digits, spaces, `-`, `_` or `.`, not starting or ending with a space (up to 128 saved crosshairs). Replaces a saved crosshair of that name, ignoring case. |
-| `ui_reticle_show` | `[current\|weapon name] [on\|off\|default]` | Sets whether a weapon shows a crosshair: the named one, the held one (`current`), or else the one selected with `ui_reticle_weapon`. `default` shows one if the stock game gives that weapon a crosshair. No state prints the setting. Does not give the weapon its own crosshair. |
+| `ui_reticle_show` | `[current\|weapon name] [on\|off\|default]` | Sets whether a weapon shows a crosshair: the named one, the one in use (`current`, which includes a vehicle's or turret's), or else the one selected with `ui_reticle_weapon`. `default` shows one if the stock game gives that weapon a crosshair. No state prints the setting. Does not give the weapon its own crosshair. |
 | `ui_reticle_square_angle` | `[degrees]` | Sets the crosshair square rotation, clockwise (wraps at 360). Default: 0. |
 | `ui_reticle_square_size` | `[px]` | Sets the crosshair square half-width (1-200). Default: 10. |
 | `ui_reticle_square_thickness` | `[px]` | Sets the crosshair square line thickness (1-20). Default: 1. |
@@ -232,8 +232,8 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `ui_reticle_triangle_angle` | `[degrees]` | Sets the crosshair triangle rotation, clockwise (0 = tip up, wraps at 360). Default: 0. |
 | `ui_reticle_triangle_size` | `[px]` | Sets the crosshair triangle size, center to tip (1-200). Default: 12. |
 | `ui_reticle_triangle_thickness` | `[px]` | Sets the crosshair triangle line thickness (1-20). Default: 1. |
-| `ui_reticle_weapon` | `[default\|current\|weapon name]` | Selects which crosshair the `ui_reticle_*` and `ui_color_reticle*` commands edit: the default, the held weapon, or a weapon class name. Creates the per-weapon crosshair if missing. No argument lists per-weapon crosshairs. |
-| `ui_reticle_weapon_copy` | `<from> <to>` | Copies a crosshair. `from` and `to` are `default`, `current` (held weapon), or a weapon class name. Copying to a weapon creates its per-weapon crosshair. |
+| `ui_reticle_weapon` | `[default\|current\|weapon name]` | Selects which crosshair the `ui_reticle_*` and `ui_color_reticle*` commands edit: the default, the weapon in use (`current`, which includes a vehicle's or turret's), or a weapon class name. Creates the per-weapon crosshair if missing. No argument lists per-weapon crosshairs. |
+| `ui_reticle_weapon_copy` | `<from> <to>` | Copies a crosshair. `from` and `to` are `default`, `current` (the weapon in use), or a weapon class name. Copying to a weapon creates its per-weapon crosshair. |
 | `ui_reticle_weapon_reset` | `[current\|weapon name]` | Removes a per-weapon crosshair (the selected weapon, or the named one) so that weapon uses the default crosshair. Also takes the name of a weapon that no longer exists. |
 | `ui_runtimer` | | Toggles the RUN game type timer. Default: on. |
 | `ui_scoreboard_cursor` | | Toggles the scoreboard cursor, used to hover over players and scroll the player list. Default: on. |

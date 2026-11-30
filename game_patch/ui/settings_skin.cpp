@@ -2104,6 +2104,17 @@ SkinListRow skin_list_row(UiContext& ctx, const UiRect& r, bool selected, UiId i
     return row;
 }
 
+void skin_list_heading(UiContext& ctx, const UiRect& r, const char* text, int font)
+{
+    if (!ctx.draw) {
+        return;
+    }
+    const UiRect d = ui_draw_rect(ctx, r);
+    const int x = d.x + skin_px(ctx, 10.0f);
+    rf::gr::set_color(skin::txt_hint);
+    rf::gr::string(x, d.y + (d.h - font_h(font)) / 2, ui_fit_end(text, d.x + d.w - x, font).c_str(), font);
+}
+
 int skin_list_row_h(const UiContext& ctx, int font)
 {
     return std::max(skin_px(ctx, skin::list_row_h), font_h(font) + skin_px(ctx, 10.0f));
@@ -2146,7 +2157,7 @@ void skin_scroll_list(UiContext& ctx, const UiRect& well, const SkinScrollList& 
             focus_rect = row.rect;
         }
         row.in_view = row.rect.y + row.rect.h >= view.y && row.rect.y <= view.y + view.h;
-        if (!row.in_view) {
+        if (!row.in_view && !(list.heading && list.heading(i))) {
             row.offscreen_activated = ui_offscreen_activatable(ctx, row.id);
         }
         build_row(row);

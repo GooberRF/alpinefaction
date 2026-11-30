@@ -3087,13 +3087,48 @@ float g_reticle_rows_scroll = 0.0f;
 UiId g_reticle_list_scrolled_to = 0;
 UiId g_reticle_rows_scrolled_to = 0;
 
+// Weapons the list offers besides the player weapons, by class, with labels of our own since the stock table gives
+// them no display name: one listed after the `after` class's row, the rest (each vehicle's or turret's primary, which
+// is its crosshair weapon) under a Vehicles heading at the bottom, in order. A class the weapon table lacks is left
+// out.
+struct ReticleExtraWeapon
+{
+    const char* weapon_class;
+    const char* label;
+    const char* after = nullptr;
+};
+
+constexpr ReticleExtraWeapon reticle_extra_weapons[] = {
+    {"Machine Pistol Special", "Submachine Gun Alt", "Machine Pistol"},
+    {"Jeep Gun", "Jeep Gun"},
+    {"APC Minigun", "APC"},
+    {"Torpedo", "Submarine"},
+    {"Vauss", "Stationary Turret"},
+};
+
+const ReticleExtraWeapon* reticle_extra_weapon(int slot)
+{
+    if (slot < 0 || slot >= rf::num_weapon_types || weapon_pref_visible(slot)) {
+        return nullptr;
+    }
+    for (const ReticleExtraWeapon& extra : reticle_extra_weapons) {
+        if (rf::weapon_lookup_type(extra.weapon_class) == slot) {
+            return &extra;
+        }
+    }
+    return nullptr;
+}
+
 bool reticle_slot_valid(int slot)
 {
-    return weapon_pref_visible(slot) && !rf::weapon_types[slot].name.empty();
+    return (weapon_pref_visible(slot) || reticle_extra_weapon(slot)) && !rf::weapon_types[slot].name.empty();
 }
 
 const char* reticle_slot_label(int slot)
 {
+    if (const ReticleExtraWeapon* extra = reticle_extra_weapon(slot)) {
+        return extra->label;
+    }
     const rf::WeaponInfo& info = rf::weapon_types[slot];
     return info.display_name.empty() ? info.name.c_str() : info.display_name.c_str();
 }
@@ -3142,11 +3177,32 @@ void reticle_paste(UiContext& ctx)
 void build_reticle_weapons(UiContext& ctx, const UiRect& well, const Fonts& fonts)
 {
     const auto s = [&](float v) { return skin_px(ctx, v); };
+    // -1 is All weapons, reticle_list_heading the Vehicles heading.
+    constexpr int reticle_list_heading = -2;
     std::vector<int> slots{-1};
+    std::vector<int> vehicle_slots;
     for (int i = 0; i < rf::num_weapon_types; ++i) {
-        if (reticle_slot_valid(i)) {
+        if (weapon_pref_visible(i) && !rf::weapon_types[i].name.empty()) {
             slots.push_back(i);
         }
+    }
+    for (const ReticleExtraWeapon& extra : reticle_extra_weapons) {
+        // A class a player weapon already lists stays in its place among them.
+        const int slot = rf::weapon_lookup_type(extra.weapon_class);
+        if (slot < 0 || weapon_pref_visible(slot) || rf::weapon_types[slot].name.empty()) {
+            continue;
+        }
+        if (!extra.after) {
+            vehicle_slots.push_back(slot);
+            continue;
+        }
+        const int after_slot = rf::weapon_lookup_type(extra.after);
+        const auto after = after_slot >= 0 ? std::ranges::find(slots, after_slot) : slots.end();
+        slots.insert(after == slots.end() ? after : after + 1, slot);
+    }
+    if (!vehicle_slots.empty()) {
+        slots.push_back(reticle_list_heading);
+        slots.insert(slots.end(), vehicle_slots.begin(), vehicle_slots.end());
     }
     const SkinScrollList list{
         .count = static_cast<int>(slots.size()),
@@ -3154,11 +3210,18 @@ void build_reticle_weapons(UiContext& ctx, const UiRect& well, const Fonts& font
         .id_name = "reticle_list",
         .row_id_name = "reticle_weapon",
         .font = fonts.body,
+        .heading = [&](int index) { return slots[index] == reticle_list_heading; },
     };
     std::optional<int> picked;
     skin_scroll_list(ctx, well, list, g_reticle_list_scroll, g_reticle_list_scrolled_to,
                      [&](const SkinScrollListRow& row) {
         const int slot = slots[row.index];
+        if (slot == reticle_list_heading) {
+            if (row.in_view) {
+                skin_list_heading(ctx, row.rect, "VEHICLES", fonts.caption_bold);
+            }
+            return;
+        }
         if (!row.in_view) {
             if (row.offscreen_activated) {
                 picked = slot;

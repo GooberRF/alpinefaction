@@ -550,6 +550,28 @@ CodeInjection render_reticle_no_bitmap_injection{
     },
 };
 
+// After the stock vehicle check (AL = entity_is_apc(host), ESI = host), reached in a vehicle by all but the jeep
+// gunner: stock shows no crosshair outside the APC. A weapon with no stock bitmap that Show crosshair was turned on
+// for, and that has a vector style, passes it here, so the remaining checks apply and the no-bitmap injection above
+// draws it. Without a stored Show override nothing changes.
+CodeInjection render_reticle_vehicle_check_injection{
+    0x0043A395,
+    [](auto& regs) {
+        if (regs.eax.value & 0xFF) {
+            return;
+        }
+        // What player_get_current_weapon, next after the check, returns in a vehicle.
+        const rf::Entity* host = regs.esi;
+        const int slot = host->ai.current_primary_weapon;
+        const auto& shown = g_alpine_game_config.weapon_reticle_show;
+        const auto it = shown.find(reticle_weapon_name(slot));
+        if (it != shown.end() && it->second && !reticle_has_bitmap(slot)
+            && g_alpine_game_config.reticle_for_slot(slot).style) {
+            regs.eax = 1;
+        }
+    },
+};
+
 void hud_draw_reticle_preview(int weapon_slot, bool locked, int cx, int cy)
 {
     if (!reticle_shown_for_slot(weapon_slot)) {
@@ -895,13 +917,13 @@ static void handle_reticle_int_cmd(std::optional<int> value, const ReticleIntFie
                        reticle_edit_target_label());
 }
 
-// "current" is the viewed player's held weapon: the spectated player's in first person spectate.
+// "current" is the weapon whose crosshair is on screen: the viewed player's (the spectated one's in first person
+// spectate), or his vehicle's or turret's, from player_get_current_weapon as the stock crosshair and ammo HUD read it.
 static int reticle_resolve_weapon(const std::string& s)
 {
     if (string_to_lower(s) == "current") {
         rf::Player* pp = multi_spectate_is_first_person() ? multi_spectate_get_target_player() : rf::local_player;
-        rf::Entity* entity = pp ? rf::entity_from_handle(pp->entity_handle) : nullptr;
-        return entity ? entity->ai.current_primary_weapon : -1;
+        return pp ? rf::player_get_current_weapon(pp) : -1;
     }
     return rf::weapon_lookup_type(s.c_str());
 }
@@ -1009,7 +1031,7 @@ ConsoleCommand2 reticle_weapon_cmd{
         }
         rf::console::print("Crosshair commands now edit: {}", reticle_edit_target_label());
     },
-    "Select which crosshair the ui_reticle_* and ui_color_reticle* commands edit: default, current (held weapon), or "
+    "Select which crosshair the ui_reticle_* and ui_color_reticle* commands edit: default, current (weapon in use), or "
     "a weapon class name. Creates the per-weapon crosshair if missing. No argument lists per-weapon crosshairs.",
     "ui_reticle_weapon [default|current|<weapon name>]",
 };
@@ -1127,7 +1149,7 @@ ConsoleCommand2 reticle_weapon_copy_cmd{
         rf::console::print("Copied the crosshair from {} to {}.", from_name.empty() ? "default" : from_name,
                            to_name.empty() ? "default" : to_name);
     },
-    "Copy a crosshair: from/to are default, current (held weapon), or a weapon class name. Copying to a weapon "
+    "Copy a crosshair: from/to are default, current (weapon in use), or a weapon class name. Copying to a weapon "
     "creates its per-weapon crosshair.",
     "ui_reticle_weapon_copy <from> <to>",
 };
@@ -1237,6 +1259,7 @@ void hud_weapons_apply_patches()
     render_reticle_locked_set_color_hook.install();
     render_reticle_check_custom_injection.install();
     render_reticle_no_bitmap_injection.install();
+    render_reticle_vehicle_check_injection.install();
 
     reticle_style_cmd.register_cmd();
     reticle_outline_shapes_cmd.register_cmd();
