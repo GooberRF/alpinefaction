@@ -13,8 +13,16 @@
 title = "Alpine Faction"
 
 [[section]]
-heading = "Project Team"
-names = ['Chris "Goober" Parsons', "natalie", "nick"]
+heading = "Project Lead"
+names = ['Chris "Goober" Parsons']
+
+[[section]]
+heading = "Core Contributors"
+names = [
+    "nick",
+    "natalie",
+    "is-this-c",
+]
 
 [[section]]
 heading = "Community"
@@ -24,9 +32,8 @@ names = ["factionfiles.com", "discord.gg/factionfiles"]
 title = "Additional Contributors"
 
 [[section]]
-heading = "Code"
+heading = "Additional Code"
 names = [
-    "is-this-c",
     "AL2009man",
     "jyh9521",
     "Mystyle",
@@ -39,12 +46,13 @@ heading = "Assets"
 roles = [
     ["HeyItsDuke", "Big HUD rocket lock-on reticle"],
     ["Intharth", "Team color vehicle textures"],
+    ["natalie", "Hit sound"],
     ["Vel", "Alpine powerup meshes"],
 ]
 
 [[section]]
 heading = 'Level Evaluation for "power of 2" texture fix'
-names = ["HeyItsDuke", "Hiro"]
+names = ["HeyItsDuke", "Hiro", "natalie"]
 
 [[section]]
 heading = "Beta Testing"
@@ -61,6 +69,8 @@ names = [
     "is-this-c",
     "liq",
     "MysticaL-AceR",
+    "natalie",
+    "nick",
     "OK",
     "space9h0st",
     "Vel",

@@ -38,6 +38,9 @@ bool mesh_v3c_action_finished(EditorVMesh* vmesh);
 // Stock v3d/v3m/v3c parser overflow hardening
 void apply_mesh_parser_hardening();
 
+// Animation preview pose fixes
+void ApplyMeshAnimationPatches();
+
 // Rendering (called from alpine_obj.cpp render hook)
 void mesh_render(CDedLevel* level);
 

@@ -2621,6 +2621,9 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     // mesh opened/imported in the editor can't heap-overflow it (mirrors game_patch guards)
     apply_mesh_parser_hardening();
 
+    // Keep bones a previewed animation leaves at zero weight from collapsing onto their parents
+    ApplyMeshAnimationPatches();
+
     // Increase face limit in g_boolean_find_all_pairs
     static void *found_faces_a[0x10000];
     static void *found_faces_b[0x10000];

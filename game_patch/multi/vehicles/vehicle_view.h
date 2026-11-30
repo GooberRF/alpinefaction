@@ -25,6 +25,10 @@ VehicleFpShotStart vehicle_fp_own_shot_start(rf::Entity* hull, rf::Entity* shoot
 // other hull or a mesh without the prop.
 bool vehicle_apc_minigun_muzzle_pos(rf::Entity* hull, rf::Vector3* out_pos);
 
+// A sound at pos on hull, slid along the hull's rvec level with the eye of this machine's first-person viewer
+// when he rides it, so its own sounds are not panned to one side; pos unchanged for anyone else or any other view.
+rf::Vector3 vehicle_cabin_sound_pos(rf::Entity* hull, const rf::Vector3& pos);
+
 // The memoized prop indices must not outlive the level's meshes.
 void vehicle_view_level_init();
 

@@ -2,6 +2,7 @@
 #include <memory>
 #include <cstring>
 #include <patch_common/FunHook.h>
+#include <patch_common/CallHook.h>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/AsmWriter.h>
 #include <common/utils/string-utils.h>
@@ -291,6 +292,16 @@ static FunHook<bool __fastcall(rf::Skeleton*)> skeleton_has_morph_vertices_hook{
     },
 };
 
+// A state clip is the base layer, so a bone it leaves at weight 0 is driven by nothing and collapses
+// onto its parent. In the stock game, this affects the female, merc, and civilian swimming animations.
+static CallHook<float __fastcall(rf::Skeleton*, int, int, int, bool)> state_bone_weight_floor_hook{
+    0x0051B6EE,
+    [](rf::Skeleton* sp, int edx, int bone, int time, bool is_state) FASTCALL_LAMBDA -> float {
+        const float weight = state_bone_weight_floor_hook.call_target(sp, edx, bone, time, is_state);
+        return weight > 0.0f ? weight : 2.0f;
+    },
+};
+
 static_assert(offsetof(rf::Character, character_meshes) + offsetof(rf::CharacterMesh, mesh) == 0x1A50);
 
 static std::string_view character_name(const rf::Character* cp)
@@ -425,6 +436,7 @@ void character_apply_patch()
     character_delete_character_injection.install();
     character_level_init_hook.install();
     skeleton_has_morph_vertices_hook.install();
+    state_bone_weight_floor_hook.install();
     character_prop_transform_null_mesh_injection.install();
     character_prop_lookup_null_mesh_injection.install();
     character_collide_null_mesh_injection.install();
