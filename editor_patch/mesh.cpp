@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <xlog/xlog.h>
 #include <patch_common/MemUtils.h>
+#include <patch_common/CallHook.h>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/FunHook.h>
 #include "alpine_spinner.h"
@@ -96,6 +97,16 @@ bool mesh_v3c_action_finished(EditorVMesh* vmesh)
     }
     return static_cast<const EditorCharacterInstance*>(vmesh->instance)->action_held != 0;
 }
+
+// The editor plays one clip alone, so a bone the clip leaves at weight 0 has nothing to fall back on
+// and collapses onto its parent.
+static CallHook<float __fastcall(EditorAnimSkeleton*, int, int, int, bool)> preview_bone_weight_floor_hook{
+    0x004DB5DA,
+    [](EditorAnimSkeleton* sp, int edx, int bone, int time, bool is_state) FASTCALL_LAMBDA -> float {
+        const float weight = preview_bone_weight_floor_hook.call_target(sp, edx, bone, time, is_state);
+        return weight > 0.0f ? weight : 2.0f;
+    },
+};
 
 EditorVMesh* mesh_load_vmesh_file(const char* filename)
 {
@@ -2057,5 +2068,10 @@ void apply_mesh_parser_hardening()
     red_vif_chunk_reader_hook.install();
     red_vif_chunk_tex_count_overflow_fix.install();
     red_vfx_ribbon_vertex_count_overflow_fix.install();
+}
+
+void ApplyMeshAnimationPatches()
+{
+    preview_bone_weight_floor_hook.install();
 }
 
