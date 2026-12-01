@@ -1,10 +1,8 @@
 ⚙️⛏ Alpine Faction Changelog ⛏⚙️
 ===================================
 
-Version 1.5.1 (Trillium): Not yet released
+Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
-### Major features
-
 ### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
 - Show terrain textures at full resolution in the level editor, as the game draws them (Direct3D 11 renderer only)
@@ -60,6 +58,7 @@ Version 1.5.1 (Trillium): Not yet released
 - Mark cut-off player names on the scoreboard with `...` instead of `-`
 - Name the seat in vehicle enter prompts
 - Move the `Hide no-damage falls` and `Verbose timer` options behind the `Show advanced settings` option
+- Show winter seasonal effect for all of December instead of from December 11
 
 [@nickalreadyinuse](https://github.com/nickalreadyinuse)
 - Make the mouse wheel adjust menu sliders
