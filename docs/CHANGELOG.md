@@ -1,6 +1,14 @@
 ⚙️⛏ Alpine Faction Changelog ⛏⚙️
 ===================================
 
+Version 1.6.0 (TBD): Not yet released
+--------------------------------
+### Major features
+
+### Minor features, changes, and enhancements
+
+### Bug fixes
+
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
 ### Minor features, changes, and enhancements
