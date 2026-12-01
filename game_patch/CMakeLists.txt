@@ -523,6 +523,8 @@ set(SRCS
     ui/reference_data.cpp
     ui/reference_menu.h
     ui/reference_menu.cpp
+    ui/credits_menu.h
+    ui/credits_menu.cpp
     ui/menu_scene.h
     ui/menu_scene.cpp
     sound/ambience_region.cpp

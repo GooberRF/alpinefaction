@@ -43,6 +43,9 @@ constexpr std::chrono::milliseconds answer_timeout{5000};
 constexpr std::chrono::milliseconds lan_window{2000};
 constexpr std::chrono::seconds dns_timeout{4};
 constexpr std::chrono::seconds tracker_timeout{10};
+constexpr std::chrono::seconds get_servers_cooldown{5};
+// As multi_tracker_do_frame resends its list request.
+constexpr std::chrono::seconds tracker_resend_interval{5};
 constexpr std::chrono::seconds quiet_refresh_interval{5};
 constexpr std::chrono::seconds roster_interval{3};
 constexpr std::chrono::seconds roster_wait{2};
@@ -95,7 +98,11 @@ struct TrackerState
     // The engine's own tracker address when it has one for the host, else resolved once a session.
     std::string resolved_host;
     std::optional<rf::NetAddr> addr;
+    Clock::time_point requested{};
     Clock::time_point last_chunk{};
+    // The tracker acked this request or sent a chunk since it was sent.
+    bool answered = false;
+    std::optional<Clock::time_point> finished;
     uint32_t gen = 0;
     TrackerResult result = TrackerResult::none;
 };
@@ -124,6 +131,8 @@ Clock::time_point g_lan_sent{};
 std::optional<Clock::time_point> g_lan_until;
 TrackerState g_tracker;
 std::optional<ServerTab> g_pending_refresh;
+// The running batch or LAN query is server_browser_auto_refresh's.
+bool g_auto_query = false;
 // A close cut pings short, so the next open re-pings even with auto refresh off.
 bool g_pings_cut_off = false;
 
@@ -712,7 +721,9 @@ void finish_tracker(bool timed_out)
 {
     g_fetched = true;
     g_tracker.phase = TrackerPhase::idle;
-    g_tracker.result = timed_out ? TrackerResult::timed_out : TrackerResult::none;
+    g_tracker.finished = Clock::now();
+    g_tracker.result = timed_out ? (g_tracker.answered ? TrackerResult::timed_out : TrackerResult::no_answer)
+                                 : TrackerResult::none;
     // A list that stopped arriving may be partial: only a complete one drops servers.
     if (!timed_out) {
         for (size_t i = 0; i < g_entries.size(); ++i) {
@@ -727,10 +738,16 @@ void finish_tracker(bool timed_out)
 void handle_tracker(std::span<const uint8_t> datagram, Clock::time_point now)
 {
     const std::optional<TrackerPacket> pkt = parse_tracker_packet(datagram);
-    if (!pkt || g_tracker.phase != TrackerPhase::listing) {
+    if (!pkt) {
         return;
     }
+    const bool listing = g_tracker.phase == TrackerPhase::listing;
+    // Chunks and the end are acked in any phase, as stock does, so the tracker stops resending a late one.
     if (pkt->type == RF_TPT_SERVER_LIST) {
+        send_to(*g_tracker.addr, make_tracker_ack(pkt->seq));
+        if (!listing) {
+            return;
+        }
         for (const rf::NetAddr& addr : pkt->servers) {
             if (addr.ip_addr.inner == 0 || addr.port == 0) {
                 continue;
@@ -740,12 +757,19 @@ void handle_tracker(std::span<const uint8_t> datagram, Clock::time_point now)
                 g_states[index].tracker_gen = g_tracker.gen;
             }
         }
+        g_tracker.answered = true;
         g_tracker.last_chunk = now;
-        send_to(*g_tracker.addr, make_tracker_ack(pkt->seq));
     }
     else if (pkt->type == RF_TPT_SERVER_LIST_END) {
         send_to(*g_tracker.addr, make_tracker_ack(pkt->seq));
-        finish_tracker(false);
+        // Before an ack or a chunk, it ends an earlier request's list, and taking it as this one's would drop
+        // every server.
+        if (listing && g_tracker.answered) {
+            finish_tracker(false);
+        }
+    }
+    else if (pkt->type == RF_TPT_ACK && listing) {
+        g_tracker.answered = true;
     }
 }
 
@@ -821,6 +845,8 @@ void ask_tracker(Clock::time_point now)
 {
     send_to(*g_tracker.addr, make_tracker_list_request());
     g_tracker.phase = TrackerPhase::listing;
+    g_tracker.answered = false;
+    g_tracker.requested = now;
     g_tracker.last_chunk = now;
 }
 
@@ -829,6 +855,7 @@ void tracker_unreachable()
     xlog::warn("[ServerBrowser] Cannot resolve the tracker {}", g_tracker.host);
     g_fetched = true;
     g_tracker.phase = TrackerPhase::idle;
+    g_tracker.finished = Clock::now();
     g_tracker.result = TrackerResult::unreachable;
     start_batch(ServerTab::internet);
 }
@@ -854,9 +881,15 @@ void tracker_frame(Clock::time_point now)
             tracker_unreachable();
         }
     }
-    else if (g_tracker.phase == TrackerPhase::listing && now - g_tracker.last_chunk > tracker_timeout) {
-        xlog::warn("[ServerBrowser] The tracker's list timed out");
-        finish_tracker(true);
+    else if (g_tracker.phase == TrackerPhase::listing) {
+        if (now - g_tracker.last_chunk > tracker_timeout) {
+            xlog::warn("[ServerBrowser] The tracker's list timed out");
+            finish_tracker(true);
+        }
+        else if (!g_tracker.answered && now - g_tracker.requested >= tracker_resend_interval) {
+            send_to(*g_tracker.addr, make_tracker_list_request());
+            g_tracker.requested = now;
+        }
     }
 }
 
@@ -872,7 +905,17 @@ void reset_queries()
     g_in_flight = 0;
     g_lan_until.reset();
     g_pending_refresh.reset();
+    g_auto_query = false;
     g_tracker.phase = TrackerPhase::idle;
+}
+
+// A manual query replaces an automatic batch rather than running beside it. A LAN window runs out, as cutting it
+// would lose the answers still on their way.
+void drop_auto_query()
+{
+    if (std::exchange(g_auto_query, false)) {
+        g_batch = Batch{};
+    }
 }
 
 ConsoleCommand2 server_browser_details_cmd{
@@ -893,7 +936,7 @@ ConsoleCommand2 server_browser_auto_refresh_cmd{
         rf::console::print("Server browser auto refresh is {}",
                            g_alpine_game_config.server_browser_auto_refresh ? "enabled" : "disabled");
     },
-    "Re-query the server shown in the server browser, and re-ping the list when the browser opens",
+    "Re-ping the server browser's list on open and every 30 seconds, and re-query the server shown",
     "cl_server_browser_auto_refresh [bool]",
 };
 
@@ -959,6 +1002,9 @@ void server_browser_frame()
     }
     expire_pings(now);
     send_pings(now);
+    if (g_auto_query && !g_batch.active && !g_lan_until) {
+        g_auto_query = false;
+    }
     if (g_pending_refresh && !server_browser_busy()) {
         server_browser_refresh(*g_pending_refresh);
     }
@@ -968,9 +1014,10 @@ void server_browser_frame()
 
 void server_browser_get_servers()
 {
-    if (server_browser_busy() || g_socket == INVALID_SOCKET) {
+    if (!server_browser_can_get_servers()) {
         return;
     }
+    drop_auto_query();
     const Clock::time_point now = Clock::now();
     g_tracker.host = g_alpine_game_config.multiplayer_tracker;
     ++g_tracker.gen;
@@ -1004,6 +1051,13 @@ void server_browser_get_servers()
     g_tracker.phase = TrackerPhase::resolving;
 }
 
+bool server_browser_can_get_servers()
+{
+    // The cooldown also lets a late list from the last request drain before the next one is sent.
+    return g_socket != INVALID_SOCKET && !server_browser_busy()
+        && (!g_tracker.finished || Clock::now() - *g_tracker.finished >= get_servers_cooldown);
+}
+
 void server_browser_refresh(ServerTab tab)
 {
     if (g_socket == INVALID_SOCKET) {
@@ -1013,12 +1067,23 @@ void server_browser_refresh(ServerTab tab)
         g_pending_refresh = tab;
         return;
     }
+    drop_auto_query();
     if (tab == ServerTab::lan) {
         lan_query(Clock::now());
     }
     else {
         start_batch(tab);
     }
+}
+
+void server_browser_auto_refresh(ServerTab tab)
+{
+    if (g_socket == INVALID_SOCKET || server_browser_status().activity != ServerBrowserActivity::idle
+        || g_pending_refresh) {
+        return;
+    }
+    server_browser_refresh(tab);
+    g_auto_query = true;
 }
 
 void server_browser_refresh_quiet(const rf::NetAddr& addr)
@@ -1079,9 +1144,11 @@ ServerBrowserStatus server_browser_status()
     }
     else if (g_lan_until) {
         status.activity = ServerBrowserActivity::searching_lan;
+        status.automatic = g_auto_query;
     }
     else if (g_batch.active) {
         status.activity = ServerBrowserActivity::pinging;
+        status.automatic = g_auto_query;
         status.pinged = g_batch.done;
         status.to_ping = static_cast<int>(g_batch.order.size());
     }
@@ -1090,7 +1157,8 @@ ServerBrowserStatus server_browser_status()
 
 bool server_browser_busy()
 {
-    return server_browser_status().activity != ServerBrowserActivity::idle;
+    const ServerBrowserStatus status = server_browser_status();
+    return status.activity != ServerBrowserActivity::idle && !status.automatic;
 }
 
 // ─── The list ───

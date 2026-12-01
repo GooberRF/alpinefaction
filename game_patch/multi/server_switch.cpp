@@ -131,7 +131,8 @@ std::optional<std::string> server_join_mod_mismatch(const std::string& server_mo
 {
     const std::string running = tc_mod_is_loaded() ? rf::mod_param.get_arg() : "";
     if (!server_mod.empty() && !string_iequals(server_mod, running)) {
-        return string_replace(rf::strings::mod_not_running, "%s", server_mod);
+        // Stock's string goes on to point at a README.
+        return std::format("You don't currently have the '{}' mod running.", server_mod);
     }
     if (server_mod.empty() && !running.empty()) {
         return string_replace(rf::strings::mod_running, "%s", running);

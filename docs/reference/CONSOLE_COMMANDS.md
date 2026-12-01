@@ -121,6 +121,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_showenemybullets` | | Toggles enemy bullet impact effects. Default: on. |
 | `cl_weaponsway` | | Toggles first person weapon aim sway. Default: off. |
 | `cl_weapshake` | | Toggles disabling camera shake from weapon fire. In multiplayer, only applies if the server allows it. Default: off (shake enabled). |
+| `mp_itembob` | | Toggles spinning items also bobbing up and down in multiplayer (visual only). Default: off. |
 | `mp_ricochet` | | Toggles bullet ricochets in multiplayer (visual only, no damage). Default: off. |
 
 ## Audio
@@ -133,6 +134,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_hitsounds_streakpitch` | | Toggles hit sounds rising in pitch with consecutive hits. Default: on. |
 | `cl_painsounds` | | Toggles pain sounds. Default: on. |
 | `levelsounds` | `[volume]` | Sets the volume scale of level sounds (0.0-1.0). Default: 1.0. |
+| `cl_mastervolume` | `[volume]` | Sets the master volume of all game audio (0.0-1.0). Default: 1.0. |
 | `mp_join_beep` | | Toggles a beep when a player joins while the game window is out of focus. Default: off. |
 | `mp_taunts` | | Toggles voice lines for taunts used by players in multiplayer. Default: on. |
 | `sound` | `[bool]` | Stock RF command. Toggles sound. |
@@ -219,7 +221,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_columnsegments` | `[segments]` | Sets the number of segments of control point light columns (3-256). Default: 8. |
 | `cl_dominationmsgs` | | Toggles dominating and revenge server messages in chat. Default: on. |
 | `cl_hud` | `[bool]` | Shows or hides the HUD. Not saved. |
-| `cl_hudelement` | `[element\|all] [bool]` | Shows or hides one HUD element (`health`, `ammo`, `reticle`, `powerups`, `gauges`, `names`, `killfeed`, `chat`, `timer`, `scores`, `messages`, `minimap`) for this session; an element alone toggles it, `all` alone shows all, no arguments lists them. Not saved. |
+| `cl_hudelement` | `[element\|all] [bool]` | Shows or hides one HUD element (`health`, `ammo`, `reticle`, `powerups`, `gauges`, `names`, `nameplate`, `killfeed`, `chat`, `timer`, `scores`, `messages`, `minimap`) for this session; an element alone toggles it, `all` alone shows all, no arguments lists them. Not saved. |
 | `cl_locationpings` | | Toggles location pinging (team game types and RUN only). Default: on. |
 | `cl_minimap` | `[bool]` | Shows the multiplayer minimap on levels that provide one. Default: on. |
 | `cl_minimap_labels` | `[bool]` | Shows control point names on the minimap. Default: on. |
@@ -232,7 +234,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_wh_cartstatus` | | Toggles the Payload cart's status text over its medallion, such as its pushers or countdown. The Payload panel of the HUD always shows the cart's state. Default: on. |
 | `cl_wh_cpmedallions` | | Toggles spinning medallions with a capture progress ring for control points, instead of sprites. Default: on. |
 | `cl_wh_cpoverdraw` | | Toggles drawing control point world HUD sprites or medallions and the Payload cart medallion on top of everything. Default: on. |
-| `cl_wh_cproletext` | | Toggles the Attack/Defend text over control point medallions in Revolution and Escalation. Default: on. |
+| `cl_wh_cproletext` | | Toggles the Attack/Defend text over control point medallions in Revolt and Escalation. Default: on. |
 | `cl_wh_ctf` | | Toggles world HUD indicators for CTF flags. Default: on. |
 | `cl_wh_flagoverdraw` | | Toggles drawing CTF flag world HUD sprites on top of everything. Default: on. |
 | `cl_wh_hitnumbers` | | Toggles damage numbers when you hit players in multiplayer, if the Alpine Faction server enables them. Default: on. |
@@ -257,13 +259,37 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `ui_fpsavg` | `[milliseconds]` | Sets the FPS counter averaging window (0-60000 ms, 0 = update every frame). Default: 100. |
 | `ui_gamefeed` | | Toggles showing game event messages in a separate feed instead of chat. Default: off. |
 | `ui_gametype_help` | | Toggles the game type help notification shown when spawning on a server. Default: on. |
-| `ui_menu_background` | `[0-1]` | Sets what the menus show behind them: `0` the Mars backdrop, `1` a live level. Outside a game that is a level running live, chosen by `af_main_menu.toml` (the Mars backdrop when that level cannot be loaded); in a game it is the game itself, frozen in single player (the Mars backdrop while the view is underwater or no level is loaded). D3D11 only. Default: 1. |
+| `ui_menu_background` | `[0-2]` | Sets what the menus show behind them: `0` the Mars backdrop, `1` a live level, `2` an MP level. Outside a game that is a level running live: with `1` chosen by `af_main_menu.toml`, with `2` the multiplayer level chosen in Options > Interface, seen through its cutscene cameras, or from its origin when it has none (the Mars backdrop when that level cannot be loaded); in a game it is the game itself, frozen in single player (the Mars backdrop while the view is underwater or no level is loaded). D3D11 only. Default: 1. |
 | `ui_minisb_dm` | | Toggles the mini scoreboard in Deathmatch. Default: on. |
 | `ui_playernames` | | Toggles names of targeted players. Default: on. |
 | `ui_realarmor` | | Toggles showing armor as real values (1:1 with effective health) instead of classic (2:1). Default: off. |
+| `ui_reticle_circle_size` | `[px]` | Sets the crosshair circle radius (1-200). Default: 10. |
+| `ui_reticle_circle_thickness` | `[px]` | Sets the crosshair circle line thickness (1-20). Default: 1. |
+| `ui_reticle_code` | | Prints the share code of the crosshair selected with `ui_reticle_weapon` and copies it to the clipboard. |
+| `ui_reticle_cross_gap` | `[px]` | Sets the crosshair cross center gap (0-100). Default: 3. |
+| `ui_reticle_cross_length` | `[px]` | Sets the crosshair cross arm length (1-100). Default: 8. |
+| `ui_reticle_cross_thickness` | `[px]` | Sets the crosshair cross thickness (1-20). Default: 1. |
+| `ui_reticle_delete` | `<name>` | Deletes a saved crosshair. Names match ignoring case. |
+| `ui_reticle_dot_size` | `[px]` | Sets the crosshair dot size (1-100). Default: 3. |
+| `ui_reticle_load` | `[code\|saved name]` | Loads a crosshair share code or saved crosshair (names match ignoring case) into the crosshair selected with `ui_reticle_weapon`. No argument lists saved crosshairs. |
+| `ui_reticle_outline` | `[px]` | Sets the crosshair outline thickness (0-10, 0 disables). Default: 1. |
+| `ui_reticle_outline_shapes` | `[default\|all\|none\|dot\|cross\|square\|circle\|triangle\|a+b+c]` | Selects which crosshair shapes get the outline. Default: `all`. |
+| `ui_reticle_save` | `<name>` | Saves the crosshair selected with `ui_reticle_weapon` under a name of up to 32 letters, digits, spaces, `-`, `_` or `.`, not starting or ending with a space (up to 128 saved crosshairs). Replaces a saved crosshair of that name, ignoring case. |
+| `ui_reticle_show` | `[current\|weapon name] [on\|off\|default]` | Sets whether a weapon shows a crosshair: the named one, the one in use (`current`, which includes a vehicle's or turret's), or else the one selected with `ui_reticle_weapon`. `default` shows one if the stock game gives that weapon a crosshair. No state prints the setting. Does not give the weapon its own crosshair. |
+| `ui_reticle_square_angle` | `[degrees]` | Sets the crosshair square rotation, clockwise (wraps at 360). Default: 0. |
+| `ui_reticle_square_size` | `[px]` | Sets the crosshair square half-width (1-200). Default: 10. |
+| `ui_reticle_square_thickness` | `[px]` | Sets the crosshair square line thickness (1-20). Default: 1. |
+| `ui_reticle_style` | `[default\|all\|dot\|cross\|square\|circle\|triangle\|a+b+c]` | Selects the crosshair shapes: `default` (stock weapon bitmap) or any `+`-joined mix of vector shapes. Default: `default`. |
+| `ui_reticle_triangle_angle` | `[degrees]` | Sets the crosshair triangle rotation, clockwise (0 = tip up, wraps at 360). Default: 0. |
+| `ui_reticle_triangle_size` | `[px]` | Sets the crosshair triangle size, center to tip (1-200). Default: 12. |
+| `ui_reticle_triangle_thickness` | `[px]` | Sets the crosshair triangle line thickness (1-20). Default: 1. |
+| `ui_reticle_weapon` | `[default\|current\|weapon name]` | Selects which crosshair the `ui_reticle_*` and `ui_color_reticle*` commands edit: the default, the weapon in use (`current`, which includes a vehicle's or turret's), or a weapon class name. Creates the per-weapon crosshair if missing. No argument lists per-weapon crosshairs. |
+| `ui_reticle_weapon_copy` | `<from> <to>` | Copies a crosshair. `from` and `to` are `default`, `current` (the weapon in use), or a weapon class name. Copying to a weapon creates its per-weapon crosshair. |
+| `ui_reticle_weapon_reset` | `[current\|weapon name]` | Removes a per-weapon crosshair (the selected weapon, or the named one) so that weapon uses the default crosshair. Also takes the name of a weapon that no longer exists. |
 | `ui_runtimer` | | Toggles the RUN game type timer. Default: on. |
 | `ui_scoreboard_cursor` | | Toggles the scoreboard cursor, used to hover over players and scroll the player list. Default: on. |
 | `ui_scoreboard_cursor_hint` | | Toggles the scoreboard cursor hint text. Default: on. |
+| `ui_scoreboard_on_death` | | Toggles showing the scoreboard while dead. Default: on. |
 | `ui_scoreboard_simplesplit` | | Toggles whether each scoreboard group is shown individually. Default: on. |
 | `ui_scoreboard_split_bots` | | Toggles grouping bots separately on the scoreboard. Default: off. |
 | `ui_scoreboard_split_browsers` | | Toggles grouping browsers separately on the scoreboard. Default: on. |
@@ -284,30 +310,32 @@ Colors are hex `RRGGBB` or `RRGGBBAA`, or comma-separated `R,G,B[,A]` values in 
 
 | Command | Arguments | Description |
 | --- | --- | --- |
-| `ui_color_ar_ammo` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the assault rifle ammo digit color override. Ignored if a client-side mod sets it. |
+| `ui_color_ar_ammo` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Assault Rifle ammo digit color override. Ignored if a client-side mod sets it. |
 | `ui_color_console` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the console background color. Default: `274E69C0`. |
 | `ui_color_damage_notify` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the damage notification color override. |
 | `ui_color_location_ping` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the location ping color override. |
 | `ui_color_multi_timer` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the multiplayer timer color override. Ignored if a client-side mod sets it. |
-| `ui_color_precision_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the precision rifle scope color override. Ignored if a client-side mod sets it. |
-| `ui_color_rail_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the rail driver scope color override. Ignored if a client-side mod sets it. |
-| `ui_color_reticle` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the reticle color override. |
-| `ui_color_reticle_locked` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the locked reticle color override (single player). |
-| `ui_color_sniper_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the sniper scope color override. Ignored if a client-side mod sets it. |
+| `ui_color_precision_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Precision Rifle scope color override. Ignored if a client-side mod sets it. |
+| `ui_color_rail_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Rail Driver scope color override. Ignored if a client-side mod sets it. |
+| `ui_color_reticle` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the crosshair color override for the crosshair selected with `ui_reticle_weapon`. |
+| `ui_color_reticle_locked` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the locked crosshair color override (single player) for the crosshair selected with `ui_reticle_weapon`. |
+| `ui_color_reticle_outline` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the crosshair outline color for the crosshair selected with `ui_reticle_weapon`. Default: `000000FF`. |
+| `ui_color_sniper_scope` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the Sniper Rifle scope color override. Ignored if a client-side mod sets it. |
 | `ui_color_team_label` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the teammate world label color override. |
 | `ui_color_thermal` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the thermal (IR) entity color override for the Rail Driver scanner. D3D11 only. |
-| `ui_colorize_custom_reticles` | | Toggles applying reticle color overrides to custom reticles (looks wrong on non-greyscale reticle textures). Default: off. |
+| `ui_colorize_custom_reticles` | | Toggles applying crosshair color overrides to mod crosshairs (looks wrong on non-grayscale crosshair textures). Default: off. |
 | `ui_scale_damage_notify` | `[scale\|clear]` | Scales damage notification text (0.5-3). Default: 1.0. |
+| `ui_scale_objective_countdown` | `[scale\|clear]` | Scales objective countdown text, such as a dropped bag's return timer (0.5-3). Default: 1.0. |
 | `ui_scale_ping_label` | `[scale\|clear]` | Scales location ping label text (0.5-3). Default: 1.0. |
 | `ui_scale_player_label` | `[scale\|clear]` | Scales player label text (0.5-3). Default: 1.0. |
-| `ui_scale_reticle` (`ui_reticlescale`) | `[scale\|clear]` | Scales the reticle (0-100). Default: 1.0. |
+| `ui_scale_reticle` (`ui_reticlescale`) | `[scale\|clear]` | Scales stock and mod crosshairs, not vector (custom) crosshairs (0-100). Default: 1.0. |
 
 ## Multiplayer
 
 | Command | Arguments | Description |
 | --- | --- | --- |
 | `cl_confirm_server_switch` | `[bool]` | Asks before leaving a game to join another server from the server browser or with `connect`. A listen server host is always asked, since leaving ends the game for everyone. Default: on. |
-| `cl_server_browser_auto_refresh` | `[bool]` | Re-queries the server whose details the server browser shows, and re-pings the list when the browser is reopened. Off, server data only changes on Refresh All, Get Servers, a tab switch, Add Server (which pings the server it adds), or a reopen after the browser was closed mid-refresh; the details card still asks a server for its players once as it comes up. Default: on. |
+| `cl_server_browser_auto_refresh` | `[bool]` | Re-pings the server browser's current tab when it opens and every 30 seconds while it is idle (never asking the master server), with a countdown, and keeps re-querying the server whose details are shown. Off, server data only changes on Refresh, Get Servers, a tab switch, Add Server (which pings the server it adds), or a reopen after the browser was closed mid-refresh; the details card still asks a server for its players once as it comes up. Default: on. |
 | `cl_server_browser_details` | `[bool]` | Shows a card with a server's details and players when hovering over or selecting it in the server browser. Default: on. |
 | `cl_sprays` | | Toggles showing players' sprays. Default: on. |
 | `connect` | `<ip[:port]> [password]` | Joins a server (port 7755 when none is given), leaving the multiplayer game in progress after the same mod check and confirmation as the server browser. Refused during a single player game or demo playback. Host names are not accepted. |

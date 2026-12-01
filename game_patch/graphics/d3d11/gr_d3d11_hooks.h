@@ -32,8 +32,8 @@ namespace gr::d3d11 {
     // Uploads rf::gr::relevant_lights and the ambient light as they are now, for code that changed them outside
     // the renderer's own gather, and forgets the mesh bounds the gather set.
     void clear_mesh_lights();
-    // Draws every outline a scene drawn outside gameplay left pending, which flip() would otherwise draw from pointers
-    // into meshes the frame may have freed by then.
+    // Draws every outline the scene left pending, the portal-culled x-ray ones included, under whatever is drawn next
+    // (fpgun, HUD, menus). Call it once the world is drawn: flip() discards what is still queued.
     void flush_scene_outlines();
     // While set, meshes draw with rf::gr::relevant_lights as they are instead of gathering the level's lights at
     // the mesh, for a mesh shown apart from the level such as a menu preview. Returns the previous setting.
@@ -51,7 +51,6 @@ namespace gr::d3d11 {
     bool is_antialiasing_err();
     bool supports_sample_count(uint32_t sample_count);
     void flush_frame_buffers();
-    void flush_outlines_before_fpgun();
     void ui_sdf(const UiSdfDraw& draw, rf::gr::Mode mode);
     bool trigger_damage_vignette(unsigned dir_mask);
     // Frees a carved detail room's render cache; the room builds a new one when next drawn.

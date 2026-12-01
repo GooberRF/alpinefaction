@@ -76,10 +76,7 @@ static bool is_snow_season()
     const std::time_t time_now = std::time(nullptr);
     const std::tm date_now = *std::localtime(&time_now);
 
-    const int month = date_now.tm_mon;
-    const int day = date_now.tm_mday;
-
-    return (month == 11 && day >= 11 && day <= 31); // Dec 11 - 31
+    return date_now.tm_mon == 11; // December
 }
 
 bool main_menu_seasonal_effect_active()

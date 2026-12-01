@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <format>
 #include <algorithm>
 #include <set>
 #include <unordered_map>
@@ -1212,6 +1213,36 @@ void __fastcall CMainFrame_OnEditRedo_new(CWnd* this_, void* edx_unused)
         level->commit_pending_transform();
     }
     CMainFrame_OnEditRedo_hook.call_target(this_, edx_unused);
+}
+
+// Replaces the stock 6-entry camera_speed_allowed_values list; indices 0-5 keep their stock values
+static constexpr float camera_speeds[] = {0.5f, 1.0f, 2.0f, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 160.0f};
+static constexpr int max_camera_speed_index = static_cast<int>(std::size(camera_speeds)) - 1;
+
+void __fastcall CMainFrame_fill_camera_speed_combo_new(CMainFrame* this_, void* edx_unused, float value);
+FunHook<decltype(CMainFrame_fill_camera_speed_combo_new)> CMainFrame_fill_camera_speed_combo_hook{
+    0x00449AB0, CMainFrame_fill_camera_speed_combo_new};
+void __fastcall CMainFrame_fill_camera_speed_combo_new(CMainFrame* this_, [[maybe_unused]] void* edx_unused,
+    [[maybe_unused]] float value)
+{
+    // Both callers store the index before calling; value is just the stock entry at it
+    this_->camera_speed_index = std::clamp(this_->camera_speed_index, 0, max_camera_speed_index);
+    const HWND bar = this_->top_bar_hwnd();
+    constexpr int combo_id = 1044; // camera speed combo in IDD_MAIN_FRAME_TOP_BAR
+    SendDlgItemMessageA(bar, combo_id, CB_RESETCONTENT, 0, 0);
+    for (float speed : camera_speeds) {
+        const std::string label = std::format("{:g}", speed);
+        SendDlgItemMessageA(bar, combo_id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    SendDlgItemMessageA(bar, combo_id, CB_SETCURSEL, this_->camera_speed_index, 0);
+}
+
+float __fastcall CMainFrame_get_camera_speed_new(CMainFrame* this_, void* edx_unused);
+FunHook<decltype(CMainFrame_get_camera_speed_new)> CMainFrame_get_camera_speed_hook{
+    0x00448A10, CMainFrame_get_camera_speed_new};
+float __fastcall CMainFrame_get_camera_speed_new(CMainFrame* this_, [[maybe_unused]] void* edx_unused)
+{
+    return camera_speeds[std::clamp(this_->camera_speed_index, 0, max_camera_speed_index)];
 }
 
 void CMainFrame_BackLink([[maybe_unused]] CWnd* this_)
@@ -2495,6 +2526,10 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     CMainFrame_OnEditUndo_hook.install();
     CMainFrame_OnEditRedo_hook.install();
 
+    // Add 40, 80 and 160 m/s camera speeds
+    CMainFrame_fill_camera_speed_combo_hook.install();
+    CMainFrame_get_camera_speed_hook.install();
+
     // Apply patches defined in other files
     ApplyMemoryGuardPatches();
     ApplyGraphicsPatches();
@@ -2620,6 +2655,9 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     // Bound file-supplied counts/sizes in the stock v3d/v3m/v3c mesh parser so a crafted
     // mesh opened/imported in the editor can't heap-overflow it (mirrors game_patch guards)
     apply_mesh_parser_hardening();
+
+    // Keep bones a previewed animation leaves at zero weight from collapsing onto their parents
+    ApplyMeshAnimationPatches();
 
     // Increase face limit in g_boolean_find_all_pairs
     static void *found_faces_a[0x10000];

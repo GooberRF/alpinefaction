@@ -443,6 +443,7 @@ struct VehicleModuleState
     std::string use_prompt_text;
     int use_prompt_class = -1;
     int use_prompt_reason = -1;
+    int use_prompt_seat = -1;
     // Client: when unmanned hulls next re-look-up their room.
     int64_t next_room_check_ms = 0;
 };

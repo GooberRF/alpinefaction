@@ -21,6 +21,8 @@
 #include "gr_d3d11_editor.h"
 #include "gr_d3d11_editor_hooks.h"
 #include "gr_d3d11_editor_lightmaps.h"
+#include "gr_d3d11_editor_terrain.h"
+#include "gr_d3d11_editor_terrain_renderer.h"
 
 namespace gr::d3d11
 {
@@ -452,19 +454,6 @@ namespace gr::d3d11
             },
         };
 
-        // ~CDedLevel deletes the level solid (the GSolid deleting destructor 0x00419AE0, thiscall) without clearing its
-        // pointer, which every later render cache flush (~GSolid's first call) would walk
-        void __fastcall level_delete_solid(::GSolid* solid, int edx, int flags);
-        CallHook<decltype(level_delete_solid)> level_delete_solid_hook{0x004184E0, level_delete_solid};
-
-        void __fastcall level_delete_solid(::GSolid* solid, int edx, int flags)
-        {
-            level_delete_solid_hook.call_target(solid, edx, flags);
-            if (CDedLevel* level = CDedLevel::Get(); level && level->solid == solid) {
-                level->solid = nullptr;
-            }
-        }
-
         // ~GSolid (0x004956B0) right after its render cache flush, ESI the solid: the Alpine lightmap charts are
         // positional over the level solid's surfaces, so they go with it
         CodeInjection solid_destroy_injection{
@@ -660,6 +649,47 @@ namespace gr::d3d11
         const EditorRenderer* r = live_renderer();
         return r ? r->level_view_style() : EditorLevelStyle{};
     }
+
+    bool editor_terrain_draw(const EditorTerrainDraw& draw)
+    {
+        EditorRenderer* r = live_renderer();
+        return r && r->draw_terrain(draw);
+    }
+
+    void editor_terrain_cells_changed(const void* key, const TerrainCellRect* cells)
+    {
+        if (EditorRenderer* r = live_renderer()) {
+            r->terrains().cells_changed(key, cells);
+        }
+    }
+
+    void editor_terrain_heights_changed(const void* key, const TerrainCellRect* verts)
+    {
+        if (EditorRenderer* r = live_renderer()) {
+            r->terrains().heights_changed(key, verts);
+        }
+    }
+
+    void editor_terrain_rebind_grid(const void* key, const void* old_grid, const void* new_grid)
+    {
+        if (EditorRenderer* r = live_renderer()) {
+            r->terrains().rebind_grid(key, old_grid, new_grid);
+        }
+    }
+
+    void editor_terrain_textures_reloaded()
+    {
+        if (EditorRenderer* r = live_renderer()) {
+            r->terrains().textures_reloaded();
+        }
+    }
+
+    void editor_terrain_forget(const void* key)
+    {
+        if (EditorRenderer* r = live_renderer()) {
+            r->terrains().forget(key);
+        }
+    }
 }
 
 [[noreturn]] void editor_d3d11_fatal_error(const std::string& text, const std::source_location& loc)
@@ -697,7 +727,6 @@ void editor_d3d11_apply_patch()
     room_objects_liquid_injection.install();
     missing_bitmap_placeholder_injection.install();
     bm_free_entry_hook.install();
-    level_delete_solid_hook.install();
     particle_render_hook.install();
     view_paint_hook.install();
     view_paint_objects_hook.install();

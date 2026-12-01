@@ -32,6 +32,7 @@
 #include "mfc_types.h"
 #include "vtypes.h"
 #include "event.h"
+#include "tbl.h"
 
 //extern "C" IMAGE_DOS_HEADER __ImageBase;
 //#define HINST_THISCOMPONENT ((HINSTANCE) & __ImageBase)
@@ -1320,6 +1321,68 @@ CodeInjection open_event_properties_patch{
     }
 };
 
+// Explode's stock template (197) takes its vclip name in a plain edit, unlike Play_Vclip's (304)
+// dropdown. The edit is swapped for a dropdown combo that takes over its control ID, so the stock
+// DDX_Text still reads and writes the same string.
+static void explode_event_add_vclip_dropdown(HWND hdlg)
+{
+    constexpr int idc_vclip_name = 0x413;
+    HWND edit = GetDlgItem(hdlg, idc_vclip_name);
+    if (!edit) return;
+
+    RECT rc{};
+    GetWindowRect(edit, &rc);
+    MapWindowPoints(nullptr, hdlg, reinterpret_cast<POINT*>(&rc), 2);
+    // Same dropped list height as the stock Play_Vclip combo
+    RECT list_rc{0, 0, 0, 166};
+    MapDialogRect(hdlg, &list_rc);
+
+    HWND combo = CreateWindowExA(0, "COMBOBOX", "",
+        WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWN | CBS_SORT | CBS_AUTOHSCROLL,
+        rc.left, rc.top, rc.right - rc.left, list_rc.bottom, hdlg, nullptr, GetModuleHandleA(nullptr),
+        nullptr);
+    if (!combo) return;
+    SendMessageA(combo, WM_SETFONT, SendMessageA(edit, WM_GETFONT, 0, 0), FALSE);
+
+    auto buf = tbl_read_file("vclip.tbl");
+    TblTokenizer tok(buf.data(), buf.size());
+    // Only the #VClips section, as the stock Play_Vclip dropdown reads it
+    while (!tok.at_end() && !tok.match("#VClips")) {
+        tok.skip_line();
+    }
+    while (!tok.at_end() && !tok.peek("#End")) {
+        if (tok.match("$Name:")) {
+            std::string name = tok.read_string();
+            if (!name.empty()) {
+                SendMessageA(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+            }
+        }
+        else {
+            tok.skip_line();
+        }
+    }
+
+    // The edit stays alive for the CEdit the dialog attached to it, just hidden and off the ID
+    std::string current(GetWindowTextLengthA(edit) + 1, '\0');
+    GetWindowTextA(edit, current.data(), static_cast<int>(current.size()));
+    SetWindowTextA(combo, current.c_str());
+    SetWindowLongPtrA(edit, GWLP_ID, 0);
+    SetWindowLongPtrA(combo, GWLP_ID, idc_vclip_name);
+    SetWindowPos(combo, edit, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ShowWindow(edit, SW_HIDE);
+}
+
+FunHook<BOOL __fastcall(CEventDialog*, int)> event_dialog_init_hook{
+    0x00461760, // CEventDialog::OnInitDialog
+    [](CEventDialog* dialog, int edx) FASTCALL_LAMBDA {
+        BOOL result = event_dialog_init_hook.call_target(dialog, edx);
+        if (dialog->field_23EC == 197) {
+            explode_event_add_vclip_dropdown(WndToHandle(reinterpret_cast<CWnd*>(dialog)));
+        }
+        return result;
+    },
+};
+
 // directional events
 CodeInjection DedEvent__exchange_patch {
     0x00451614, [](auto& regs) {
@@ -1692,6 +1755,7 @@ void ApplyEventsPatches()
 
     // handle event properties windows for AF events
     open_event_properties_patch.install(); // redirect AF events to new properties dialog
+    event_dialog_init_hook.install(); // vclip dropdown for the stock Explode event
 
     // set new end address for event array loops that use new extended array
     AsmWriter(0x004617FC) // OnInitDialog

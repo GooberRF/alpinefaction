@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <vector>
 #include <xlog/xlog.h>
+#include <common/alpine_weather_region.h>
 #include "alpine_color_picker.h"
 #include "alpine_spinner.h"
 #include "weather_region.h"
@@ -286,10 +287,8 @@ static uint8_t weather_region_get_color_field(HWND hdlg, int idc)
 constexpr float weather_dim_step = 0.02f;
 constexpr float weather_dim_min = 0.0f;
 constexpr float weather_dim_max = 999.0f;
-constexpr float weather_column_width_min = 0.25f;
-constexpr float weather_column_width_max = 8.0f;
-constexpr float weather_density_scale_min = 0.0f;
-constexpr float weather_density_scale_max = 2.0f;
+// The other spinners use the game's load-time limits, so a click never clamps a value the game accepts
+namespace awr = alpine_weather_region;
 
 static void weather_region_set_dim_field(HWND hdlg, int idc, float value)
 {
@@ -336,14 +335,16 @@ static void weather_region_update_type_fields(HWND hdlg)
         IDC_WEATHER_RAIN_GROUP, IDC_WEATHER_RAIN_COLOR_R, IDC_WEATHER_RAIN_COLOR_G,
         IDC_WEATHER_RAIN_COLOR_B, IDC_WEATHER_RAIN_COLOR_A, IDC_WEATHER_RAIN_COLOR_PREVIEW,
         IDC_WEATHER_RAIN_COLOR_CHANGE, IDC_WEATHER_RAIN_FALL_SPEED, IDC_WEATHER_RAIN_WIND_X,
-        IDC_WEATHER_RAIN_WIND_Z, IDC_WEATHER_RAIN_STREAK_SECONDS,
+        IDC_WEATHER_RAIN_WIND_Z, IDC_WEATHER_RAIN_STREAK_SECONDS, IDC_WEATHER_RAIN_FALL_SPEED_SPIN,
+        IDC_WEATHER_RAIN_WIND_X_SPIN, IDC_WEATHER_RAIN_WIND_Z_SPIN, IDC_WEATHER_RAIN_STREAK_SECONDS_SPIN,
     };
     static const int snow_idcs[] = {
         IDC_WEATHER_SNOW_GROUP, IDC_WEATHER_SNOW_COLOR_R, IDC_WEATHER_SNOW_COLOR_G,
         IDC_WEATHER_SNOW_COLOR_B, IDC_WEATHER_SNOW_COLOR_A, IDC_WEATHER_SNOW_COLOR_PREVIEW,
         IDC_WEATHER_SNOW_COLOR_CHANGE, IDC_WEATHER_SNOW_FALL_SPEED, IDC_WEATHER_SNOW_SWAY_AMPLITUDE,
         IDC_WEATHER_SNOW_SWAY_SPEED, IDC_WEATHER_SNOW_SPRITE_RADIUS, IDC_WEATHER_SNOW_BITMAP,
-        IDC_WEATHER_SNOW_BITMAP_BROWSE, IDC_WEATHER_SNOW_BITMAP_PREVIEW,
+        IDC_WEATHER_SNOW_BITMAP_BROWSE, IDC_WEATHER_SNOW_BITMAP_PREVIEW, IDC_WEATHER_SNOW_FALL_SPEED_SPIN,
+        IDC_WEATHER_SNOW_SWAY_AMPLITUDE_SPIN, IDC_WEATHER_SNOW_SWAY_SPEED_SPIN, IDC_WEATHER_SNOW_SPRITE_RADIUS_SPIN,
     };
 
     auto type = static_cast<WeatherRegionType>(
@@ -402,6 +403,14 @@ static INT_PTR CALLBACK WeatherRegionDialogProc(HWND hdlg, UINT msg, WPARAM wp, 
         weather_region_set_float_field(hdlg, IDC_WEATHER_ACTIVE_DISTANCE, region->active_distance);
         weather_region_set_float_field(hdlg, IDC_WEATHER_VISIBLE_DISTANCE, region->visible_distance);
         weather_region_set_float_field(hdlg, IDC_WEATHER_COLUMN_WIDTH, region->column_width);
+        alpine_spinner_init(hdlg, IDC_WEATHER_DENSITY_SCALE, IDC_WEATHER_DENSITY_SCALE_SPIN, 0.05f,
+                            0.0f, awr::max_density_scale, 2);
+        alpine_spinner_init(hdlg, IDC_WEATHER_ACTIVE_DISTANCE, IDC_WEATHER_ACTIVE_DISTANCE_SPIN, 1.0f, 0.0f,
+                            awr::max_active_distance, 1);
+        alpine_spinner_init(hdlg, IDC_WEATHER_VISIBLE_DISTANCE, IDC_WEATHER_VISIBLE_DISTANCE_SPIN, 1.0f, 0.0f,
+                            awr::max_visible_distance, 1);
+        alpine_spinner_init(hdlg, IDC_WEATHER_COLUMN_WIDTH, IDC_WEATHER_COLUMN_WIDTH_SPIN, 0.25f,
+                            awr::min_column_width, awr::max_column_width, 2);
 
         CheckDlgButton(hdlg, IDC_WEATHER_ALWAYS_SHOW_RANGE,
             region->always_show_range ? BST_CHECKED : BST_UNCHECKED);
@@ -410,6 +419,7 @@ static INT_PTR CALLBACK WeatherRegionDialogProc(HWND hdlg, UINT msg, WPARAM wp, 
         CheckDlgButton(hdlg, IDC_WEATHER_BLOCK_BY_GEOMETRY,
             region->block_by_geometry ? BST_CHECKED : BST_UNCHECKED);
         EnableWindow(GetDlgItem(hdlg, IDC_WEATHER_COLUMN_WIDTH), region->block_by_geometry);
+        EnableWindow(GetDlgItem(hdlg, IDC_WEATHER_COLUMN_WIDTH_SPIN), region->block_by_geometry);
 
         SetDlgItemInt(hdlg, IDC_WEATHER_RAIN_COLOR_R, region->rain_color_r, FALSE);
         SetDlgItemInt(hdlg, IDC_WEATHER_RAIN_COLOR_G, region->rain_color_g, FALSE);
@@ -419,6 +429,14 @@ static INT_PTR CALLBACK WeatherRegionDialogProc(HWND hdlg, UINT msg, WPARAM wp, 
         weather_region_set_float_field(hdlg, IDC_WEATHER_RAIN_WIND_X, region->rain_wind_x);
         weather_region_set_float_field(hdlg, IDC_WEATHER_RAIN_WIND_Z, region->rain_wind_z);
         weather_region_set_float_field(hdlg, IDC_WEATHER_RAIN_STREAK_SECONDS, region->rain_streak_seconds);
+        alpine_spinner_init(hdlg, IDC_WEATHER_RAIN_FALL_SPEED, IDC_WEATHER_RAIN_FALL_SPEED_SPIN, 0.5f, 0.0f,
+                            awr::max_speed, 2);
+        alpine_spinner_init(hdlg, IDC_WEATHER_RAIN_WIND_X, IDC_WEATHER_RAIN_WIND_X_SPIN, 0.1f,
+                            -awr::max_speed, awr::max_speed, 2);
+        alpine_spinner_init(hdlg, IDC_WEATHER_RAIN_WIND_Z, IDC_WEATHER_RAIN_WIND_Z_SPIN, 0.1f,
+                            -awr::max_speed, awr::max_speed, 2);
+        alpine_spinner_init(hdlg, IDC_WEATHER_RAIN_STREAK_SECONDS, IDC_WEATHER_RAIN_STREAK_SECONDS_SPIN, 0.005f,
+                            0.0f, awr::max_streak_seconds, 3);
 
         SetDlgItemInt(hdlg, IDC_WEATHER_SNOW_COLOR_R, region->snow_color_r, FALSE);
         SetDlgItemInt(hdlg, IDC_WEATHER_SNOW_COLOR_G, region->snow_color_g, FALSE);
@@ -428,6 +446,14 @@ static INT_PTR CALLBACK WeatherRegionDialogProc(HWND hdlg, UINT msg, WPARAM wp, 
         weather_region_set_float_field(hdlg, IDC_WEATHER_SNOW_SWAY_AMPLITUDE, region->snow_sway_amplitude);
         weather_region_set_float_field(hdlg, IDC_WEATHER_SNOW_SWAY_SPEED, region->snow_sway_speed);
         weather_region_set_float_field(hdlg, IDC_WEATHER_SNOW_SPRITE_RADIUS, region->snow_sprite_radius);
+        alpine_spinner_init(hdlg, IDC_WEATHER_SNOW_FALL_SPEED, IDC_WEATHER_SNOW_FALL_SPEED_SPIN, 0.1f, 0.0f,
+                            awr::max_speed, 2);
+        alpine_spinner_init(hdlg, IDC_WEATHER_SNOW_SWAY_AMPLITUDE, IDC_WEATHER_SNOW_SWAY_AMPLITUDE_SPIN, 0.05f,
+                            0.0f, awr::max_dim, 2);
+        alpine_spinner_init(hdlg, IDC_WEATHER_SNOW_SWAY_SPEED, IDC_WEATHER_SNOW_SWAY_SPEED_SPIN, 0.1f, 0.0f,
+                            awr::max_speed, 2);
+        alpine_spinner_init(hdlg, IDC_WEATHER_SNOW_SPRITE_RADIUS, IDC_WEATHER_SNOW_SPRITE_RADIUS_SPIN, 0.005f,
+                            0.0f, awr::max_dim, 3);
         SetDlgItemTextA(hdlg, IDC_WEATHER_SNOW_BITMAP, region->snow_bitmap.c_str());
 
         weather_region_update_shape_fields(hdlg);
@@ -462,8 +488,9 @@ static INT_PTR CALLBACK WeatherRegionDialogProc(HWND hdlg, UINT msg, WPARAM wp, 
             break;
         case IDC_WEATHER_BLOCK_BY_GEOMETRY:
             if (HIWORD(wp) == BN_CLICKED) {
-                EnableWindow(GetDlgItem(hdlg, IDC_WEATHER_COLUMN_WIDTH),
-                    IsDlgButtonChecked(hdlg, IDC_WEATHER_BLOCK_BY_GEOMETRY) == BST_CHECKED);
+                const bool block = IsDlgButtonChecked(hdlg, IDC_WEATHER_BLOCK_BY_GEOMETRY) == BST_CHECKED;
+                EnableWindow(GetDlgItem(hdlg, IDC_WEATHER_COLUMN_WIDTH), block);
+                EnableWindow(GetDlgItem(hdlg, IDC_WEATHER_COLUMN_WIDTH_SPIN), block);
             }
             break;
         case IDC_WEATHER_RAIN_COLOR_R:
@@ -523,14 +550,14 @@ static INT_PTR CALLBACK WeatherRegionDialogProc(HWND hdlg, UINT msg, WPARAM wp, 
             auto depth = alpine_dlg_get_optional_float_field(hdlg, IDC_WEATHER_DEPTH);
             auto radius = alpine_dlg_get_optional_float_field(hdlg, IDC_WEATHER_RADIUS);
             float density_scale = std::clamp(weather_region_get_float_field(hdlg, IDC_WEATHER_DENSITY_SCALE),
-                weather_density_scale_min, weather_density_scale_max);
+                0.0f, awr::max_density_scale);
             float active_distance = weather_region_get_float_field(hdlg, IDC_WEATHER_ACTIVE_DISTANCE);
             float visible_distance = weather_region_get_float_field(hdlg, IDC_WEATHER_VISIBLE_DISTANCE);
             bool always_show_range = IsDlgButtonChecked(hdlg, IDC_WEATHER_ALWAYS_SHOW_RANGE) == BST_CHECKED;
             bool initially_enabled = IsDlgButtonChecked(hdlg, IDC_WEATHER_INITIALLY_ENABLED) == BST_CHECKED;
             bool block_by_geometry = IsDlgButtonChecked(hdlg, IDC_WEATHER_BLOCK_BY_GEOMETRY) == BST_CHECKED;
             float column_width = std::clamp(weather_region_get_float_field(hdlg, IDC_WEATHER_COLUMN_WIDTH),
-                weather_column_width_min, weather_column_width_max);
+                awr::min_column_width, awr::max_column_width);
 
             uint8_t rain_r = weather_region_get_color_field(hdlg, IDC_WEATHER_RAIN_COLOR_R);
             uint8_t rain_g = weather_region_get_color_field(hdlg, IDC_WEATHER_RAIN_COLOR_G);

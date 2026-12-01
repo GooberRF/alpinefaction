@@ -28,6 +28,7 @@ add_packfile(alpinefaction.vpp
     tables/af_level_quirks.tbl
     tables/af_reference.toml
     tables/af_main_menu.toml
+    tables/af_credits.toml
 
     # waypoint files
     waypoints/dm01.awp
@@ -337,6 +338,7 @@ add_packfile(alpinefaction.vpp
     images/af_close_icon.svg
     images/af_padlock_icon.svg
     images/af_edit_icon.svg
+    images/af_globe_icon.svg
     images/af_scavpumap1.dds
     images/af_jeeptire1.tga
     images/af_apctread1.atx

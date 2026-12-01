@@ -1131,12 +1131,16 @@ int draw_scoreboard_players(
                 const auto [bot_w, bot_h] = rf::gr::get_string_size(" BOT", bot_font);
                 gr_fit_string(
                     player_name_stripped,
-                    name_w - bot_w - space_w
+                    name_w - bot_w - space_w,
+                    -1,
+                    "..."
                 );
             } else {
                 gr_fit_string(
                     player_name_stripped,
-                    name_w - space_w
+                    name_w - space_w,
+                    -1,
+                    "..."
                 );
             }
 
@@ -1555,6 +1559,19 @@ ConsoleCommand2 ui_scoreboard_cursor_cmd{
     "ui_scoreboard_cursor",
 };
 
+ConsoleCommand2 ui_scoreboard_on_death_cmd{
+    "ui_scoreboard_on_death",
+    [] {
+        setting_console_set("scoreboard_on_death", "toggle");
+        rf::console::print(
+            "Scoreboard while dead is {}",
+            g_alpine_game_config.scoreboard_on_death ? "enabled" : "disabled"
+        );
+    },
+    "Toggle showing the scoreboard while dead",
+    "ui_scoreboard_on_death",
+};
+
 ConsoleCommand2 ui_scoreboard_cursor_hint_cmd{
     "ui_scoreboard_cursor_hint",
     [] {
@@ -1619,6 +1636,7 @@ void multi_scoreboard_apply_patch()
     ui_scoreboard_idle_cmd.register_cmd();
     ui_scoreboard_cursor_cmd.register_cmd();
     ui_scoreboard_cursor_hint_cmd.register_cmd();
+    ui_scoreboard_on_death_cmd.register_cmd();
     ui_scoreboard_simple_cmd.register_cmd();
 }
 

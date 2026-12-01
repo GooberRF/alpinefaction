@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -37,6 +38,8 @@ public:
     void unset_rule(int scope, const ListenServerRule& rule);
     // nullopt: the level decides.
     std::optional<ListenServerRuleValue> effective_rule(int scope, const ListenServerRule& rule) const;
+    // The effective value once unset_rule drops this scope's own.
+    std::optional<ListenServerRuleValue> inherited_rule(int scope, const ListenServerRule& rule) const;
     const AlpineServerConfigRules& effective_rules(int scope) const;
     rf::NetGameType game_type(int scope) const;
 
@@ -93,6 +96,7 @@ private:
     std::vector<ListenServerBot> m_bots;
     std::vector<ListenServerBot> m_pool_bots;
     mutable std::vector<std::optional<AlpineServerConfigRules>> m_rules_cache;
+    mutable std::map<std::pair<int, const ListenServerRule*>, std::optional<ListenServerRuleValue>> m_inherited_cache;
 };
 
 enum class ListenServerStartResult
@@ -112,6 +116,8 @@ ListenServerSetup listen_server_default_setup();
 std::vector<rf::NetGameType> listen_server_game_types_for_level(std::string_view filename);
 // Levels installed for any game type, sorted.
 std::vector<std::string> listen_server_levels();
+// Where a stock level leads a list of levels; every other level ranks past them all.
+int listen_server_stock_level_rank(std::string_view filename);
 
 // Saved setups in <RF root>\saved\servers. Names are file names without the extension.
 bool listen_server_setup_name_char(char c);

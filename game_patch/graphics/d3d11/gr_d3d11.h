@@ -61,7 +61,7 @@ namespace gr::d3d11
         ~Renderer();
         void window_active();
         void window_inactive();
-        void set_fullscreen_state(bool fullscreen);
+        bool set_fullscreen_state(bool fullscreen);
         void bitmap(int bm_handle, int x, int y, int w, int h, int sx, int sy, int sw, int sh, bool flip_x, bool flip_y, rf::gr::Mode mode);
         void bitmap(int bm_handle, float x, float y, float w, float h, float sx, float sy, float sw, float sh, bool flip_x, bool flip_y, rf::gr::Mode mode);
         void poly_2d(int bm_handle, int nv, const rf::gr::Vertex* vertices, rf::gr::Mode mode);
@@ -71,7 +71,6 @@ namespace gr::d3d11
         void set_clip();
         void set_far_clip(bool enabled);
         void flip();
-        void flush_outlines_before_fpgun();
         void flush_scene_outlines();
         void texture_save_cache();
         void texture_flush_cache(bool force);

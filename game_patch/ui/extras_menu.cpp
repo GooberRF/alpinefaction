@@ -4,6 +4,7 @@
 #include <vector>
 #include "extras_menu.h"
 #include "column_menu.h"
+#include "credits_menu.h"
 #include "menu_shell.h"
 #include "reference_menu.h"
 #include "ui_kit.h"
@@ -103,7 +104,7 @@ void run_action(ExtrasAction action)
 {
     switch (action) {
         case ExtrasAction::Credits:
-            rf::ui::extras_credits_click(0, 0);
+            g_menu.hand_off({credits_menu_open, credits_menu_is_active, credits_menu_do_frame});
             break;
         case ExtrasAction::SummonerTrailer:
             rf::ui::extras_summoner_trailer_click(0, 0);
@@ -138,6 +139,7 @@ void __cdecl key_callback(int key)
 void extras_menu_enter()
 {
     reference_menu_release();
+    credits_menu_release();
     const int back = static_cast<int>(ExtrasAction::Back);
     g_menu.enter(menu_stock_label(rf::strings::extras), make_buttons(),
                  ColumnButton{back, menu_stock_label(rf::strings::back), rf::KEY_B}, back);
@@ -163,6 +165,7 @@ bool extras_menu_is_closed()
     // A queued state change never runs our frame again, so it cannot wait for the exit animation.
     if (rf::gameseq_get_pending_state() != 0) {
         reference_menu_release();
+        credits_menu_release();
         return true;
     }
     return g_menu.is_closed();

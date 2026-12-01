@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <vector>
 #include <xlog/xlog.h>
 #include <common/utils/string-utils.h>
 #include "settings_rows.h"
@@ -18,6 +19,7 @@
 #include "../../rf/multi.h"
 #include "../../rf/player/player.h"
 #include "../../ui/menu_scene.h"
+#include "../../ui/ui_kit.h"
 
 namespace
 {
@@ -178,7 +180,7 @@ SettingValueType setting_value_type(const SettingRow& row)
             else if constexpr (std::is_same_v<T, AccColor>) {
                 return SettingValueType::Color;
             }
-            else if constexpr (std::is_same_v<T, AccOptColor>) {
+            else if constexpr (std::is_same_v<T, AccOptColor> || std::is_same_v<T, AccFnOptColor>) {
                 return SettingValueType::OptionalColor;
             }
             else if constexpr (std::is_same_v<T, AccOptFloat>) {
@@ -363,6 +365,15 @@ void setting_load_ini_value(const SettingRow& row, const std::string& value, rf:
                 }
                 g_alpine_game_config.*acc.member = color;
             }
+            else if constexpr (std::is_same_v<T, AccFnOptColor>) {
+                const auto color = parse_hex_color_string(value);
+                if (!color) {
+                    throw std::invalid_argument{"not a color"};
+                }
+                if (acc.set) {
+                    acc.set(player, color);
+                }
+            }
             else if constexpr (std::is_same_v<T, AccOptFloat>) {
                 const float v = parse_finite_float(value);
                 // A stored 1.0 means no override.
@@ -461,6 +472,13 @@ bool setting_format_ini_value(const SettingRow& row, rf::Player* player, std::st
             else if constexpr (std::is_same_v<T, AccFnString>) {
                 out = acc.get(player);
             }
+            else if constexpr (std::is_same_v<T, AccFnOptColor>) {
+                const auto opt = acc.get(player);
+                has_value = opt.has_value();
+                if (has_value) {
+                    out = format_hex_color_string(*opt);
+                }
+            }
             else if constexpr (std::is_same_v<T, AccRegString>) {
                 out = acc.get();
             }
@@ -487,7 +505,7 @@ bool setting_has_setter(const SettingRow& row)
         [](const auto& acc) {
             using T = std::decay_t<decltype(acc)>;
             if constexpr (std::is_same_v<T, AccFnBool> || std::is_same_v<T, AccFnInt> || std::is_same_v<T, AccFnFloat>
-                          || std::is_same_v<T, AccFnString>) {
+                          || std::is_same_v<T, AccFnString> || std::is_same_v<T, AccFnOptColor>) {
                 return acc.set != nullptr;
             }
             else if constexpr (std::is_same_v<T, AccRegString> || std::is_same_v<T, AccNone>) {
@@ -571,8 +589,14 @@ std::optional<bool> setting_parse_bool_word(std::string_view value)
     return std::nullopt;
 }
 
+static const char* setting_default_str(const SettingRow& row)
+{
+    return row.default_fn ? row.default_fn() : row.default_str;
+}
+
 bool setting_is_modified_from_default(const SettingRow& row)
 {
+    const char* const default_str = setting_default_str(row);
     bool modified = false;
     std::visit(
         [&](const auto& acc) {
@@ -589,7 +613,7 @@ bool setting_is_modified_from_default(const SettingRow& row)
                 modified = false;
             }
             else {
-                modified = row.default_str != nullptr && setting_get_as_string(row) != row.default_str;
+                modified = default_str != nullptr && setting_get_as_string(row) != default_str;
             }
         },
         row.access);
@@ -610,6 +634,16 @@ void setting_reset_to_default(const SettingRow& row)
             else if constexpr (std::is_same_v<T, AccCoreBool>) {
                 g_alpine_system_config.*acc.member = g_asc_defaults.*acc.member;
             }
+            else if constexpr (std::is_same_v<T, AccFnOptColor>) {
+                // An optional color's default is unset ("default"); a fixed one goes through default_str below.
+                const char* const default_str = setting_default_str(row);
+                if (acc.set && (!default_str || string_iequals(default_str, "default"))) {
+                    acc.set(nullptr, std::nullopt);
+                }
+                else {
+                    handled = false;
+                }
+            }
             else {
                 handled = false;
             }
@@ -617,28 +651,37 @@ void setting_reset_to_default(const SettingRow& row)
         row.access);
 
     if (!handled) {
-        if (row.default_str) {
-            setting_set_from_string(row, row.default_str);
+        if (const char* const default_str = setting_default_str(row)) {
+            setting_set_from_string(row, default_str);
         }
         return;
     }
     setting_run_apply(row);
 }
 
-bool setting_hidden_in_menu(const SettingRow& row)
+bool setting_hidden_by_flags(const SettingRow& row)
 {
     return (row.flags & SF_HIDDEN) || ((row.flags & SF_ADVANCED) && !g_alpine_game_config.show_advanced_settings);
 }
 
+bool setting_hidden_in_menu(const SettingRow& row)
+{
+    return setting_hidden_by_flags(row) || (row.sub_option_shown && !row.sub_option_shown());
+}
+
 void settings_reset_category(SettingCategory category)
 {
+    std::vector<const SettingRow*> rows;
     for (const auto& row : settings_registry_all()) {
-        // Only what the user can see and change: a hidden row would be reset where nobody can see
-        // it, and a disabled one would bypass its own gate.
-        if (row.category == category && !(row.flags & SF_READ_ONLY) && !setting_hidden_in_menu(row)
+        // Only what the user can change: a row hidden by its flags would be reset where nobody can
+        // see it, and a disabled one would bypass its own gate. A sub-option is reset with its row.
+        if (row.category == category && !(row.flags & SF_READ_ONLY) && !setting_hidden_by_flags(row)
             && setting_is_enabled(row)) {
-            setting_reset_to_default(row);
+            rows.push_back(&row);
         }
+    }
+    for (const SettingRow* row : rows) {
+        setting_reset_to_default(*row);
     }
 }
 
@@ -669,7 +712,8 @@ const char* player_name_warning(const std::string& text)
         return "Enter a name";
     }
     if (clean.size() > player_name_max_len) {
-        return "20 characters maximum";
+        static const std::string too_long = ui_text_limit_hint(player_name_max_len);
+        return too_long.c_str();
     }
     return nullptr;
 }

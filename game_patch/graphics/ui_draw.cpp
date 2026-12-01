@@ -7,15 +7,6 @@
 
 namespace
 {
-    constexpr rf::gr::Mode ui_sdf_mode{
-        rf::gr::TEXTURE_SOURCE_NONE,
-        rf::gr::COLOR_SOURCE_VERTEX,
-        rf::gr::ALPHA_SOURCE_VERTEX,
-        rf::gr::ALPHA_BLEND_ALPHA,
-        rf::gr::ZBUFFER_TYPE_NONE,
-        rf::gr::FOG_NOT_ALLOWED,
-    };
-
     // Slack around the shape so the smoothed edge is never clipped by the quad.
     constexpr float sdf_padding = 2.0f;
 

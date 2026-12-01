@@ -259,6 +259,8 @@ CodeInjection after_level_render_hook{
         vehicle_physics_render_debug();
         bot_vehicle_nav_render_debug();
         vehicle_markers_render();   // 3D phase: leftovers only; the room pass below draws the rest
+        // The world is complete: outlines go in now, under everything drawn after it.
+        gr::d3d11::flush_scene_outlines();
         hud_world_do_frame();
     },
 };

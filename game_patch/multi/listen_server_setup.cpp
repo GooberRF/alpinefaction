@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <format>
@@ -538,6 +539,7 @@ const toml::array* ListenServerSetup::scope_mutators(int scope) const
 void ListenServerSetup::rules_changed() const
 {
     m_rules_cache.assign(m_levels.size() + 1, std::nullopt);
+    m_inherited_cache.clear();
 }
 
 std::optional<ListenServerRuleValue> ListenServerSetup::own_rule(int scope, const ListenServerRule& rule) const
@@ -672,6 +674,22 @@ std::optional<ListenServerRuleValue> ListenServerSetup::effective_rule(int scope
         }
     }
     return rule.effective(effective_rules(scope));
+}
+
+std::optional<ListenServerRuleValue> ListenServerSetup::inherited_rule(int scope, const ListenServerRule& rule) const
+{
+    if (rule.root) {
+        return rule.effective(effective_rules(scope));
+    }
+    // unset_rule can rewrite more than the one key (a gate, an overtime table), so it runs on a copy.
+    const auto key = std::pair{scope, &rule};
+    auto it = m_inherited_cache.find(key);
+    if (it == m_inherited_cache.end()) {
+        ListenServerSetup cleared = *this;
+        cleared.unset_rule(scope, rule);
+        it = m_inherited_cache.emplace(key, cleared.effective_rule(scope, rule)).first;
+    }
+    return it->second;
 }
 
 const AlpineServerConfigRules& ListenServerSetup::effective_rules(int scope) const
@@ -1146,6 +1164,19 @@ std::vector<rf::NetGameType> listen_server_game_types_for_level(std::string_view
 std::vector<std::string> listen_server_levels()
 {
     return multi_installed_levels([](const char* name) { return !listen_server_game_types_for_level(name).empty(); });
+}
+
+int listen_server_stock_level_rank(std::string_view filename)
+{
+    static constexpr auto stock_levels = std::to_array<std::string_view>({
+        "dm01", "dm02", "dm03", "dm04", "dm05", "dm06", "dm07", "dm08", "dm09", "dm10",
+        "dm11", "dm12", "dm13", "dm14", "dm15", "dm16", "dm17", "dm18", "dm19", "dm20",
+        "ctf01", "ctf02", "ctf03", "ctf04", "ctf05", "ctf06", "ctf07",
+    });
+    const std::string name = level_filename_without_ext(filename);
+    return static_cast<int>(std::ranges::find_if(stock_levels, [&](std::string_view level) {
+        return string_iequals(level, name);
+    }) - stock_levels.begin());
 }
 
 bool listen_server_setup_name_char(char c)

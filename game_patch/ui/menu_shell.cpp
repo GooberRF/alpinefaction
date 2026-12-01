@@ -20,7 +20,6 @@
 #include "../rf/level.h"
 #include "../rf/localize.h"
 #include "../rf/multi.h"
-#include "../rf/os/frametime.h"
 #include "../rf/player/player.h"
 #include "../rf/ui.h"
 
@@ -79,7 +78,6 @@ constexpr float hint_gap = 24.0f;
 constexpr rf::Color modal_dim{0, 0, 0, 191};
 
 constexpr float slide_seconds = 0.25f;
-constexpr float min_animation_step = 0.002f;
 
 // The path strip menu_draw_frame drew last, and in which frame.
 struct DrawnStrip
@@ -391,11 +389,11 @@ void draw_path_strip(const UiContext& ctx, std::span<const std::string> path, co
     }
 }
 
-// A column label breaks at its spaces, so its widest word is what has to fit.
+// A column label breaks at its spaces and line breaks, so its widest word is what has to fit.
 void note_widest_word(std::string_view text, int font, std::string_view& widest, int& widest_w)
 {
     while (!text.empty()) {
-        const std::size_t end = text.find(' ');
+        const std::size_t end = text.find_first_of(" \n");
         const std::string_view word = text.substr(0, end);
         const int w = rf::gr::get_string_size(word, font).first;
         if (w > widest_w) {
@@ -461,9 +459,14 @@ MenuFrame menu_frame(UiContext& ctx, float slide)
     f.enter_dx = static_cast<int>((1.0f - slide) * static_cast<float>(f.slide_w));
     f.col_dx = -static_cast<int>((1.0f - slide) * static_cast<float>(f.lay.column_x + f.lay.column_w));
     f.top = f.canvas_y + ctx.scaled(menu_column_y);
-    f.fonts = {menu_font(true, 20.0f, scale), menu_font(true, 32.0f, scale), menu_font(true, 26.0f, scale),
-               menu_font(false, 20.0f, scale), menu_font(false, 17.0f, scale)};
+    f.fonts = menu_fonts(scale);
     return f;
+}
+
+MenuFonts menu_fonts(float scale)
+{
+    return {menu_font(true, 20.0f, scale), menu_font(true, 32.0f, scale), menu_font(true, 26.0f, scale),
+            menu_font(false, 20.0f, scale), menu_font(false, 17.0f, scale)};
 }
 
 int menu_font(bool bold, float ref_px, float scale)
@@ -512,8 +515,7 @@ int menu_slot_mid_y(const UiContext& ctx, MenuButtonSize size, int slot)
 
 float menu_slide_step()
 {
-    // Floored so a stalled frametime can never park a slide short of its end.
-    return std::max(rf::frametime, min_animation_step) / slide_seconds;
+    return ui_animation_step(slide_seconds);
 }
 
 UiRect menu_draw_title_bar(const UiContext& ctx, int x, int right, int canvas_y, const char* title)

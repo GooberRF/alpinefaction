@@ -307,7 +307,7 @@ std::string setting_value_hint(const SettingRow& row)
             else if constexpr (std::is_same_v<T, AccColor>) {
                 return "a color RRGGBB or RRGGBBAA";
             }
-            else if constexpr (std::is_same_v<T, AccOptColor>) {
+            else if constexpr (std::is_same_v<T, AccOptColor> || std::is_same_v<T, AccFnOptColor>) {
                 return "a color RRGGBB, RRGGBBAA or 'default'";
             }
             else if constexpr (std::is_same_v<T, AccOptFloat>) {

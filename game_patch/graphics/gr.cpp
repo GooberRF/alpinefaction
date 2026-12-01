@@ -612,13 +612,6 @@ void gr_invalidate_texture_cache()
     }
 }
 
-void gr_flush_outlines_before_fpgun()
-{
-    if (rf::gr::screen.mode == rf::gr::DIRECT3D && is_d3d11()) {
-        gr::d3d11::flush_outlines_before_fpgun();
-    }
-}
-
 void gr_bitmap_scaled_float(int bitmap_handle, float x, float y, float w, float h,
                             float sx, float sy, float sw, float sh, bool flip_x, bool flip_y, rf::gr::Mode mode)
 {
@@ -734,18 +727,10 @@ CodeInjection gr_d3d_render_lod_vif_injection{
 
 SunLightState gr_get_sun_state()
 {
-    SunLightState state;
     if (!(rf::level.flags & rf::LEVEL_LOADED)) {
-        return state;
+        return SunLightState{};
     }
-    const alpine_lighting::SunState sun = alpine_lighting::sun_state(AlpineLevelProperties::instance());
-    state.enabled = sun.enabled;
-    state.affects_meshes = sun.affects_meshes;
-    state.drives_shadowmap_dir = sun.drives_shadowmap_dir;
-    state.mesh_mode = sun.mesh_mode;
-    state.travel_dir = {sun.travel_dir[0], sun.travel_dir[1], sun.travel_dir[2]};
-    std::copy(std::begin(sun.color), std::end(sun.color), state.color);
-    return state;
+    return sun_light_state(alpine_lighting::sun_state(AlpineLevelProperties::instance()));
 }
 
 float gr_sun_get_mesh_scale(const float* ambient)

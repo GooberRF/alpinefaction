@@ -15,6 +15,8 @@ enum GameLang
 
 void vpackfile_apply_patches();
 GameLang get_installed_game_lang();
+// The credits table the stock credits load: localized_credits.tbl outside English installs.
+const char* credits_tbl_filename();
 bool is_modded_game();
 void vpackfile_find_matching_files(const StringMatcher& query, std::function<void(const char*)> result_consumer);
 void vpackfile_disable_overriding();

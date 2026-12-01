@@ -12,6 +12,16 @@ void apply_sound_enabled()
     set_sound_enabled(g_alpine_game_config.sound_enabled);
 }
 
+bool hit_sounds_shown()
+{
+    return g_alpine_game_config.play_hit_sounds;
+}
+
+bool sound_shown()
+{
+    return g_alpine_game_config.sound_enabled;
+}
+
 const SettingRow rows[] = {
     {
         .id = "sound_enabled",
@@ -25,6 +35,26 @@ const SettingRow rows[] = {
         .flags = SF_APPLY_ON_LOAD,
         .apply = apply_sound_enabled,
         .console_cmd = "dbg_togglesound",
+    },
+    {
+        .id = "master_volume",
+        .key = "MasterVolume",
+        .label = "Master volume",
+        .tooltip = "Volume of all game audio. The sliders below balance the types of sound.",
+        .category = Cat::Audio,
+        .subcategory = "Volumes",
+        .widget = Wid::Slider,
+        .access = AccFloat{&AGS::master_volume, &AGS::set_master_volume,
+            AGS::min_master_volume, AGS::max_master_volume},
+        .apply = snd_ds_apply_master_volume,
+        .console_cmd = "cl_mastervolume",
+        .ui_min = 0.0f,
+        .ui_max = 1.0f,
+        .ui_step = 0.05f,
+        .ui_display_scale = 100.0f,
+        .ui_decimals = 0,
+        .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "effects_volume",
@@ -43,6 +73,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "music_volume",
@@ -61,6 +92,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "messages_volume",
@@ -79,12 +111,13 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "level_sound_volume",
         .key = "LevelSoundVolume",
         .label = "Level sounds volume",
-        .tooltip = "Volume multiplier for level ambient sounds and Play_Sound events.",
+        .tooltip = "Volume of a level's ambient and scripted sounds.",
         .category = Cat::Audio,
         .subcategory = "Volumes",
         .widget = Wid::Slider,
@@ -99,6 +132,7 @@ const SettingRow rows[] = {
         .ui_display_scale = 100.0f,
         .ui_decimals = 0,
         .ui_suffix = "%",
+        .sub_option_shown = sound_shown,
     },
     {
         .id = "play_hit_sounds",
@@ -126,6 +160,7 @@ const SettingRow rows[] = {
         .console_cmd = "cl_hitsounds_min_interval",
         .ui_step = 10.0f,
         .ui_suffix = " ms",
+        .sub_option_shown = hit_sounds_shown,
     },
     {
         .id = "hit_sound_streak_pitch",
@@ -138,6 +173,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::hit_sound_streak_pitch},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_hitsounds_streakpitch",
+        .sub_option_shown = hit_sounds_shown,
     },
     {
         .id = "play_taunt_sounds",
@@ -145,7 +181,7 @@ const SettingRow rows[] = {
         .label = "Taunt voices",
         .tooltip = "Play taunt voice lines.",
         .category = Cat::Audio,
-        .subcategory = "Voice Lines",
+        .subcategory = "Voice lines",
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::play_taunt_sounds},
         .flags = SF_MP_ONLY,
@@ -157,7 +193,7 @@ const SettingRow rows[] = {
         .label = "Global radio voices",
         .tooltip = "Play voice lines for global radio messages.",
         .category = Cat::Audio,
-        .subcategory = "Voice Lines",
+        .subcategory = "Voice lines",
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::play_global_rad_msg_sounds},
         .flags = SF_MP_ONLY,
@@ -168,7 +204,7 @@ const SettingRow rows[] = {
         .label = "Team radio voices",
         .tooltip = "Play voice lines for team radio messages.",
         .category = Cat::Audio,
-        .subcategory = "Voice Lines",
+        .subcategory = "Voice lines",
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::play_team_rad_msg_sounds},
         .flags = SF_MP_ONLY,

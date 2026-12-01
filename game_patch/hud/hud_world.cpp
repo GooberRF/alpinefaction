@@ -1214,7 +1214,7 @@ void build_bag_icon()
         const float seconds = time_left_ms / 1000.0f;
         const std::string label = std::format("{:.1f}", seconds);
 
-        const int font = get_world_hud_font(g_alpine_game_config.get_world_hud_damage_text_scale());
+        const int font = get_world_hud_font(g_alpine_game_config.get_world_hud_countdown_text_scale());
         const auto [text_width, text_height] = rf::gr::get_string_size(label, font);
         const int half_text_width = text_width / 2;
 
@@ -1231,7 +1231,7 @@ static void render_world_hud_countdown(const rf::Vector3& anchor, float y_offset
 {
     const std::string label = std::format("{:.1f}", std::max(0, time_left_ms) / 1000.0f);
 
-    const int font = get_world_hud_font(g_alpine_game_config.get_world_hud_damage_text_scale());
+    const int font = get_world_hud_font(g_alpine_game_config.get_world_hud_countdown_text_scale());
     const auto [text_width, text_height] = rf::gr::get_string_size(label, font);
     const int half_text_width = text_width / 2;
 
@@ -1964,7 +1964,7 @@ ConsoleCommand2 worldhudcproletext_cmd{
         rf::console::print("World HUD control point Attack/Defend text is {}",
                            g_alpine_game_config.world_hud_cp_role_text ? "enabled" : "disabled");
     },
-    "Toggle the Attack/Defend text over control point medallions in Revolution and Escalation",
+    "Toggle the Attack/Defend text over control point medallions in Revolt and Escalation",
     "cl_wh_cproletext",
 };
 

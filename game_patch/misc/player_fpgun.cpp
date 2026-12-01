@@ -412,8 +412,6 @@ float player_fpgun_render_fov(float base_fov)
 CallHook<void(rf::Matrix3&, rf::Vector3&, float, bool, bool)> player_fpgun_render_gr_setup_3d_hook{
     0x004AB411,
     [](rf::Matrix3& viewer_orient, rf::Vector3& viewer_pos, float horizontal_fov, bool zbuffer_flag, bool z_scale) {
-        // Flush VFX mesh outlines so they don't render on top of fpguns.
-        gr_flush_outlines_before_fpgun();
         horizontal_fov = player_fpgun_render_fov(horizontal_fov);
         player_fpgun_render_gr_setup_3d_hook
             .call_target(viewer_orient, viewer_pos, horizontal_fov, zbuffer_flag, z_scale);

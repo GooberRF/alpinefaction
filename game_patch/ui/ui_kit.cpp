@@ -19,6 +19,8 @@ namespace
 constexpr size_t pending_key_max = 64; // each key word queues one entry; the key ring holds 16
 constexpr uint32_t fnv_offset_basis = 2166136261u;
 constexpr uint32_t fnv_prime = 16777619u;
+// How long the wheel must rest, after the mouse moved, before a widget under the cursor may take it.
+constexpr int64_t wheel_hold_rest_ms = 300;
 
 uint32_t fnv1a(std::string_view text)
 {
@@ -77,6 +79,13 @@ bool ui_hover(const UiContext& ctx, const UiRect& r, UiId id)
     return ctx.hover(r, id);
 }
 
+void ui_describe(UiContext& ctx, const UiRect& r, UiId id, int desc)
+{
+    if (!ctx.draw && (ui_hover(ctx, r) || (ctx.focus_visible() && ctx.focus_id() == id))) {
+        ctx.description().hover(desc);
+    }
+}
+
 UiRect ui_draw_rect(const UiContext& ctx, const UiRect& r)
 {
     return UiRect{r.x - ctx.origin_x, r.y - ctx.origin_y, r.w, r.h};
@@ -127,6 +136,16 @@ std::string ui_format_number(float value, const UiNumberFormat& fmt)
     return out;
 }
 
+std::string ui_text_limit_hint(size_t max_len)
+{
+    return std::format("{} characters maximum", max_len);
+}
+
+std::string ui_text_limit_hint(const UiContext& ctx, UiId id, size_t max_len)
+{
+    return ctx.text_limit_hit(id) ? ui_text_limit_hint(max_len) : std::string{};
+}
+
 // ---------------------------------------------------------------------------
 // Text measurement / wrapping
 // ---------------------------------------------------------------------------
@@ -166,6 +185,14 @@ std::string ui_fit_end(std::string_view text, int max_w, int font, bool trim_spa
         }
     }
     return std::string{"..."};
+}
+
+std::string ui_fit_tail(std::string_view text, int max_w, int font)
+{
+    while (!text.empty() && rf::gr::get_string_size(text, font).first > max_w) {
+        text.remove_prefix(1);
+    }
+    return std::string{text};
 }
 
 std::vector<std::string> ui_wrap_text(std::string_view text, int max_w, int font)
@@ -218,6 +245,52 @@ void ui_draw_wrapped(const UiContext& ctx, const UiRect& r, std::string_view tex
     }
 }
 
+std::vector<std::string> ui_split_paragraphs(std::string_view text)
+{
+    std::vector<std::string> paragraphs;
+    std::string current;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        const std::string_view line = trim(text.substr(0, end));
+        text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+        if (line.empty()) {
+            if (!current.empty()) {
+                paragraphs.push_back(std::move(current));
+                current.clear();
+            }
+            continue;
+        }
+        if (!current.empty()) {
+            current += ' ';
+        }
+        current += line;
+    }
+    if (!current.empty()) {
+        paragraphs.push_back(std::move(current));
+    }
+    return paragraphs;
+}
+
+void ui_draw_text_lines(const UiContext& ctx, const std::vector<UiTextLine>& lines, int x, int y, const UiRect& view,
+                        int rule_h)
+{
+    for (const UiTextLine& line : lines) {
+        const int line_y = y + line.y;
+        const int line_h = line.rule ? rule_h : rf::gr::get_font_height(line.font);
+        if (line_y > view.y + view.h || line_y + line_h < view.y) {
+            continue;
+        }
+        const UiRect d = ui_draw_rect(ctx, UiRect{x + line.x, line_y, line.w, 0});
+        rf::gr::set_color(line.color);
+        if (line.rule) {
+            rf::gr::rect(d.x, d.y, d.w, rule_h);
+        }
+        else {
+            rf::gr::string_aligned(line.align, d.x, d.y, line.text.c_str(), line.font);
+        }
+    }
+}
+
 int ui_line_block_height(const std::vector<std::string>& lines, int max_w, int font, int line_h, int max_h)
 {
     const int max_lines = std::max(1, max_h / line_h);
@@ -265,9 +338,16 @@ void ui_draw_line_block(const UiRect& r, const std::vector<std::string>& lines, 
     rf::gr::set_color(red, green, blue, 255);
     for (const auto& line : out) {
         // ui_wrap_text can only break on spaces, so a single long token stays over-wide.
-        rf::gr::string(r.x, y, ui_fit_middle(line, r.w, font).c_str(), font);
+        rf::gr::string(r.x, y, ui_fit_end(line, r.w, font).c_str(), font);
         y += line_h;
     }
+}
+
+float ui_animation_step(float seconds)
+{
+    // Floored so a stalled frametime can never park an animation short of its end.
+    constexpr float min_step = 0.002f;
+    return std::max(rf::frametime, min_step) / seconds;
 }
 
 // ---------------------------------------------------------------------------
@@ -313,6 +393,14 @@ void UiContext::begin_frame(int mouse_x, int mouse_y, int wheel_delta, bool lmb_
     }
     if (mouse_moved_) {
         focus_visible_ = false;
+        wheel_hold_moved_ = true;
+    }
+    const int64_t now = timer::get_i64(1000);
+    if (wheel_delta != 0) {
+        last_wheel_ms_ = now;
+    }
+    if (wheel_held_ && wheel_hold_moved_ && now - last_wheel_ms_ >= wheel_hold_rest_ms) {
+        wheel_held_ = false;
     }
 }
 
@@ -342,6 +430,8 @@ void UiContext::begin_pass(UiPass pass_kind)
     }
 
     hovered_id_ = 0;
+    wheel_claimant_prev_ = wheel_claimant_;
+    wheel_claimant_ = 0;
     focusables_.clear();
     text_seen_this_pass_ = false;
     popup_seen_this_pass_ = false;
@@ -413,6 +503,10 @@ void UiContext::reset()
     toasts_.clear();
     hovered_id_ = 0;
     prev_hovered_id_ = 0;
+    wheel_claimant_ = 0;
+    wheel_claimant_prev_ = 0;
+    wheel_held_ = false;
+    wheel_hold_moved_ = false;
     repeat_id_ = 0;
     repeat_dir_ = 0;
     repeat_count_ = 0;
@@ -576,6 +670,11 @@ void UiContext::set_text_commit_callback(std::function<void(bool commit)> fn)
     text_commit_ = std::move(fn);
 }
 
+bool UiContext::click_outside_text() const
+{
+    return click && text_focus_ != 0 && !ui_point_in(mx, my, text_rect_);
+}
+
 void UiContext::release_text_focus(bool commit)
 {
     if (text_focus_ == 0) {
@@ -592,6 +691,7 @@ void UiContext::release_text_focus(bool commit)
     text_max_len_ = 0;
     text_filter_ = nullptr;
     text_changed_ = false;
+    text_limit_hit_ = false;
     pending_.clear();
 }
 
@@ -627,7 +727,8 @@ void UiContext::push_key(rf::Key key)
     }
     if (code == rf::KEY_V && (static_cast<int>(key) & rf::KEY_CTRLED) != 0) {
         const size_t room = text_max_len_ > text_target_->size() ? text_max_len_ - text_target_->size() : 0;
-        queue_key(PendingKey{PendingKey::Kind::Paste, 0, read_clipboard_text(room)});
+        // One past the room, so a paste cut short flags the length limit.
+        queue_key(PendingKey{PendingKey::Kind::Paste, 0, read_clipboard_text(room + 1)});
         return;
     }
     const int ascii = rf::key_to_ascii(static_cast<int16_t>(key));
@@ -638,10 +739,16 @@ void UiContext::push_key(rf::Key key)
 
 void UiContext::insert_char(char c)
 {
-    if (text_target_ && text_filter_ && text_filter_(c) && text_target_->size() < text_max_len_) {
-        text_target_->push_back(c);
-        text_changed_ = true;
+    if (!text_target_ || !text_filter_ || !text_filter_(c)) {
+        return;
     }
+    if (text_target_->size() >= text_max_len_) {
+        text_limit_hit_ = true;
+        return;
+    }
+    text_target_->push_back(c);
+    text_changed_ = true;
+    text_limit_hit_ = false;
 }
 
 void UiContext::apply_pending_keys()
@@ -669,6 +776,7 @@ void UiContext::apply_pending_keys()
                 if (text && !text->empty()) {
                     text->pop_back();
                     text_changed_ = true;
+                    text_limit_hit_ = false;
                 }
                 break;
             case PendingKey::Kind::Char:
@@ -876,6 +984,7 @@ UiTextInputResult ui_text_input(UiContext& ctx, const UiRect& r, UiId id, std::s
         }
         if (focused_at_entry) {
             ctx.text_seen_this_pass_ = true;
+            ctx.text_rect_ = r;
         }
         if (!focused_at_entry && enabled && ctx.consume_activation(id)) {
             ctx.focus_text(id);
@@ -886,6 +995,7 @@ UiTextInputResult ui_text_input(UiContext& ctx, const UiRect& r, UiId id, std::s
             if (inside && !focused_at_entry) {
                 ctx.release_text_focus(true); // commit whatever box held it
                 ctx.text_focus_ = id;
+                ctx.text_rect_ = r;
                 // Latch on gain as well as on hold.
                 ctx.text_seen_this_pass_ = true;
                 res.gained_focus = true;
@@ -925,8 +1035,9 @@ UiTextInputResult ui_text_input(UiContext& ctx, const UiRect& r, UiId id, std::s
         // Trailing underscore as the caret while typing.
         const std::string shown = focused ? text + "_" : text;
         apply_color(enabled ? ctx.style.input_text : ctx.style.input_text_disabled);
+        const int max_w = d.w - 2 * pad;
         rf::gr::string(d.x + pad, text_y,
-            hud_fit_string(shown, d.w - 2 * pad, nullptr, font).c_str(), font);
+            (focused ? ui_fit_tail(shown, max_w, font) : hud_fit_string(shown, max_w, nullptr, font)).c_str(), font);
     }
     return res;
 }
@@ -955,9 +1066,10 @@ UiScrollRegion ui_scroll_begin(UiContext& ctx, const UiRect& view, int content_h
     region.max_scroll = static_cast<float>(std::max(0, content_h - view.h));
 
     // An open popup owns the wheel, and scrolling would carry its owner away from under it.
-    if (!ctx.draw && region.max_scroll > 0.0f && ctx.wheel != 0 && ctx.popup_id() == 0
+    if (!ctx.draw && region.max_scroll > 0.0f && ctx.wheel != 0 && ctx.popup_id() == 0 && !ctx.wheel_claimed_prev()
         && ui_point_in(ctx.mx, ctx.my, view)) {
         scroll += (ctx.wheel > 0 ? -1.0f : 1.0f) * static_cast<float>(wheel_step);
+        ctx.hold_wheel_claims();
     }
     if (!ctx.draw && ctx.popup_id() == 0) {
         scroll += ctx.analog_scroll;
@@ -1003,31 +1115,13 @@ void ui_scroll_end(UiContext& ctx, UiScrollRegion& region)
     const UiScrollbarGeometry bar = ui_scrollbar_geometry(ctx, region.view, region.content_h, *region.scroll);
 
     if (!ctx.draw && region.draggable && region.id != 0) {
-        // Where on the thumb the drag took hold, so grabbing it never makes it jump.
-        constexpr UiId grab_salt = 0x6AB5C0F1u;
-        float& grab = ctx.scroll_offset(region.id ^ grab_salt);
-        if (ctx.click && ui_point_in(ctx.mx, ctx.my, bar.gutter)) {
-            if (ctx.my < bar.track.y || ctx.my >= bar.track.y + bar.track.h) {
-                const float step = static_cast<float>(region.wheel_step);
-                *region.scroll = std::clamp(*region.scroll + (ctx.my < bar.track.y ? -step : step), 0.0f,
-                                            region.max_scroll);
-            }
-            else {
-                ctx.capture(region.id);
-                const bool on_thumb = ctx.my >= bar.thumb_y && ctx.my < bar.thumb_y + bar.thumb_h;
-                grab = static_cast<float>(on_thumb ? ctx.my - bar.thumb_y : bar.thumb_h / 2);
-            }
+        if (ctx.click && ui_point_in(ctx.mx, ctx.my, bar.gutter) && !ui_point_in(ctx.mx, ctx.my, bar.track)) {
+            const float step = static_cast<float>(region.wheel_step);
+            *region.scroll =
+                std::clamp(*region.scroll + (ctx.my < bar.track.y ? -step : step), 0.0f, region.max_scroll);
         }
-        if (ctx.captured_id() == region.id) {
-            if (ctx.lmb_down) {
-                const int travel = std::max(1, bar.track.h - bar.thumb_h);
-                const float t = std::clamp(
-                    (static_cast<float>(ctx.my - bar.track.y) - grab) / static_cast<float>(travel), 0.0f, 1.0f);
-                *region.scroll = t * region.max_scroll;
-            }
-            else {
-                ctx.release_capture();
-            }
+        if (const std::optional<float> t = ui_scrollbar_drag(ctx, region.id, bar.track, bar.thumb_y, bar.thumb_h)) {
+            *region.scroll = *t * region.max_scroll;
         }
     }
 
@@ -1080,4 +1174,34 @@ UiScrollbarGeometry ui_scrollbar_geometry(const UiContext& ctx, const UiRect& vi
     const float ratio = max_scroll > 0 ? std::clamp(scroll / static_cast<float>(max_scroll), 0.0f, 1.0f) : 0.0f;
     g.thumb_y = g.track.y + static_cast<int>(ratio * static_cast<float>(g.track.h - g.thumb_h));
     return g;
+}
+
+std::optional<float> ui_scrollbar_drag(UiContext& ctx, UiId id, const UiRect& track, int thumb_y, int thumb_h)
+{
+    return ui_scrollbar_drag(ctx, id, track, track, thumb_y, thumb_h);
+}
+
+std::optional<float> ui_scrollbar_drag(UiContext& ctx, UiId id, const UiRect& hit, const UiRect& track, int thumb_y,
+                                       int thumb_h)
+{
+    if (id == 0) {
+        return std::nullopt;
+    }
+    // Where on the thumb the drag took hold, so grabbing it never makes it jump.
+    constexpr UiId grab_salt = 0x6AB5C0F1u;
+    float& grab = ctx.scroll_offset(id ^ grab_salt);
+    if (ctx.click && ui_point_in(ctx.mx, ctx.my, hit)) {
+        ctx.capture(id);
+        const bool on_thumb = ctx.my >= thumb_y && ctx.my < thumb_y + thumb_h;
+        grab = static_cast<float>(on_thumb ? ctx.my - thumb_y : thumb_h / 2);
+    }
+    if (ctx.captured_id() != id) {
+        return std::nullopt;
+    }
+    if (!ctx.lmb_down) {
+        ctx.release_capture();
+        return std::nullopt;
+    }
+    const int travel = std::max(1, track.h - thumb_h);
+    return std::clamp((static_cast<float>(ctx.my - track.y) - grab) / static_cast<float>(travel), 0.0f, 1.0f);
 }
