@@ -18,6 +18,13 @@ struct CustomSoundEntry
     float rolloff;
 };
 
+enum class DsDeviceChangeResult {
+    None,
+    Reinitialized,
+    Suspended,
+    Retry,
+};
+
 void disable_sound_before_cutscene_skip();
 void enable_sound_after_cutscene_skip();
 void set_sound_enabled(bool enabled);
@@ -56,6 +63,7 @@ void snd_ds_set_global_rate(float rate);
 void snd_ds_clear_stretch_cache();
 // Applies a changed master volume to the playing channels
 void snd_ds_apply_master_volume();
+DsDeviceChangeResult snd_ds_handle_device_change();
 int play_local_sound_2d(uint16_t sound_id, int group, float volume);
 void play_local_sound_3d(uint16_t sound_id, rf::Vector3 pos, int group, float volume);
 void play_chat_sound(std::string_view msg, bool is_taunt);

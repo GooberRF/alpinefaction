@@ -5,12 +5,21 @@
 #include <patch_common/StaticBufferResizePatch.h>
 #include <patch_common/AsmOpcodes.h>
 #include <stb_vorbis.h>
+#include <atomic>
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mmdeviceapi.h>
+#include <mutex>
 #include <new>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
+#include <common/ComPtr.h>
 #include "sound.h"
 #include "sound_stretch.h"
 #include "../rf/sound/sound.h"
@@ -467,6 +476,39 @@ CodeInjection snd_ds_init_device_leave_injection{
     },
 };
 
+static CodeInjection snd_ds_init_device_release_on_cooperative_failure_injection{
+    0x00521424,
+    []() {
+        if (rf::direct_sound) {
+            // `rf::direct_sound` is set to `nullptr` after this injection.
+            rf::direct_sound->Release();
+        }
+    },
+};
+
+static void cleanup_failed_ds_init() {
+    IDirectSoundBuffer*& ds_primary_buffer =
+        addr_as_ref<IDirectSoundBuffer*>(0x01AD7A48);
+    if (ds_primary_buffer) {
+        ds_primary_buffer->Release();
+        ds_primary_buffer = nullptr;
+    }
+    IUnknown*& a3d2 = addr_as_ref<IUnknown*>(0x01AED348);
+    if (a3d2) {
+        a3d2->Release();
+        a3d2 = nullptr;
+    }
+    if (rf::direct_sound) {
+        rf::direct_sound->Release();
+        rf::direct_sound = nullptr;
+    }
+    bool& com_initialized = addr_as_ref<bool>(0x01AD751D);
+    if (com_initialized) {
+        CoUninitialize();
+        com_initialized = false;
+    }
+}
+
 void snd_ds_set_channel_pitch(int channel, float ratio)
 {
     g_ds_channel_pitch[channel] = ratio;
@@ -832,6 +874,390 @@ FunHook<void(HMMIO*)> snd_mmio_close_hook{
     },
 };
 
+//
+// Audio output device events.
+//
+
+struct DsDeviceConfig {
+    HWND hwnd = nullptr;
+    int sample_rate = 0;
+    int bits_per_sample = 0;
+    int channels = 0;
+    bool use_ds3d = false;
+    bool use_a3d = false;
+    bool use_eax = false;
+};
+
+static struct DsDeviceChangeContext {
+    std::atomic_bool default_device_changed = false;
+    std::array<std::wstring, 3> default_devices = {};
+    std::mutex default_dev_mutex{};
+    std::optional<DsDeviceConfig> device_cfg{};
+    ComPtr<IMMDeviceEnumerator> device_enumerator{};
+    ComPtr<IMMNotificationClient> notifier{};
+    bool com_inited = false;
+    bool notifier_registered = false;
+    std::optional<std::chrono::steady_clock::time_point> reinit_time_point{};
+} g_ds_device_change_ctx{};
+
+static size_t render_role_index(const ERole role) {
+    switch (role) {
+    case ERole::eConsole:
+        return 0;
+    case ERole::eMultimedia:
+        return 1;
+    case ERole::eCommunications:
+        return 2;
+    default:
+        return g_ds_device_change_ctx.default_devices.size();
+    }
+}
+
+static void update_default_render_device_ids() {
+    constexpr ERole ROLES[] = {
+        ERole::eConsole,
+        ERole::eMultimedia,
+        ERole::eCommunications
+    };
+
+    std::lock_guard lock{g_ds_device_change_ctx.default_dev_mutex};
+    for (size_t i = 0; i < std::size(ROLES); ++i) {
+        IMMDevice* device = nullptr;
+        const HRESULT res = g_ds_device_change_ctx
+            .device_enumerator
+            ->GetDefaultAudioEndpoint(eRender, ROLES[i], &device);
+        LPWSTR device_id = nullptr;
+        if (SUCCEEDED(res)
+            && device
+            && SUCCEEDED(device->GetId(&device_id))
+            && device_id)
+        {
+            g_ds_device_change_ctx.default_devices[i] = device_id;
+        }
+        if (device_id) {
+            CoTaskMemFree(device_id);
+        }
+        if (device) {
+            device->Release();
+        }
+    }
+}
+
+namespace {
+
+class DefaultAudioDeviceNotification final : public IMMNotificationClient {
+    std::atomic<ULONG> ref_count_{1};
+
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** const object) override {
+        if (!object) {
+            return E_POINTER;
+        }
+        if (IsEqualIID(iid, __uuidof(IUnknown))
+            || IsEqualIID(iid, __uuidof(IMMNotificationClient)))
+        {
+            *object = static_cast<IMMNotificationClient*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return ++ref_count_;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG ref_count = --ref_count_;
+        if (!ref_count) {
+            delete this;
+        }
+        return ref_count;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override {
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override {
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override {
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(
+        const EDataFlow flow,
+        const ERole role,
+        const LPCWSTR device_id
+    ) override {
+        if (flow != EDataFlow::eRender || role != ERole::eConsole) {
+            return S_OK;
+        }
+
+        const size_t index = render_role_index(role);
+        if (index >= g_ds_device_change_ctx.default_devices.size()) {
+            return S_OK;
+        }
+
+        bool changed = false;
+        try {
+            std::lock_guard lock{g_ds_device_change_ctx.default_dev_mutex};
+            std::wstring& current_id = g_ds_device_change_ctx.default_devices[index];
+            if (!device_id) {
+                changed = !current_id.empty();
+                current_id.clear();
+            } else if (current_id != device_id) {
+                current_id = device_id;
+                changed = true;
+            }
+        } catch (const std::bad_alloc&) {
+            changed = true;
+        }
+        if (changed) {
+            g_ds_device_change_ctx.default_device_changed.store(true);
+        }
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override {
+        return S_OK;
+    }
+};
+
+}
+
+static void stop_default_audio_device_notifications() {
+    DsDeviceChangeContext& context = g_ds_device_change_ctx;
+    if (context.notifier_registered
+        && context.device_enumerator
+        && context.notifier)
+    {
+        const HRESULT res = context.device_enumerator
+            ->UnregisterEndpointNotificationCallback(context.notifier);
+        if (FAILED(res) && res != E_NOTFOUND) {
+            xlog::warn(
+                "`UnregisterEndpointNotificationCallback` failed (0x{:08x})",
+                static_cast<unsigned>(res)
+            );
+             // Retain resources.  Retry cleanup later.
+            return;
+        }
+    }
+    context.notifier_registered = false;
+    context.device_enumerator.release();
+    context.notifier.release();
+    if (context.com_inited) {
+        CoUninitialize();
+        context.com_inited = false;
+    }
+    {
+        std::lock_guard lock{context.default_dev_mutex};
+        for (std::wstring& device_id : context.default_devices) {
+            device_id.clear();
+        }
+    }
+    context.default_device_changed.store(false);
+    context.reinit_time_point.reset();
+}
+
+static void start_default_audio_device_notifications() {
+    DsDeviceChangeContext& context = g_ds_device_change_ctx;
+    if (context.device_enumerator) {
+        return;
+    }
+
+    {
+        const HRESULT res = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (SUCCEEDED(res)) {
+            context.com_inited = true;
+        } else if (res != RPC_E_CHANGED_MODE) {
+            xlog::warn(
+                "`CoInitializeEx` for audio device notifications failed (0x{:08x})",
+                static_cast<unsigned>(res)
+            );
+            return;
+        }
+    }
+
+    {
+        const HRESULT res = CoCreateInstance(
+            __uuidof(MMDeviceEnumerator),
+            nullptr,
+            CLSCTX_ALL,
+            __uuidof(IMMDeviceEnumerator),
+            reinterpret_cast<void**>(&context.device_enumerator)
+        );
+
+        if (FAILED(res)) {
+            xlog::warn(
+                "Creating audio device enumerator failed (0x{:08x})",
+                static_cast<unsigned>(res)
+            );
+            stop_default_audio_device_notifications();
+            return;
+        }
+    }
+
+    DefaultAudioDeviceNotification* const notifier =
+        new (std::nothrow) DefaultAudioDeviceNotification;
+    if (!notifier) {
+        xlog::error("Creating audio device notification callback failed: out of memory");
+        stop_default_audio_device_notifications();
+        return;
+    }
+
+    context.notifier = notifier;
+    notifier->Release();
+
+    const HRESULT res = context.device_enumerator
+        ->RegisterEndpointNotificationCallback(context.notifier);
+    if (FAILED(res)) {
+        xlog::warn(
+            "`RegisterEndpointNotificationCallback` failed (0x{:08x})",
+            static_cast<unsigned>(res)
+        );
+        stop_default_audio_device_notifications();
+    } else {
+        context.notifier_registered = true;
+        update_default_render_device_ids();
+    }
+}
+
+FunHook<int(HWND, int, int, int, bool, bool, bool)> snd_ds_init_device_hook{
+    0x00521340,
+    [] (
+        HWND hwnd,
+        int sample_rate,
+        int bits_per_sample,
+        int channels,
+        bool use_ds3d,
+        bool use_a3d,
+        bool use_eax
+    ) {
+        g_ds_device_change_ctx.device_cfg =
+            DsDeviceConfig{hwnd, sample_rate, bits_per_sample, channels, use_ds3d, use_a3d, use_eax};
+        const int result = snd_ds_init_device_hook.call_target(
+            hwnd,
+            sample_rate,
+            bits_per_sample,
+            channels, use_ds3d,
+            use_a3d,
+            use_eax
+        );
+        start_default_audio_device_notifications();
+        if (result != 0) {
+            g_ds_device_change_ctx.default_device_changed.store(true);
+        }
+        return result;
+    },
+};
+
+static FunHook<void()> snd_pc_close_hook{
+    0x00543410,
+    [] {
+        stop_default_audio_device_notifications();
+        snd_pc_close_hook.call_target();
+    },
+};
+
+static void reset_ds_state_for_device_change() {
+    ds_release_stretched_buffers([] (const DsStretchedBuffer&) { return true; });
+    rf::snd_ds_close();
+    for (rf::Sound& sound : rf::sounds) {
+        sound.ds_snd_id = -1;
+        sound.is_loaded = false;
+    }
+
+    std::ranges::fill(g_ds_channel_pitch, 1.f);
+    std::ranges::fill(g_ds_channel_stretch, 1.f);
+    std::ranges::fill(g_ds_channel_speed, 1.f);
+    std::ranges::fill(g_ds_channel_unscaled, false);
+    std::ranges::fill(g_ds_channel_looping, false);
+    g_ds_new_channel_unscaled = false;
+    g_ds_last_stretch = 1.f;
+}
+
+DsDeviceChangeResult snd_ds_handle_device_change() {
+    DsDeviceChangeContext& context = g_ds_device_change_ctx;
+    if (rf::sound_backend != rf::SOUND_BACKEND_DS) {
+        return DsDeviceChangeResult::None;
+    }
+
+    const bool device_changed = context.default_device_changed.exchange(false);
+    if (!device_changed) {
+        if (context.reinit_time_point
+            || (!rf::sound_pc_inited
+                && context.device_cfg
+                && context.notifier_registered))
+        {
+            return DsDeviceChangeResult::Retry;
+        }
+        return DsDeviceChangeResult::None;
+    }
+
+    // DirectSound is initialized with a null device GUID, so it follows the default console endpoint used by games.
+    bool has_default_console_device = false;
+    {
+        std::lock_guard lock{context.default_dev_mutex};
+        has_default_console_device =
+            !context.default_devices[render_role_index(ERole::eConsole)].empty();
+    }
+
+    if (!has_default_console_device) {
+        if (rf::sound_pc_inited) {
+            rf::sound_pc_inited = false;
+            reset_ds_state_for_device_change();
+            context.reinit_time_point.reset();
+            return DsDeviceChangeResult::Suspended;
+        }
+        context.reinit_time_point.reset();
+        return DsDeviceChangeResult::Retry;
+    }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (context.reinit_time_point && now < *context.reinit_time_point) {
+        context.default_device_changed.store(true);
+        return DsDeviceChangeResult::Retry;
+    }
+
+    context.reinit_time_point = now + std::chrono::seconds{1};
+
+    if (!context.device_cfg) {
+        xlog::error(
+            "Cannot reinitialize DirectSound after output device change: initialization parameters are unavailable"
+        );
+        context.default_device_changed.store(true);
+        return DsDeviceChangeResult::Retry;
+    }
+
+    rf::sound_pc_inited = false;
+    reset_ds_state_for_device_change();
+
+    const auto& config = *context.device_cfg;
+    if (rf::snd_ds_init_device(
+        config.hwnd,
+        config.sample_rate,
+        config.bits_per_sample,
+        config.channels,
+        config.use_ds3d,
+        config.use_a3d,
+        config.use_eax
+    ) != 0) {
+        cleanup_failed_ds_init();
+        xlog::error("Failed to reinitialize DirectSound after output device change");
+        context.default_device_changed.store(true);
+        return DsDeviceChangeResult::Retry;
+    }
+
+    rf::sound_pc_inited = true;
+    context.reinit_time_point.reset();
+    xlog::info("Reinitialized DirectSound after output device change");
+    return DsDeviceChangeResult::Reinitialized;
+}
+
 void snd_ds_apply_patch()
 {
     // Delete sounds with lowest volume when there is no free slot for a new sound
@@ -858,6 +1284,9 @@ void snd_ds_apply_patch()
 
     // Log information about used sound API
     snd_ds_init_device_leave_injection.install();
+    snd_ds_init_device_release_on_cooperative_failure_injection.install();
+    snd_ds_init_device_hook.install();
+    snd_pc_close_hook.install();
 
     // Set rolloff factor to 0 for DirectSound 3D listener
     // It disables distance-based attenuation model from DirectSound 3D. It is necessary because Red Faction original
