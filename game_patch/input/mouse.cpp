@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <format>
 #include <patch_common/FunHook.h>
+#include <patch_common/CallHook.h>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/AsmWriter.h>
 #include <xlog/xlog.h>
@@ -489,6 +490,21 @@ CodeInjection static_zoom_sensitivity_patch2 {
     },
 };
 
+// In borderless fullscreen mode, our cursor can be clamped at our screen's edge, which,
+// if our window is scaled over a single monitor, leaves a slack zone, where our cursor
+// does not move, until it moves below our clamp.
+CallHook<void(int, int)> mouse_menu_cursor_clamp_hook{
+    0x0051DD86,
+    [] (const int x, const int y) {
+        if (rf::is_main_wnd_active
+            && g_game_config.wnd_mode == GameConfig::FULLSCREEN
+            && GetSystemMetrics(SM_CMONITORS) == 1)
+        {
+            mouse_menu_cursor_clamp_hook.call_target(x, y);
+        }
+    },
+};
+
 // Feed extra mouse buttons (Mouse 4+) into RF's key system as custom scan codes.
 // The controls binding UI picks them up from the key queue like any key press.
 void mouse_handle_xbutton_wm(int rf_btn, bool down)
@@ -520,7 +536,7 @@ void mouse_apply_patch()
     AsmWriter{0x00430B7B}.fmul<float>(AsmRegMem{&g_hull_steer_mouse_scale});
 
     // Do not limit the cursor to the game window if in menu (Win32 mouse)
-    AsmWriter(0x0051DD7C).jmp(0x0051DD8E);
+    mouse_menu_cursor_clamp_hook.install();
 
     // Use `MsgWaitForMultipleObjects` instead of `Sleep` to avoid window activation delay,
     // if `DIERR_INPUTLOST` or `DIERR_NOTACQUIRED`.

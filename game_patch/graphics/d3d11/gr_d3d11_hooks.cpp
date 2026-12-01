@@ -179,9 +179,9 @@ namespace gr::d3d11
             // DXGI_MWA_NO_ALT_ENTER) to prevent it from calling SetFullscreenState internally,
             // which would put the swap chain in an inconsistent state and crash on the next Present().
             if (w_param == VK_RETURN) {
-                auto new_mode = (rf::gr::screen.window_mode == rf::gr::FULLSCREEN)
+                auto new_mode = (rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN)
                     ? rf::gr::WINDOWED
-                    : rf::gr::FULLSCREEN;
+                    : rf::gr::EXCLUSIVE_FULLSCREEN;
                 rf::gr::screen.window_mode = new_mode;
                 update_window_mode();
             }
@@ -911,7 +911,7 @@ namespace gr::d3d11
 
     void update_window_mode()
     {
-        bool want_fullscreen = rf::gr::screen.window_mode == rf::gr::FULLSCREEN;
+        bool want_fullscreen = rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN;
         if (want_fullscreen && !renderer->supports_exclusive_fullscreen()) {
             xlog::error("Cannot enter exclusive fullscreen while D3D11_LowFrameLatency or D3D11_AllowTearing are enabled in alpine_system.ini.");
             rf::gr::screen.window_mode = rf::gr::WINDOWED;
