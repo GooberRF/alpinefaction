@@ -1045,11 +1045,10 @@ static void stop_default_audio_device_notifications() {
              // Retain resources.  Retry cleanup later.
             return;
         }
-        context.notifier_registered = false;
     }
-    
-    context.notifier.release();
+    context.notifier_registered = false;
     context.device_enumerator.release();
+    context.notifier.release();
     if (context.com_inited) {
         CoUninitialize();
         context.com_inited = false;
