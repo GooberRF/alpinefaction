@@ -121,7 +121,7 @@ namespace gr::d3d11
         if (context_) {
             context_->ClearState();
         }
-        if (rf::gr::screen.window_mode == rf::gr::FULLSCREEN) {
+        if (rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN) {
             swap_chain_->SetFullscreenState(FALSE, nullptr);
         }
         if (frame_latency_wait_handle_) {
@@ -132,7 +132,7 @@ namespace gr::d3d11
 
     void Renderer::window_active()
     {
-        if (rf::gr::screen.window_mode == rf::gr::FULLSCREEN) {
+        if (rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN) {
             xlog::info("Entering full screen");
             ShowWindow(hwnd_, SW_RESTORE);
             set_fullscreen_state(true);
@@ -141,7 +141,7 @@ namespace gr::d3d11
 
     void Renderer::window_inactive()
     {
-        if (rf::gr::screen.window_mode == rf::gr::FULLSCREEN) {
+        if (rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN) {
             xlog::info("Exiting full screen");
             set_fullscreen_state(false);
             ShowWindow(hwnd_, SW_MINIMIZE);
@@ -319,7 +319,7 @@ namespace gr::d3d11
             allow_tearing_ = false;
         }
         if (low_frame_latency_) {
-            if (rf::gr::screen.window_mode == rf::gr::FULLSCREEN) {
+            if (rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN) {
                 low_frame_latency_ = false;
                 xlog::warn("LowFrameLatency requires windowed or stretched window mode; disabled in fullscreen");
             }
@@ -328,7 +328,7 @@ namespace gr::d3d11
             }
         }
         if (allow_tearing_) {
-            if (rf::gr::screen.window_mode == rf::gr::FULLSCREEN) {
+            if (rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN) {
                 allow_tearing_ = false;
                 xlog::warn("AllowTearing requires windowed or stretched window mode; disabled in fullscreen");
             }
@@ -422,7 +422,7 @@ namespace gr::d3d11
         else {
             DXGI_SWAP_CHAIN_DESC sd;
             ZeroMemory(&sd, sizeof(sd));
-            sd.BufferCount = rf::gr::screen.window_mode == rf::gr::FULLSCREEN ? 2 : 1;
+            sd.BufferCount = rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN ? 2 : 1;
             sd.BufferDesc.Width = rf::gr::screen.max_w;
             sd.BufferDesc.Height = rf::gr::screen.max_h;
             sd.BufferDesc.Format = swap_chain_format;
@@ -845,7 +845,7 @@ namespace gr::d3d11
         const HRESULT present_hr = swap_chain_->Present(sync_interval, present_flags);
         // DXGI can leave exclusive fullscreen while the window keeps focus, so window_inactive never runs, and a
         // flip-model swap chain then rejects every Present until its buffers are resized. This frame is lost.
-        if (present_hr == DXGI_ERROR_INVALID_CALL && rf::gr::screen.window_mode == rf::gr::FULLSCREEN
+        if (present_hr == DXGI_ERROR_INVALID_CALL && rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN
             && !present_recovered_) {
             BOOL swap_chain_fullscreen = FALSE;
             swap_chain_->GetFullscreenState(&swap_chain_fullscreen, nullptr);

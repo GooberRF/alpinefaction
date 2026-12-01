@@ -78,7 +78,7 @@ const std::optional<DisplayInfo>& gr_get_display()
 static void gr_init_move_window_to_display()
 {
     const auto& display = gr_get_display();
-    if (!display || display->primary || g_game_config.wnd_mode == GameConfig::STRETCHED) {
+    if (!display || display->primary || g_game_config.wnd_mode == GameConfig::FULLSCREEN) {
         return;
     }
     if (rf::gr::screen.window_mode == rf::gr::WINDOWED) {
@@ -91,7 +91,7 @@ static void gr_init_move_window_to_display()
         const int x = std::max(work.left + (work.right - work.left - (rect.right - rect.left)) / 2, work.left);
         SetWindowPos(rf::main_wnd, nullptr, x, work.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    else if (rf::gr::screen.window_mode == rf::gr::FULLSCREEN) {
+    else if (rf::gr::screen.window_mode == rf::gr::EXCLUSIVE_FULLSCREEN) {
         // D3D11 goes fullscreen on the output holding most of the window, and stock sizes it to the primary display
         const RECT& mon = display->monitor_rect;
         SetWindowPos(rf::main_wnd, nullptr, mon.left, mon.top, mon.right - mon.left, mon.bottom - mon.top,
@@ -102,7 +102,7 @@ static void gr_init_move_window_to_display()
 CodeInjection gr_init_stretched_window_injection{
     0x0050C464,
     [](auto& regs) {
-        if (g_game_config.wnd_mode == GameConfig::STRETCHED) {
+        if (g_game_config.wnd_mode == GameConfig::FULLSCREEN) {
             // Make sure stretched window is always full screen
             RECT rect{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
             if (const auto& display = gr_get_display()) {
@@ -665,7 +665,7 @@ void gr_update_texture_filtering()
 ConsoleCommand2 fullscreen_cmd{
     "d_fullscreen",
     []() {
-        gr_set_window_mode(rf::gr::FULLSCREEN);
+        gr_set_window_mode(rf::gr::EXCLUSIVE_FULLSCREEN);
     },
 };
 
@@ -1010,7 +1010,7 @@ void gr_apply_patch()
 {
     const bool headless_bot_graphics_bypass = should_bypass_graphics_init_for_headless_bot();
 
-    if (g_game_config.wnd_mode != GameConfig::FULLSCREEN) {
+    if (g_game_config.wnd_mode != GameConfig::EXCLUSIVE_FULLSCREEN) {
         // Enable windowed mode
         write_mem<u32>(0x004B29A5 + 6, 0xC8);
         gr_init_stretched_window_injection.install();

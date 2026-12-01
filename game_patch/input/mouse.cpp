@@ -496,7 +496,8 @@ CodeInjection static_zoom_sensitivity_patch2 {
 CallHook<void(int, int)> mouse_menu_cursor_clamp_hook{
     0x0051DD86,
     [] (const int x, const int y) {
-        if (g_game_config.wnd_mode == GameConfig::STRETCHED
+        if (rf::is_main_wnd_active
+            && g_game_config.wnd_mode == GameConfig::FULLSCREEN
             && GetSystemMetrics(SM_CMONITORS) == 1)
         {
             mouse_menu_cursor_clamp_hook.call_target(x, y);
