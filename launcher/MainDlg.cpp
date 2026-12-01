@@ -616,7 +616,7 @@ This is not a complete changelog.
 - Realistic lighting and heightmap terrain in the level editor
 - Many stability and performance improvements
 
-<a href="https://www.redfactionwiki.com/wiki/Alpine_Faction_Release_Highlights#Alpine_Faction_1.5.0">See more highlights from this release</a>)";
+<a href="https://www.redfactionwiki.com/wiki/Alpine_Faction_Release_Highlights#Alpine_Faction_1.5.1">See more highlights from this release</a>)";
 
     return std::wstring{content};
 }
