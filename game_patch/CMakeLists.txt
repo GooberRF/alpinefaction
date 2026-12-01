@@ -584,8 +584,8 @@ target_link_libraries(AlpineFaction
     bc7enc_rdo
     gdi32
     winmm
-    ole32
     uuid
+    ole32
     iphlpapi
     ws2_32
     dnsapi
