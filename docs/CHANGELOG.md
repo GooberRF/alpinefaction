@@ -6,6 +6,8 @@ Version 1.6.0 (TBD): Not yet released
 ### Major features
 
 ### Minor features, changes, and enhancements
+[@is-this-c](https://github.com/is-this-c)
+- Re-join timed out servers automatically
 
 ### Bug fixes
 

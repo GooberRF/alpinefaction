@@ -190,14 +190,13 @@ bool multi_join_game(const rf::NetAddr& addr, const std::string& password)
         return false;
     }
 
-    rf::String password2{password.c_str()};
-    g_join_mp_game_seq_data.reset();
     // As stock's JOIN button, so the session has the server's name until its game info answer arrives.
     if (!demo_playback_active()) {
         rf::netgame.name = server_browser_display_name(addr).c_str();
     }
     multi_set_current_server_addr(addr);
-    send_join_req_packet(addr, rf::local_player->name, password2, rf::local_player->net_data->max_update_rate);
+    send_join_req_packet(addr, rf::local_player->name, rf::String{password}, rf::local_player->net_data->max_update_rate);
+    g_timed_out_rejoin_target = {addr, password};
     return true;
 }
 
@@ -360,9 +359,8 @@ FunHook<void(rf::GameState, rf::GameState)> rf_init_state_hook{
                 set_sound_enabled(true);
 
                 if (g_join_mp_game_seq_data) {
-                    const rf::NetAddr& addr = g_join_mp_game_seq_data->addr;
-                    const std::string& password = g_join_mp_game_seq_data->password;
-                    g_join_mp_game_seq_data.reset();
+                    const auto [addr, password] =
+                        std::exchange(*g_join_mp_game_seq_data, {});
                     multi_join_game(addr, password);
                 } else if (g_levelm_filename.has_value()) {
                     start_level_in_multi(g_levelm_filename.value(), g_levelm_game_type);
@@ -954,8 +952,18 @@ bool legacy_menus_enabled()
     return g_legacy_menus;
 }
 
+CodeInjection multi_check_socket_status_timed_out_patch{
+    0x0046E9AA,
+    [] {
+        constexpr float JOIN_WAIT_SEC = 12.f;
+        g_timed_out_rejoin_timer.set_sec(JOIN_WAIT_SEC);
+    },
+};
+
 void misc_init()
 {
+    multi_check_socket_status_timed_out_patch.install();
+
     g_legacy_menus = g_game_config.legacy_menus;
 
     // Static bomb code
