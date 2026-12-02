@@ -17,6 +17,7 @@
 #include "ui_kit.h"
 #include "../misc/alpine_settings.h"
 #include "../misc/settings_registry.h"
+#include "../misc/misc.h"
 #include "../multi/gametype.h"
 #include "../multi/map_thumbnails.h"
 #include "../multi/multi.h"
@@ -1345,6 +1346,16 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
                                    footer_y + (footer_h - rf::gr::get_font_height(body_font)) / 2,
                                    std::format("Refresh in {}s", seconds).c_str(), body_font);
         }
+    }
+
+    if (g_timed_out_rejoin_timer.elapsed()) {
+        std::optional target = std::exchange(g_timed_out_rejoin_target, {});
+        if (rf::gameseq_get_state() == rf::GS_MULTI_SERVER_LIST && target) {
+            xlog::info("Re-joining server due to time out");
+            const auto [addr, password] = std::move(*target);
+            multi_join_game(addr, password);
+        }
+        g_timed_out_rejoin_timer.invalidate();
     }
 
     if (ctx.draw) {

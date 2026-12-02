@@ -5,6 +5,7 @@
 #include <string>
 #include "../rf/multi.h"
 #include "destruction.h"
+#include "../os/os.h"
 
 namespace rf {
     enum GameState : int;
@@ -28,6 +29,8 @@ void main_menu_music_on_setting_changed();
 // While set, the menu background draws nothing: a frame run beneath a menu that paints its own over it.
 void main_menu_set_background_hidden(bool hidden);
 void main_menu_render_egg();
+inline HighResTimer g_timed_out_rejoin_timer{};
+inline std::optional<std::pair<rf::NetAddr, std::string>> g_timed_out_rejoin_target{};
 void set_jump_to_multi_server_list(bool jump);
 void set_jump_to_demo_browser(bool jump);
 void start_join_multi_game_sequence(const rf::NetAddr& addr, const std::string& password);

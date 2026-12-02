@@ -452,7 +452,7 @@ CodeInjection multi_start_injection{
         reset_restricted_cmds_on_init_multi();
         if (g_alpine_game_config.try_disable_textures) {
             evaluate_lightmaps_only();
-        }        
+        }
     },
 };
 
