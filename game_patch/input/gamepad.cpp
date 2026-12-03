@@ -1724,7 +1724,8 @@ static bool is_local_player_vehicle(rf::Entity* entity)
 
 // Inject stick + gyro into vehicle rotation (ci.rot, range ±1.0 like keyboard input).
 // pitch_scale maps the pitch axis into the range the consumer expects of ci.rot.x.
-static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1.0f)
+static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1.0f,
+                                       const VehicleFlightTuning* flight_tuning = nullptr)
 {
     SDL_GamepadAxis rot_x, rot_y;
     float rot_dz;
@@ -1734,14 +1735,19 @@ static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1
     float ry = get_axis(rot_y, rot_dz * k_vehicle_dz_multiplier);
     float joy_yaw_sign   = g_alpine_game_config.gamepad_joy_invert_x ? -1.0f : 1.0f;
     float joy_pitch_sign = g_alpine_game_config.gamepad_joy_invert_y ? 1.0f : -1.0f;
-    // Normalize so that the default sensitivity (2.5) produces 1:1 vehicle scale.
+    // Without flight tuning, default sensitivity (2.5) will scale vehicle input to match expected scale.
     constexpr float k_default_sens = 2.5f;
     float joy_sens = g_alpine_game_config.gamepad_joy_sensitivity / k_default_sens;
-    entity->ai.ci.rot.y += std::clamp(joy_yaw_sign * rx * joy_sens, -1.0f, 1.0f);
-    entity->ai.ci.rot.x += std::clamp(joy_pitch_sign * ry * joy_sens, -1.0f, 1.0f) * pitch_scale;
+    float joy_yaw_scale = 1.0f;
+    float joy_pitch_scale = 1.0f;
+    if (flight_tuning) {
+        joy_yaw_scale = flight_tuning->yaw_rate > 0.0f ? k_default_sens / flight_tuning->yaw_rate : 0.0f;
+        joy_pitch_scale = flight_tuning->pitch_rate > 0.0f ? k_default_sens / flight_tuning->pitch_rate : 0.0f;
+    }
+    entity->ai.ci.rot.y += std::clamp(joy_yaw_sign * rx * joy_sens * joy_yaw_scale, -1.0f, 1.0f);
+    entity->ai.ci.rot.x += std::clamp(joy_pitch_sign * ry * joy_sens * joy_pitch_scale, -1.0f, 1.0f) * pitch_scale;
 
-    // 1/90 scale: 90 deg/s gyro = full keyboard deflection at default sensitivity.
-    // Normalized by k_default_sens so gyro and joystick sensitivity values are equivalent.
+    // Normalized by k_default_sens so input method's camera sensitivity values are equalized.
     if (gyro_look_allowed(true)) {
         float gyro_pitch, gyro_yaw;
         gyro_get_axis_orientation(gyro_pitch, gyro_yaw);
@@ -1753,8 +1759,15 @@ static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1
         float sens = g_alpine_game_config.gamepad_gyro_sensitivity / k_default_sens;
         float yaw_sign = g_alpine_game_config.gamepad_gyro_invert_x ? -1.0f : 1.0f;
         float pitch_sign = g_alpine_game_config.gamepad_gyro_invert_y ? -1.0f : 1.0f;
-        entity->ai.ci.rot.y += std::clamp(yaw_sign * -gyro_yaw * gyro_to_rot * sens, -1.0f, 1.0f);
-        entity->ai.ci.rot.x += std::clamp(pitch_sign * gyro_pitch * gyro_to_rot * sens, -1.0f, 1.0f) * pitch_scale;
+        float gyro_yaw_scale = 1.0f;
+        float gyro_pitch_scale = 1.0f;
+        if (flight_tuning) {
+            constexpr float gyro_rate_scale = k_default_sens * 90.0f * vehicle_deg_to_rad;
+            gyro_yaw_scale = flight_tuning->yaw_rate > 0.0f ? gyro_rate_scale / flight_tuning->yaw_rate : 0.0f;
+            gyro_pitch_scale = flight_tuning->pitch_rate > 0.0f ? gyro_rate_scale / flight_tuning->pitch_rate : 0.0f;
+        }
+        entity->ai.ci.rot.y += std::clamp(yaw_sign * -gyro_yaw * gyro_to_rot * sens * gyro_yaw_scale, -1.0f, 1.0f);
+        entity->ai.ci.rot.x += std::clamp(pitch_sign * gyro_pitch * gyro_to_rot * sens * gyro_pitch_scale, -1.0f, 1.0f) * pitch_scale;
     }
 }
 
@@ -1766,8 +1779,15 @@ void gamepad_apply_vehicle_driver_input(rf::Entity* vehicle)
     // flight model doubles it back; mouse and keys arrive halved, so the stick and gyro must too.
     constexpr float engine_pitch_axis_scale = 0.5f;
     if (is_gamepad_input_active() && is_local_player_vehicle(vehicle)
-        && gamepad_driver_steers_hull())
-        apply_vehicle_camera_input(vehicle, engine_pitch_axis_scale);
+        && gamepad_driver_steers_hull() && !vehicle_physics_camera_owns_driver_look()) {
+        VehicleFlightTuning tuning;
+        if (vehicle_damage_class(vehicle) == VDC_FIGHTER && vehicle->info->name == "Fighter01"
+            && vehicle_physics_class_flight_tuning(VDC_FIGHTER, tuning)) {
+            apply_vehicle_camera_input(vehicle, engine_pitch_axis_scale, &tuning);
+        } else {
+            apply_vehicle_camera_input(vehicle, engine_pitch_axis_scale);
+        }
+    }
 }
 
 FunHook<void(rf::Entity*)> physics_simulate_entity_hook{
@@ -1788,7 +1808,8 @@ FunHook<void(rf::Entity*)> physics_simulate_entity_hook{
             }
         }
 
-        if (is_gamepad_input_active() && is_local_player_vehicle(entity))
+        if (is_gamepad_input_active() && is_local_player_vehicle(entity)
+            && (!rf::is_multi || !vehicle_physics_camera_owns_driver_look()))
             apply_vehicle_camera_input(entity);
 
         physics_simulate_entity_hook.call_target(entity);
