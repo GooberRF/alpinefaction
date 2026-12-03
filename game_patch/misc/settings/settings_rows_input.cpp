@@ -617,7 +617,7 @@ const SettingRow rows[] = {
     {
         .id = "gamepad_gyro_space",
         .key = "GamepadGyroSpace",
-        .label = "Gyro turning axis",
+        .label = "Gyro space",
         .tooltip = "How controller's raw motion input converts to view rotation.",
         .category = Cat::Input,
         .subcategory = "Controller - Gyro",

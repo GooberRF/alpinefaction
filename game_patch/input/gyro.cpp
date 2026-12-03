@@ -347,7 +347,7 @@ ConsoleCommand2 gyro_space_cmd{
         int s = g_alpine_game_config.gamepad_gyro_space;
         rf::console::print("Gyro space: {} ({})", s, gyro_space_names[s]);
     },
-    "Set Gyro turning axis styles (aka Gyro Space)",
+    "Set Gyro space styles",
     "gyro_space <0-4> (valid values: 0=Yaw 1=Roll 2=Local 3=Player 4=World)",
 };
 
