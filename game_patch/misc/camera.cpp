@@ -15,6 +15,7 @@
 #include "../input/gamepad.h"
 #include "../input/mouse.h"
 #include "../rf/entity.h"
+#include "../rf/gameseq.h"
 #include "../rf/level.h"
 #include "../misc/misc.h"
 #include "../misc/alpine_settings.h"
@@ -448,6 +449,13 @@ static float convert_pitch_delta_to_non_linear_space(
 
 static void apply_camera_reset_to_horizon(rf::Entity* entity, float& pitch_delta)
 {
+    if (rf::game_paused || rf::gameseq_get_state() != rf::GS_GAMEPLAY ||
+        rf::console::console_is_visible() || rf::multi_chat_is_say_visible()) {
+        s_camera_resetting = false;
+        s_camera_reset_prev_down = true;
+        return;
+    }
+
     // Track button state every frame so a held button doesn't re-arm after completion.
     if (rf::local_player) {
         const auto action = get_af_control(rf::AlpineControlConfigAction::AF_ACTION_CENTER_VIEW);
@@ -532,7 +540,9 @@ CodeInjection linear_pitch_patch{
         }
         
         // Apply camera reset to horizon if Center View action is pressed
-        apply_camera_reset_to_horizon(entity, pitch_delta);
+        if (drives_local_look) {
+            apply_camera_reset_to_horizon(entity, pitch_delta);
+        }
     },
 };
 
