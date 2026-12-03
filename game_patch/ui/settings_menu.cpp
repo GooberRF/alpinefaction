@@ -1756,8 +1756,7 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
                 items.emplace_back(row.enum_labels[i]);
             }
             const std::string_view row_id{row.id};
-            const bool dropdown = pos < 0 || row_id == "gamepad_gyro_autocalibration"
-                || row_id == "gamepad_gyro_ratcheting";
+            const bool dropdown = pos < 0 || row_id == "gamepad_gyro_ratcheting";
             if (dropdown ? form_dropdown(ctx, line, id, items, pos, font)
                          : form_choice(ctx, line, id, items, pos, font)) {
                 write_row(row, std::to_string(setting_enum_value(row, offered[pos])));

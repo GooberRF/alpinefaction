@@ -30,6 +30,16 @@ bool gyro_ratcheting_offered(int value)
     return value < 4 || gamepad_is_touchpad_supported();
 }
 
+bool gyro_camera_shown()
+{
+    return g_alpine_game_config.gamepad_gyro_enabled && gamepad_is_motionsensors_supported();
+}
+
+bool flick_stick_shown()
+{
+    return g_alpine_game_config.gamepad_joy_camera;
+}
+
 const char* needs_gyro_enabled()
 {
     if (const char* reason = needs_motion_sensors()) {
@@ -341,7 +351,7 @@ const SettingRow rows[] = {
     {
         .id = "gamepad_joy_sensitivity",
         .key = "GamepadCameraSensitivity",
-        .label = "Camera sensitivity",
+        .label = "Joystick camera sensitivity",
         .tooltip = "How fast the view turns with joystick",
         .category = Cat::Input,
         .subcategory = "Controller",
@@ -357,7 +367,7 @@ const SettingRow rows[] = {
     {
         .id = "gamepad_joy_scope_sens",
         .key = "GamepadScopeSensitivityModifier",
-        .label = "Scope sensitivity",
+        .label = "Joystick scope sensitivity",
         .tooltip = "Controller stick sensitivity multiplier while zoomed.",
         .category = Cat::Input,
         .subcategory = "Controller",
@@ -373,7 +383,7 @@ const SettingRow rows[] = {
     {
         .id = "gamepad_joy_scanner_sens",
         .key = "GamepadScannerSensitivityModifier",
-        .label = "Scanner sensitivity",
+        .label = "Joystick scanner sensitivity",
         .tooltip = "Controller stick sensitivity multiplier in the rail driver scanner.",
         .category = Cat::Input,
         .subcategory = "Controller",
@@ -389,8 +399,8 @@ const SettingRow rows[] = {
     {
         .id = "gamepad_move_deadzone",
         .key = "GamepadMoveDeadzone",
-        .label = "Move stick deadzone",
-        .tooltip = "Left stick range ignored as drift.",
+        .label = "Joystick movement deadzone",
+        .tooltip = "Joystick movement range ignored as drift.",
         .category = Cat::Input,
         .subcategory = "Controller",
         .widget = Wid::Slider,
@@ -402,8 +412,8 @@ const SettingRow rows[] = {
     {
         .id = "gamepad_look_deadzone",
         .key = "GamepadLookDeadzone",
-        .label = "Look stick deadzone",
-        .tooltip = "Right stick range ignored as drift.",
+        .label = "Joystick camera deadzone",
+        .tooltip = "Joystick camera range ignored as drift.",
         .category = Cat::Input,
         .subcategory = "Controller",
         .widget = Wid::Slider,
@@ -471,6 +481,7 @@ const SettingRow rows[] = {
         .flags = SF_ADVANCED,
         .console_cmd = "gyro_vehicle_camera",
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_sensitivity",
@@ -487,6 +498,7 @@ const SettingRow rows[] = {
         .ui_nudge = 0.1f,
         .ui_decimals = 2,
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_scope_sens",
@@ -504,6 +516,7 @@ const SettingRow rows[] = {
         .ui_nudge = 0.05f,
         .ui_decimals = 2,
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_scanner_sens",
@@ -521,12 +534,13 @@ const SettingRow rows[] = {
         .ui_nudge = 0.05f,
         .ui_decimals = 2,
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_ratcheting",
         .key = "GamepadGyroRatchetingMode",
         .label = "Gyro ratcheting",
-        .tooltip = "When gyro camera is active: can it be always enabled, held, toggled or touched.",
+        .tooltip = "When gyro camera is active: can it be always on, held, toggled or touched.",
         .category = Cat::Input,
         .subcategory = "Controller - Gyro",
         .widget = Wid::Enum,
@@ -536,12 +550,13 @@ const SettingRow rows[] = {
         .console_cmd = "gyro_ratcheting",
         .unavailable_reason = needs_gyro_enabled,
         .describe = describe_gyro_ratcheting,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_tightening",
         .key = "GamepadGyroTightening",
         .label = "Gyro tightening",
-        .tooltip = "Steadies movement by reducing gyro camera speed.",
+        .tooltip = "Reduces camera speed based on gyro's slower movements.",
         .category = Cat::Input,
         .subcategory = "Controller - Gyro",
         .widget = Wid::Slider,
@@ -550,12 +565,13 @@ const SettingRow rows[] = {
         .ui_nudge = 1.0f,
         .ui_decimals = 1,
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_smoothing",
         .key = "GamepadGyroSmoothing",
         .label = "Gyro smoothing",
-        .tooltip = "Smoothes gyro camera input.",
+        .tooltip = "Smoothes gyro camera movements.",
         .category = Cat::Input,
         .subcategory = "Controller - Gyro",
         .widget = Wid::Slider,
@@ -564,12 +580,13 @@ const SettingRow rows[] = {
         .ui_nudge = 1.0f,
         .ui_decimals = 1,
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_vh_mixer",
         .key = "GamepadGyroVHMixer",
         .label = "Gyro vertical / horizontal ratio",
-        .tooltip = "Negative values reduce vertical gyro movement, positive values reduce horizontal.",
+        .tooltip = "Reduces gyro's vertical or horizontal camera sensitivity. Negative values reduce vertical gyro movement, positive values reduce horizontal.",
         .category = Cat::Input,
         .subcategory = "Controller - Gyro",
         .widget = Wid::Slider,
@@ -579,6 +596,7 @@ const SettingRow rows[] = {
         .ui_suffix = "%",
         .ui_zero_label = "1:1",
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_space",
@@ -592,6 +610,7 @@ const SettingRow rows[] = {
         ENUM_LABELS(labels_gyro_space),
         .console_cmd = "gyro_space",
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_invert_x",
@@ -604,6 +623,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::gamepad_gyro_invert_x},
         .console_cmd = "gyro_invert_x",
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_invert_y",
@@ -616,12 +636,13 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::gamepad_gyro_invert_y},
         .console_cmd = "gyro_invert_y",
         .unavailable_reason = needs_gyro_enabled,
+        .sub_option_shown = gyro_camera_shown,
     },
     {
         .id = "gamepad_gyro_autocalibration",
         .key = "GamepadGyroAutocalibrationMode",
         .label = "Gyro auto-calibration",
-        .tooltip = "Automatically corrects gyro drift.",
+        .tooltip = "Detects motion sensor noise to prevent gyro drift.",
         .category = Cat::Input,
         .subcategory = "Controller - Gyro",
         .widget = Wid::Enum,
@@ -635,7 +656,7 @@ const SettingRow rows[] = {
         .id = "gamepad_joy_camera",
         .key = "GamepadJoyCamera",
         .label = "Flick stick camera",
-        .tooltip = "Control the camera by flicking and rotating the stick. Gyro Aiming or Mixed Input is recommended",
+        .tooltip = "Control the camera by flicking and rotating the camera stick. Gyro Aiming or Mixed Input is recommended",
         .category = Cat::Input,
         .subcategory = "Controller - Flick Stick",
         .widget = Wid::Toggle,
@@ -655,6 +676,7 @@ const SettingRow rows[] = {
         .ui_nudge = 0.05f,
         .ui_decimals = 2,
         .unavailable_reason = needs_flick_stick,
+        .sub_option_shown = flick_stick_shown,
     },
     {
         .id = "gamepad_flickstick_deadzone",
@@ -669,6 +691,7 @@ const SettingRow rows[] = {
         .ui_nudge = 0.01f,
         .ui_decimals = 2,
         .unavailable_reason = needs_flick_stick,
+        .sub_option_shown = flick_stick_shown,
     },
     {
         .id = "gamepad_flickstick_release_deadzone",
@@ -683,6 +706,7 @@ const SettingRow rows[] = {
         .ui_nudge = 0.01f,
         .ui_decimals = 2,
         .unavailable_reason = needs_flick_stick,
+        .sub_option_shown = flick_stick_shown,
     },
     {
         .id = "gamepad_flickstick_smoothing",
@@ -697,6 +721,7 @@ const SettingRow rows[] = {
         .ui_nudge = 0.01f,
         .ui_decimals = 2,
         .unavailable_reason = needs_flick_stick,
+        .sub_option_shown = flick_stick_shown,
     },
     {
         .id = "gamepad_flickstick_invert",
@@ -709,6 +734,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::gamepad_flickstick_invert},
         .console_cmd = "joy_flickstick_invert",
         .unavailable_reason = needs_flick_stick,
+        .sub_option_shown = flick_stick_shown,
     },
     {
         .id = "gamepad_flickstick_allow_scoped",
@@ -721,6 +747,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::gamepad_flickstick_allow_scoped},
         .console_cmd = "joy_flickstick_allow_scoped",
         .unavailable_reason = needs_flick_stick,
+        .sub_option_shown = flick_stick_shown,
     },
     {
         .id = "gamepad_joy_menu_cursor_sensitivity",
