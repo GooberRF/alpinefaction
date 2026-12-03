@@ -178,6 +178,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `joy_camera_invert_y` | `[0\|1]` | Inverts the camera stick Y-axis. Default: off. |
 | `gyro_camera` | `[0\|1]` | Enables gyro camera control. Default: off. |
 | `gyro_sens` | `[value]` | Sets gyro sensitivity (minimum 0). Default: 2.5. |
+| `gyro_acceleration` | `[0-10]` | Increases gyro camera's sensitivity based on movement speed. Default: 0. |
 | `gyro_scanner_sens` | `[value]` | Sets the gyro scanner sensitivity modifier (0.01-10). Default: 0.25. |
 | `gyro_scope_sens` | `[value]` | Sets the gyro scope sensitivity modifier (0.01-10). Default: 0.25. |
 | `gyro_invert_x` | `[0\|1]` | Inverts the gyro camera X-axis. Default: off. |

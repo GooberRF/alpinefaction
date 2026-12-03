@@ -1523,11 +1523,12 @@ static void gamepad_apply_gyro(bool has_player_entity, float& yaw_delta, float& 
 {
     float gyro_pitch, gyro_yaw;
     gyro_get_axis_orientation(gyro_pitch, gyro_yaw);
+    float gyro_sensitivity = gyro_get_acceleration(gyro_pitch, gyro_yaw);
     gyro_apply_smoothing(gyro_pitch, gyro_yaw);
     gyro_apply_tightening(gyro_pitch, gyro_yaw);
 
     constexpr float deg2rad = 3.14159265f / 180.0f;
-    float sens = g_alpine_game_config.gamepad_gyro_sensitivity * deg2rad * rf::frametime;
+    float sens = gyro_sensitivity * deg2rad * rf::frametime;
 
     float gyro_zoom_sens = compute_zoom_sensitivity_scale(has_player_entity,
         g_gamepad_scanner_gyro_sensitivity_value, g_gamepad_scope_gyro_sensitivity_value,
@@ -1751,12 +1752,13 @@ static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1
     if (gyro_look_allowed(true)) {
         float gyro_pitch, gyro_yaw;
         gyro_get_axis_orientation(gyro_pitch, gyro_yaw);
+        float gyro_sensitivity = gyro_get_acceleration(gyro_pitch, gyro_yaw);
         gyro_apply_smoothing(gyro_pitch, gyro_yaw);
         gyro_apply_tightening(gyro_pitch, gyro_yaw);
         gyro_apply_vh_mixer(gyro_pitch, gyro_yaw);
 
         constexpr float gyro_to_rot = 1.0f / 90.0f;
-        float sens = g_alpine_game_config.gamepad_gyro_sensitivity / k_default_sens;
+        float sens = gyro_sensitivity / k_default_sens;
         float yaw_sign = g_alpine_game_config.gamepad_gyro_invert_x ? -1.0f : 1.0f;
         float pitch_sign = g_alpine_game_config.gamepad_gyro_invert_y ? -1.0f : 1.0f;
         float gyro_yaw_scale = 1.0f;

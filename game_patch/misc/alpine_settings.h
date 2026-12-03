@@ -588,6 +588,7 @@ struct AlpineGameSettings
     bool gamepad_swap_sticks = false;
     bool gamepad_gyro_enabled = false;
     float gamepad_gyro_sensitivity = 2.5f;
+    float gamepad_gyro_acceleration = 0.0f;
     bool gamepad_gyro_vehicle_camera = false;
     int gamepad_gyro_autocalibration_mode = 1; // 0=Off, 1=OnlyInMenu, 2=Always
     int gamepad_gyro_space = 3; // GyroSpace: Yaw=0  Roll=1  Local=2  Player=3  World=4

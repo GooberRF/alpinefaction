@@ -136,6 +136,18 @@ void gyro_get_calibrated_rates(float& out_pitch_dps, float& out_yaw_dps)
     g_motion.GetWorldSpaceGyro(out_pitch_dps, out_yaw_dps);
 }
 
+float gyro_get_acceleration(float pitch_dps, float yaw_dps)
+{
+    float sensitivity = g_alpine_game_config.gamepad_gyro_sensitivity;
+    float acceleration = g_alpine_game_config.gamepad_gyro_acceleration;
+    if (acceleration > 0.0f) {
+        constexpr float fast_speed_dps = 75.0f;
+        float speed = std::hypot(pitch_dps, yaw_dps);
+        sensitivity += acceleration * std::clamp(speed / fast_speed_dps, 0.0f, 1.0f);
+    }
+    return sensitivity;
+}
+
 // Gyro tightening is based on GyroWiki documents
 // http://gyrowiki.jibbsmart.com/blog:good-gyro-controls-part-1:the-gyro-is-a-mouse#toc9
 void gyro_apply_tightening(float& pitch_dps, float& yaw_dps)
@@ -359,6 +371,22 @@ ConsoleCommand2 gyro_invert_x_cmd{
     "gyro_invert_x <0|1>",
 };
 
+ConsoleCommand2 gyro_acceleration_cmd{
+    "gyro_acceleration",
+    [](std::optional<float> val) {
+        if (val) {
+            if (!std::isfinite(*val)) {
+                rf::console::print("Gyro acceleration must be finite");
+                return;
+            }
+            g_alpine_game_config.gamepad_gyro_acceleration = std::clamp(*val, 0.0f, 10.0f);
+        }
+        rf::console::print("Gyro acceleration: {:.1f}", g_alpine_game_config.gamepad_gyro_acceleration);
+    },
+    "Set gyro acceleration",
+    "gyro_acceleration <value> (valid range: 0.0 - 10.0)",
+};
+
 ConsoleCommand2 gyro_tightening_cmd{
     "gyro_tightening",
     [](std::optional<float> val) {
@@ -403,6 +431,7 @@ void gyro_apply_patch()
     gyro_space_cmd.register_cmd();
     gyro_invert_y_cmd.register_cmd();
     gyro_invert_x_cmd.register_cmd();
+    gyro_acceleration_cmd.register_cmd();
     gyro_tightening_cmd.register_cmd();
     gyro_smoothing_cmd.register_cmd();
     gyro_vh_cmd.register_cmd();
