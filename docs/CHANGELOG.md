@@ -6,6 +6,8 @@ Version 1.6.0 (TBD): Not yet released
 ### Major features
 
 ### Minor features, changes, and enhancements
+[@GooberRF](https://github.com/GooberRF)
+- Turn the scope lens effect off by default (`r_scopeglass 0`)
 
 ### Bug fixes
 

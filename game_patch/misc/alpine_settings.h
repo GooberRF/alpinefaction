@@ -468,7 +468,7 @@ struct AlpineGameSettings
     // 0=off, 1=light, 2=heavy scope lens (d3d11 only)
     static constexpr int min_scope_glass = 0;
     static constexpr int max_scope_glass = 2;
-    int scope_glass = 2;
+    int scope_glass = 0;
     void set_scope_glass(int value)
     {
         scope_glass = std::clamp(value, min_scope_glass, max_scope_glass);
