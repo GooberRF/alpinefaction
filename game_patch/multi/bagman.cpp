@@ -735,7 +735,11 @@ void bagman_apply_bag_mesh(rf::Item* item, int item_type)
 {
     if (item && rf::is_multi && g_bag_mesh_exists && gt_is_bagman_any()
         && item_type == g_bagman_info.bag_item_type) {
-        rf::item_restore_mesh(item, kBagMeshFilename);
+        // item_restore_mesh would leak the mesh the item was created with
+        rf::obj_delete_mesh(item);
+        if (!rf::obj_create_mesh(item, kBagMeshFilename, rf::MESH_TYPE_STATIC)) {
+            rf::obj_flag_dead(item);
+        }
     }
 }
 

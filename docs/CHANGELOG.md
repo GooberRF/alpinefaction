@@ -10,6 +10,9 @@ Version 1.6.0 (TBD): Not yet released
 - Turn the scope lens effect off by default (`r_scopeglass 0`)
 
 ### Bug fixes
+[@GooberRF](https://github.com/GooberRF)
+- Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
+- Fix a mesh leak in Bagman and Team Bagman that could crash clients and servers after long sessions
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
