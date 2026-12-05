@@ -122,6 +122,7 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "BackgroundThrottle", "", SettingKind::flag, &alpine.background_throttle},
         {"Alpine", "ForceLOD0", "", SettingKind::flag, &alpine.force_lod0},
         {"Alpine", "PlacementFollowsTree", "", SettingKind::flag, &alpine.placement_follows_tree},
+        {"Alpine", "MirrorAcrossWorldAxes", "", SettingKind::flag, &alpine.mirror_across_world_axes},
         {"Alpine", "PreviewLevelFog", "", SettingKind::flag, &alpine.preview_level_fog},
         {"Alpine", "ShowInvisibleFaces", "", SettingKind::flag, &alpine.show_invisible_faces},
         {"Alpine", "ShowBackFaces", "", SettingKind::flag, &alpine.show_back_faces},
@@ -454,6 +455,7 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
         set_check(hdlg, IDC_PREFS_BACKGROUND_THROTTLE, g_editor_settings.background_throttle);
         set_check(hdlg, IDC_PREFS_FORCE_LOD0, g_editor_settings.force_lod0);
         set_check(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE, g_editor_settings.placement_follows_tree);
+        set_check(hdlg, IDC_PREFS_MIRROR_WORLD_AXES, g_editor_settings.mirror_across_world_axes);
         update_hover_color_controls(hdlg);
         return TRUE;
     }
@@ -487,6 +489,9 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
         break;
     case IDC_PREFS_PLACEMENT_FOLLOWS_TREE:
         g_editor_settings.placement_follows_tree = is_checked(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE);
+        break;
+    case IDC_PREFS_MIRROR_WORLD_AXES:
+        g_editor_settings.mirror_across_world_axes = is_checked(hdlg, IDC_PREFS_MIRROR_WORLD_AXES);
         break;
     default:
         return FALSE;

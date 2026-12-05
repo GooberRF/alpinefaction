@@ -8,6 +8,7 @@ Version 1.6.0 (TBD): Not yet released
 ### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
 - Turn the scope lens effect off by default (`r_scopeglass 0`)
+- Make the level editor `Mirror` tool mirror in place, across the center of the selection, with a new preferences option to mirror across the world axes instead
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

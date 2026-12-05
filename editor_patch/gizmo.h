@@ -1,12 +1,15 @@
 #pragma once
 
+#include <span>
 #include <windows.h>
 #include <common/mover_path.h>
 
+struct BrushNode;
 struct CDedLevel;
 struct DedObject;
 struct EditorViewport;
 struct UndoEntry;
+struct Vector3;
 
 // The viewport transform gizmo: the top bar's Select / Move / Rotate / Scale buttons, Snap and Scale step, hotkeys
 // 1-5, the handles drawn over every view at a constant screen size, and handle drags, each recorded as one stock
@@ -39,6 +42,8 @@ bool gizmo_holds_view_focus();
 bool gizmo_cancel_drag();
 
 bool gizmo_snapping();
+// The gizmo's pivot for these brushes and objects: the center of their bounds. False if there is nothing to bound.
+bool gizmo_selection_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot);
 void gizmo_commit_keyframe_path(CDedLevel& level, DedObject& keyframe, const mover_path::KeyframeData& before,
                                 const mover_path::KeyframeData& after);
 

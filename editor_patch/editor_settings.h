@@ -18,6 +18,7 @@ struct EditorSettings
     bool background_throttle = true;
     bool force_lod0 = true;
     bool placement_follows_tree = true;
+    bool mirror_across_world_axes = false;
     // Level > Repair holes when building
     bool repair_build_holes = true;
     // Level > Rebuild with out-of-level areas
