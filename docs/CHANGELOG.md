@@ -14,6 +14,8 @@ Version 1.6.0 (TBD): Not yet released
 [@GooberRF](https://github.com/GooberRF)
 - Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
 - Fix a mesh leak in Bagman and Team Bagman that could crash clients and servers after long sessions
+- Fix numpad Enter not running commands in the new console
+- Fix the new console falsely echoing a command when Enter is pressed with a modifier
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

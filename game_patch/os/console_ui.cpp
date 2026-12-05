@@ -523,13 +523,15 @@ CallHook<int()> console_handle_input_key_get_hook{
         if (g_filter_mode ? handle_filter_key(key) : handle_edit_key(key)) {
             return 0;
         }
-        if (!g_filter_mode && (base == rf::KEY_ENTER || base == rf::KEY_PADENTER) && rf::console::cmd_line_len > 0) {
+        const bool submit = !g_filter_mode && (key == rf::KEY_ENTER || key == rf::KEY_PADENTER);
+        if (submit && rf::console::cmd_line_len > 0) {
             const std::string echo = std::string{"> "} + rf::console::cmd_line;
             rf::console::output(echo.c_str(), &palette::command);
         }
         // Stock handles it (Enter, history, Tab, paste, Esc/~); all of those leave the cursor at the end.
         g_cursor = INT_MAX;
-        return raw;
+        // Stock only submits on unmodified main Enter.
+        return submit ? (raw & ~rf::KEY_MASK) | rf::KEY_ENTER : raw;
     },
 };
 
