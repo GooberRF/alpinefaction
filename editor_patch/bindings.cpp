@@ -16,6 +16,7 @@
 #include <vector>
 #include <common/utils/string-utils.h>
 #include <patch_common/CallHook.h>
+#include <patch_common/Traits.h>
 #include <xlog/xlog.h>
 #include "bindings.h"
 #include "gizmo.h"
@@ -34,77 +35,6 @@ static constexpr UINT cmd_morph = 0x8076;
 static constexpr UINT cmd_properties = 0x8019;
 static constexpr UINT cmd_calculate_lightmaps = 0x8044;
 static constexpr UINT cmd_calculate_lighting = 0x8045;
-
-// DirectInput scancodes, as RED's key system indexes its keys (0x80 set for an extended key)
-static constexpr uint8_t DIK_1 = 0x02;
-static constexpr uint8_t DIK_2 = 0x03;
-static constexpr uint8_t DIK_3 = 0x04;
-static constexpr uint8_t DIK_4 = 0x05;
-static constexpr uint8_t DIK_5 = 0x06;
-static constexpr uint8_t DIK_6 = 0x07;
-static constexpr uint8_t DIK_7 = 0x08;
-static constexpr uint8_t DIK_8 = 0x09;
-static constexpr uint8_t DIK_MINUS = 0x0C;
-static constexpr uint8_t DIK_EQUALS = 0x0D;
-static constexpr uint8_t DIK_BACK = 0x0E;
-static constexpr uint8_t DIK_Q = 0x10;
-static constexpr uint8_t DIK_W = 0x11;
-static constexpr uint8_t DIK_E = 0x12;
-static constexpr uint8_t DIK_R = 0x13;
-static constexpr uint8_t DIK_T = 0x14;
-static constexpr uint8_t DIK_Y = 0x15;
-static constexpr uint8_t DIK_U = 0x16;
-static constexpr uint8_t DIK_I = 0x17;
-static constexpr uint8_t DIK_O = 0x18;
-static constexpr uint8_t DIK_P = 0x19;
-static constexpr uint8_t DIK_LBRACKET = 0x1A;
-static constexpr uint8_t DIK_RBRACKET = 0x1B;
-static constexpr uint8_t DIK_RETURN = 0x1C;
-static constexpr uint8_t DIK_A = 0x1E;
-static constexpr uint8_t DIK_S = 0x1F;
-static constexpr uint8_t DIK_D = 0x20;
-static constexpr uint8_t DIK_F = 0x21;
-static constexpr uint8_t DIK_G = 0x22;
-static constexpr uint8_t DIK_H = 0x23;
-static constexpr uint8_t DIK_J = 0x24;
-static constexpr uint8_t DIK_K = 0x25;
-static constexpr uint8_t DIK_L = 0x26;
-static constexpr uint8_t DIK_BACKSLASH = 0x2B;
-static constexpr uint8_t DIK_Z = 0x2C;
-static constexpr uint8_t DIK_X = 0x2D;
-static constexpr uint8_t DIK_C = 0x2E;
-static constexpr uint8_t DIK_V = 0x2F;
-static constexpr uint8_t DIK_B = 0x30;
-static constexpr uint8_t DIK_N = 0x31;
-static constexpr uint8_t DIK_M = 0x32;
-static constexpr uint8_t DIK_SPACE = 0x39;
-static constexpr uint8_t DIK_F4 = 0x3E;
-static constexpr uint8_t DIK_F5 = 0x3F;
-static constexpr uint8_t DIK_F7 = 0x41;
-static constexpr uint8_t DIK_F8 = 0x42;
-static constexpr uint8_t DIK_NUMPAD7 = 0x47;
-static constexpr uint8_t DIK_NUMPAD8 = 0x48;
-static constexpr uint8_t DIK_NUMPAD9 = 0x49;
-static constexpr uint8_t DIK_SUBTRACT = 0x4A;
-static constexpr uint8_t DIK_NUMPAD4 = 0x4B;
-static constexpr uint8_t DIK_NUMPAD6 = 0x4D;
-static constexpr uint8_t DIK_ADD = 0x4E;
-static constexpr uint8_t DIK_NUMPAD1 = 0x4F;
-static constexpr uint8_t DIK_NUMPAD2 = 0x50;
-static constexpr uint8_t DIK_NUMPAD3 = 0x51;
-static constexpr uint8_t DIK_DECIMAL = 0x53;
-static constexpr uint8_t DIK_NUMPADENTER = 0x9C;
-static constexpr uint8_t DIK_HOME = 0xC7;
-static constexpr uint8_t DIK_UP = 0xC8;
-static constexpr uint8_t DIK_PRIOR = 0xC9;
-static constexpr uint8_t DIK_LEFT = 0xCB;
-static constexpr uint8_t DIK_RIGHT = 0xCD;
-static constexpr uint8_t DIK_END = 0xCF;
-static constexpr uint8_t DIK_DOWN = 0xD0;
-static constexpr uint8_t DIK_NEXT = 0xD1;
-static constexpr uint8_t DIK_DELETE = 0xD3;
-static constexpr uint8_t DIK_LWIN = 0xDB;
-static constexpr uint8_t DIK_RWIN = 0xDC;
 
 static constexpr uint8_t mod_ctrl = 1;
 static constexpr uint8_t mod_shift = 2;
@@ -554,8 +484,7 @@ static uint8_t vk_to_key(UINT vk)
     return static_cast<uint8_t>((code & 0x7F) | (extended ? 0x80 : 0));
 }
 
-// As RED's key system reads it (0x004B5C70)
-static uint8_t message_key(LPARAM lp)
+uint8_t bindings_message_key(LPARAM lp)
 {
     const uint8_t key = static_cast<uint8_t>((lp >> 16) & 0xFF);
     return (lp & (1 << 24)) ? static_cast<uint8_t>(key + 0x80) : key;
@@ -734,6 +663,16 @@ static bool is_dispatched(const Action& a, const KeyChord& c)
     return a.mech == Mech::gizmo || (a.mech == Mech::accel && is_typing_chord(c));
 }
 
+static void compact(KeyChords& chords)
+{
+    if (chords[0].empty() && !chords[1].empty()) {
+        std::swap(chords[0], chords[1]);
+    }
+    if (chords[0] == chords[1]) {
+        chords[1] = {};
+    }
+}
+
 static KeyChord default_chord(const KeyDef& def)
 {
     if (!def.key) return {};
@@ -748,7 +687,10 @@ static void init_tables()
     g_ext_index.fill(-1);
     for (int i = 0; i < action_count; i++) {
         const Action& a = actions[i];
-        g_defaults.push_back({default_chord(a.defaults[0]), default_chord(a.defaults[1])});
+        KeyChords chords{default_chord(a.defaults[0]), default_chord(a.defaults[1])};
+        // Compacted as bound keys are, so an action left at its defaults compares equal to them
+        compact(chords);
+        g_defaults.push_back(chords);
         if (a.ext != no_ext) {
             g_ext_index[a.ext] = i;
         }
@@ -853,8 +795,8 @@ static bool chords_conflict(const Action& a, const KeyChord& ca, const Action& b
         const KeyChord& co = a_frame ? cb : ca;
         // UV Unwrap is modal: the frame and its keys are disabled while it is open.
         if (scope_of(o.mech) == Scope::uv) return false;
-        // The camera reads its keys with any modifier, but Ctrl+Back never moves it (0x0040156A); stock's hold keys
-        // stop only for Ctrl or Shift (0x0047BA70).
+        // The camera reads its keys with any modifier, but its back key never moves it while Ctrl is held (0x0040156A);
+        // stock's hold keys stop only for Ctrl or Shift (0x0047BA70).
         if (is_key_state(o.mech)) {
             const bool camera_reads = o.mech == Mech::camera && !(o.value == DIK_Z && (cf.mods & mod_ctrl));
             const bool hold_reads = o.mech == Mech::view_hold && !(cf.mods & (mod_ctrl | mod_shift));
@@ -1186,7 +1128,7 @@ static LRESULT CALLBACK capture_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, 
             return DLGC_WANTALLKEYS;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
-            const uint8_t key = message_key(lp);
+            const uint8_t key = bindings_message_key(lp);
             if (is_modifier_key(key) || wp == VK_SHIFT || wp == VK_CONTROL || wp == VK_MENU) return 0;
             const HWND dlg = GetParent(hwnd);
             if (key == DIK_ESCAPE && !os_mods()) {
@@ -1248,16 +1190,6 @@ static std::string clash_list(const std::vector<Clash>& clashes)
     return text;
 }
 
-static void compact(KeyChords& chords)
-{
-    if (chords[0].empty() && !chords[1].empty()) {
-        std::swap(chords[0], chords[1]);
-    }
-    if (chords[0] == chords[1]) {
-        chords[1] = {};
-    }
-}
-
 static void remove_clashes(const std::vector<Clash>& clashes)
 {
     for (const Clash& clash : clashes) {
@@ -1268,15 +1200,20 @@ static void remove_clashes(const std::vector<Clash>& clashes)
     }
 }
 
-static int selected_action(HWND list)
+static int item_action(HWND list, int item)
 {
-    const int item = static_cast<int>(SendMessageA(list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED));
     if (item < 0) return -1;
     LVITEMA lvi{};
     lvi.mask = LVIF_PARAM;
     lvi.iItem = item;
     SendMessageA(list, LVM_GETITEMA, 0, reinterpret_cast<LPARAM>(&lvi));
     return static_cast<int>(lvi.lParam);
+}
+
+static int selected_action(HWND list)
+{
+    const int item = static_cast<int>(SendMessageA(list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED));
+    return item_action(list, item);
 }
 
 static void update_buttons(HWND hdlg)
@@ -1431,7 +1368,9 @@ bool bindings_message_matches(Bind action, const MSG& msg)
     const uint8_t mods = os_mods();
     for (const KeyChord& c : g_bound[i]) {
         if (c.empty() || c.mods != mods) continue;
-        if (a->mech == Mech::accel ? key_to_vk(c.key) == msg.wParam : c.key == message_key(msg.lParam)) return true;
+        const bool match =
+            a->mech == Mech::accel ? key_to_vk(c.key) == msg.wParam : c.key == bindings_message_key(msg.lParam);
+        if (match) return true;
     }
     return false;
 }
@@ -1440,7 +1379,7 @@ bool bindings_message_has_key(Bind action, const MSG& msg)
 {
     int i = 0;
     if (!ext_action(action, &i)) return false;
-    const uint8_t key = message_key(msg.lParam);
+    const uint8_t key = bindings_message_key(msg.lParam);
     return std::any_of(g_bound[i].begin(), g_bound[i].end(),
                        [&](const KeyChord& c) { return !c.empty() && c.key == key; });
 }
@@ -1486,7 +1425,7 @@ void bindings_label_uv_unwrap(HWND dlg)
     // The hints have no id: they are found by their stock text.
     EnumChildWindows(
         dlg,
-        [](HWND child, LPARAM) -> BOOL {
+        [](HWND child, LPARAM) STDCALL_LAMBDA -> BOOL {
             const std::tuple<const char*, const char*, const char*, const char*> hints[] = {
                 {"Hold M = Move Mode", "uv.move", "Hold {} = Move Mode", "Move Mode: no key"},
                 {"Hold R = Rotate Mode", "uv.rotate", "Hold {} = Rotate Mode", "Rotate Mode: no key"},
@@ -1544,7 +1483,7 @@ bool bindings_keys_usable(HWND focus)
 bool bindings_take_key_message(const MSG& msg)
 {
     init_tables();
-    const uint8_t key = message_key(msg.lParam);
+    const uint8_t key = bindings_message_key(msg.lParam);
     if (msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP) {
         g_dispatch_message_taken[key] = false;
         return false;
@@ -1645,6 +1584,8 @@ void bindings_load(std::unordered_map<std::string, std::string>& values)
                 }
                 chords[slot++] = *chord;
             }
+            // Only none unbinds: an empty value names no key
+            ok = ok && slot > 0;
         }
         if (!ok) {
             xlog::warn("[Bindings] Ignoring {}={}; using the default keys", it->first, it->second);
@@ -1681,8 +1622,10 @@ void bindings_write(std::ostream& out)
 {
     init_tables();
     out << "\n[Bindings]\n";
-    out << "; Keys are named by their place on a US keyboard. none = unbound.\n";
+    out << "; Keys are named by their place on a US keyboard. none = unbound. Unlisted actions keep their defaults.\n";
     for (int i = 0; i < action_count; i++) {
+        // Defaults stay unwritten, so a default that follows the keyboard layout or changes in a later version applies
+        if (g_bound[i] == g_defaults[i]) continue;
         std::string value;
         for (const KeyChord& c : g_bound[i]) {
             if (c.empty()) continue;
@@ -1726,7 +1669,8 @@ INT_PTR CALLBACK bindings_page_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
             if (hdr->code == NM_DBLCLK) {
-                if (const int i = selected_action(hdr->hwndFrom); i >= 0) {
+                const int item = reinterpret_cast<const NMITEMACTIVATE*>(lp)->iItem;
+                if (const int i = item_action(hdr->hwndFrom, item); i >= 0) {
                     set_key(hdlg, i, 0);
                 }
                 return TRUE;

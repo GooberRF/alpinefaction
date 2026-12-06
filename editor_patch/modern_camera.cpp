@@ -6,8 +6,10 @@
 #include <cmath>
 #include <exception>
 #include <format>
+#include <numbers>
 #include <string>
 #include <utility>
+#include <common/utils/math-utils.h>
 #include <patch_common/CallHook.h>
 #include <xlog/xlog.h>
 #include "bindings.h"
@@ -61,16 +63,13 @@ struct CameraState
     bool alt_release_suppressed = false;
     EditorViewport* wheel_view = nullptr;
     int wheel_remainder = 0;
-    bool has_orbit_pivot = false;
-    Vector3 orbit_pivot;
 };
 
 } // namespace
 
 static CameraState g_camera;
 
-static constexpr float pi = 3.14159265f;
-static constexpr float max_pitch = 89.0f * pi / 180.0f;
+static constexpr float max_pitch = 89.0f * std::numbers::pi_v<float> / 180.0f;
 static constexpr float fly_fast_factor = 5.0f;
 // Where nothing is under the cursor: the depth that panning and the wheel work at, and the orbit pivot's distance.
 static constexpr float fallback_depth = 10.0f;
@@ -140,30 +139,33 @@ static void yaw_pitch_of(const Matrix3& m, float& yaw, float& pitch)
 
 static float look_radians_per_px()
 {
-    const float deg = std::clamp(g_editor_settings.camera_look_sensitivity, min_camera_look_sensitivity,
-                                 max_camera_look_sensitivity);
-    return (std::isfinite(deg) ? deg : 0.15f) * pi / 180.0f;
+    const float deg = clamp_finite(g_editor_settings.camera_look_sensitivity, min_camera_look_sensitivity,
+                                   max_camera_look_sensitivity, 0.15f);
+    return deg * std::numbers::pi_v<float> / 180.0f;
 }
 
 // ─── Picking ────────────────────────────────────────────────────────────────
 
-// How far along the ray the built level geometry is hit.
+// How far along the ray the built level geometry is hit. The cast goes on past the faces of hidden brushes, a few of
+// them at most.
 static bool level_hit_distance(CDedLevel& level, const EditorRay& ray, float& distance)
 {
-    if (!level.solid) return false;
-    SolidRayQuery query;
-    query.p0 = ray.o;
-    query.dir = ray.d * hit_reach;
-    query.radius = 0.0f;
-    query.pos = {0.0f, 0.0f, 0.0f};
-    query.orient = identity_orient;
-    query.flags = SRQ_LEVEL_SOLID;
-    SolidRayResult result;
-    if (!level.solid->collide(query, result)) return false;
-    const float t = result.t * hit_reach;
-    if (!std::isfinite(t) || t < 0.0f) return false;
-    distance = t;
-    return true;
+    constexpr int max_hidden_faces = 8;
+    constexpr float past_hidden_face = 1e-3f;
+    float start = 0.0f;
+    for (int i = 0; i <= max_hidden_faces && start < hit_reach; i++) {
+        const float reach = hit_reach - start;
+        LevelRayHit hit;
+        if (!level_ray_hit(level, ray.o + ray.d * start, ray.d * reach, hit)) return false;
+        const float t = start + hit.t * reach;
+        if (!std::isfinite(t) || t < start) return false;
+        if (hit.face) {
+            distance = t;
+            return true;
+        }
+        start = t + past_hidden_face;
+    }
+    return false;
 }
 
 // The selected faces' corners (Face and Texture modes) or vertices (Vertex mode), else the selected brushes and
@@ -206,9 +208,8 @@ static bool selection_bounds(CDedLevel& level, Vector3& lo, Vector3& hi)
     return any && is_finite(lo) && is_finite(hi);
 }
 
-// The point to orbit about: the selection's pivot, else the last orbit's pivot while it is ahead, else what is under
-// the press, else a point ahead.
-static Vector3 orbit_pivot(CDedLevel& level, EditorViewport& view, const EditorViewData& cam, const ViewClick& press)
+// The point to orbit about: the selection's pivot, else what is under the press, as the wheel moves toward.
+static Vector3 orbit_pivot(CDedLevel& level, EditorViewport& view, const ViewClick& press)
 {
     Vector3 pivot, lo, hi;
     if (gizmo_camera_pivot(pivot)) return pivot;
@@ -217,15 +218,13 @@ static Vector3 orbit_pivot(CDedLevel& level, EditorViewport& view, const EditorV
         selection_bounds(level, lo, hi)) {
         return (lo + hi) * 0.5f;
     }
-    const Vector3 f = normalized(cam.camera_orient.fvec);
-    if (g_camera.has_orbit_pivot && dot(g_camera.orbit_pivot - cam.camera_pos, f) > min_pan_depth) {
-        return g_camera.orbit_pivot;
-    }
     view.setup_gr(0);
     const EditorRay ray = editor_screen_ray(static_cast<float>(press.x), static_cast<float>(press.y));
     float distance = 0.0f;
-    if (level_hit_distance(level, ray, distance) && distance > 0.0f) return ray.o + ray.d * distance;
-    return cam.camera_pos + f * fallback_depth;
+    if (!level_hit_distance(level, ray, distance) || !(distance > 0.0f)) {
+        distance = fallback_depth;
+    }
+    return ray.o + ray.d * distance;
 }
 
 // The depth a 3D pan moves the world at: what is under the press, else the selection's pivot while it is ahead.
@@ -247,14 +246,6 @@ static float pan_depth(CDedLevel& level, EditorViewport& view, const EditorViewD
 }
 
 // ─── Keys ───────────────────────────────────────────────────────────────────
-
-// The scancode a view's key message feeds RED's key system (0x004B5C70).
-static int message_scancode(const MSG& msg)
-{
-    if (msg.wParam == VK_SNAPSHOT) return 0xB7;
-    const int sc = static_cast<int>((msg.lParam >> 16) & 0xFF);
-    return (msg.lParam & (1 << 24)) ? sc + 0x80 : sc;
-}
 
 static bool is_fly_key(const MSG& msg)
 {
@@ -291,8 +282,9 @@ static bool any_key_held_back()
 
 static bool take_key_message(const MSG& msg)
 {
-    const int sc = message_scancode(msg);
-    if (bindings_is_modifier_key(static_cast<uint8_t>(sc))) return false;
+    // The scancode the view's key message feeds RED's key system, which takes Print Screen as DIK_SYSRQ (0x004B5C70)
+    const uint8_t sc = msg.wParam == VK_SNAPSHOT ? DIK_SYSRQ : bindings_message_key(msg.lParam);
+    if (bindings_is_modifier_key(sc)) return false;
     const int index = key_layout_index(sc) & 0xFF;
     bool& held_back = g_camera.held_back[index];
     if (msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP) {
@@ -366,9 +358,7 @@ static void start_nav(Nav nav)
     g.nav = nav;
     yaw_pitch_of(cam.camera_orient, g.yaw, g.pitch);
     if (nav == Nav::orbit) {
-        g.pivot = orbit_pivot(*level, *g.view, cam, g.press);
-        g_camera.orbit_pivot = g.pivot;
-        g_camera.has_orbit_pivot = true;
+        g.pivot = orbit_pivot(*level, *g.view, g.press);
         const Matrix3 base = orient_from(g.yaw, g.pitch);
         const Vector3 d = cam.camera_pos - g.pivot;
         g.orbit_offset = {dot(d, base.rvec), dot(d, base.uvec), dot(d, base.fvec)};
@@ -610,8 +600,8 @@ static void wheel_zoom(EditorViewport& view, POINT client, int notches)
     const float wanted = old_zoom * std::pow(wheel_zoom_factor, static_cast<float>(-notches));
     // A step past a limit stops at it; a view already past one is not pulled back.
     const float zoom = std::clamp(wanted, old_zoom * (min_units_per_px / upp), old_zoom * (max_units_per_px / upp));
-    if (!std::isfinite(zoom) || zoom <= 0.0f || (notches > 0 ? zoom >= old_zoom : zoom <= old_zoom)
-        || std::abs(zoom - old_zoom) <= old_zoom * 1e-3f) {
+    if (!std::isfinite(zoom) || zoom <= 0.0f || (notches > 0 ? zoom >= old_zoom : zoom <= old_zoom) ||
+        std::abs(zoom - old_zoom) <= old_zoom * 1e-3f) {
         return;
     }
     view.zoom = zoom;
@@ -820,7 +810,9 @@ void modern_camera_idle()
 
 void modern_camera_level_reset()
 {
-    g_camera.has_orbit_pivot = false;
+    end_gesture();
+    g_camera.wheel_view = nullptr;
+    g_camera.wheel_remainder = 0;
 }
 
 void modern_camera_frame_selection()

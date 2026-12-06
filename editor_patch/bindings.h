@@ -52,6 +52,8 @@ enum class Bind
 
 // Ctrl, Shift, Alt or Win, by scancode (0x80 set for an extended key).
 bool bindings_is_modifier_key(uint8_t key);
+// A key message's scancode from its lParam (0x80 set for an extended key).
+uint8_t bindings_message_key(LPARAM lp);
 // A key of the action, from RED's key state (any modifiers).
 bool bindings_key_down(Bind action);
 // A key message's key and modifiers are a chord of the action. An accelerator action matches by virtual key, as
@@ -83,7 +85,8 @@ void bindings_idle();
 // a moved or other Alpine action owns it, or the code itself.
 int bindings_view_key(int code);
 
-// alpine_editor.ini: consumes the Bind.* values it knows (the rest stay orphans) and writes them all back.
+// alpine_editor.ini: consumes the Bind.* values it knows (the rest stay orphans) and writes back those that differ
+// from the defaults.
 void bindings_load(std::unordered_map<std::string, std::string>& values);
 void bindings_write(std::ostream& out);
 // The Preferences dialog: remember for Cancel, and restore.

@@ -1268,23 +1268,12 @@ FacePick texture_mode_pick(CDedLevel& level, float x, float y)
             mover_t = result.t;
         }
     });
-    query.pos = {0.0f, 0.0f, 0.0f};
-    query.orient = identity_orient;
-    query.flags = SRQ_LEVEL_SOLID;
-    const bool level_hit = level.solid->collide(query, result);
-    if (mover_hit.face && (!level_hit || mover_t < result.t)) {
+    LevelRayHit hit;
+    const bool level_hit = level_ray_hit(level, query.p0, query.dir, hit);
+    if (mover_hit.face && (!level_hit || mover_t < hit.t)) {
         return mover_hit;
     }
-    if (!level_hit || !result.face) {
-        return {};
-    }
-    const int face_id = result.face->face_id;
-    const bool hidden = level.for_each_brush([&](BrushNode& brush) {
-        auto* geometry = static_cast<GSolid*>(brush.geometry);
-        return geometry && brush.state == BRUSH_STATE_HIDDEN &&
-               geometry->for_each_face([&](GFace& face) { return face.face_id == face_id; });
-    });
-    return hidden ? FacePick{} : FacePick{result.face, nullptr};
+    return level_hit ? FacePick{hit.face, nullptr} : FacePick{};
 }
 
 // "Face 62: wall01.tga (256 x 128), 128 px/m", with U and V densities apart when they differ

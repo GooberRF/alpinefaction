@@ -714,6 +714,34 @@ static void populate_isolated_face_map()
     } while (node && node != head);
 }
 
+bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, LevelRayHit& hit)
+{
+    if (!level.solid) return false;
+    SolidRayQuery query;
+    query.p0 = p0;
+    query.dir = dir;
+    query.radius = 0.0f;
+    query.pos = {0.0f, 0.0f, 0.0f};
+    query.orient = identity_orient;
+    query.flags = SRQ_LEVEL_SOLID;
+    SolidRayResult result;
+    if (!level.solid->collide(query, result)) return false;
+    hit = {result.t, result.face};
+    if (hit.face) {
+        // The level geometry keeps a brush's faces until the next Build, by the brush face's id
+        const int face_id = hit.face->face_id;
+        const bool hidden = level.for_each_brush([&](BrushNode& brush) {
+            auto* geometry = static_cast<GSolid*>(brush.geometry);
+            return geometry && brush.state == BRUSH_STATE_HIDDEN &&
+                   geometry->for_each_face([&](GFace& face) { return face.face_id == face_id; });
+        });
+        if (hidden) {
+            hit.face = nullptr;
+        }
+    }
+    return true;
+}
+
 // Split any rooms that contain faces from multiple isolated brushes (geoable or
 // breakable) or mixed isolated/non-isolated faces.  Each isolated brush gets its
 // own room so in-game geomod and destruction only affect the intended brush.

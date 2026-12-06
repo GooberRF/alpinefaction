@@ -2265,8 +2265,8 @@ static_assert(offsetof(CDedLevel, edit_mode) == 0xF8);
 static_assert(offsetof(CDedLevel, coords_local) == 0x100);
 static_assert(offsetof(CDedLevel, transform_mode) == 0x104);
 static_assert(offsetof(CDedLevel, grid_size) == 0x108);
-static_assert(offsetof(CDedLevel, texture_grid_size) == 0x110);
 static_assert(offsetof(CDedLevel, rotate_step) == 0x10C);
+static_assert(offsetof(CDedLevel, texture_grid_size) == 0x110);
 static_assert(offsetof(CDedLevel, brush_list) == 0x118);
 static_assert(offsetof(CDedLevel, transform_in_progress) == 0x230);
 static_assert(offsetof(CDedLevel, undo_stack) == 0x280);
@@ -2400,14 +2400,93 @@ inline bool ded_object_updaters_safe(const DedObject& obj)
 // DirectInput keyboard state buffer, non-zero value at [scancode] means the key is held
 static auto& g_dinput_keys = addr_as_ref<uint8_t[256]>(0x0147ce8c);
 
-// DirectInput scan codes
-constexpr uint8_t DIK_LSHIFT = 0x2A;
-constexpr uint8_t DIK_RSHIFT = 0x36;
-constexpr uint8_t DIK_LCONTROL = 0x1D;
-constexpr uint8_t DIK_RCONTROL = 0x9D;
-constexpr uint8_t DIK_LMENU = 0x38;
-constexpr uint8_t DIK_RMENU = 0xB8;
+// DirectInput scan codes, as RED's key system indexes its keys (0x80 set for an extended key)
 constexpr uint8_t DIK_ESCAPE = 0x01;
+constexpr uint8_t DIK_1 = 0x02;
+constexpr uint8_t DIK_2 = 0x03;
+constexpr uint8_t DIK_3 = 0x04;
+constexpr uint8_t DIK_4 = 0x05;
+constexpr uint8_t DIK_5 = 0x06;
+constexpr uint8_t DIK_6 = 0x07;
+constexpr uint8_t DIK_7 = 0x08;
+constexpr uint8_t DIK_8 = 0x09;
+constexpr uint8_t DIK_MINUS = 0x0C;
+constexpr uint8_t DIK_EQUALS = 0x0D;
+constexpr uint8_t DIK_BACK = 0x0E;
+constexpr uint8_t DIK_Q = 0x10;
+constexpr uint8_t DIK_W = 0x11;
+constexpr uint8_t DIK_E = 0x12;
+constexpr uint8_t DIK_R = 0x13;
+constexpr uint8_t DIK_T = 0x14;
+constexpr uint8_t DIK_Y = 0x15;
+constexpr uint8_t DIK_U = 0x16;
+constexpr uint8_t DIK_I = 0x17;
+constexpr uint8_t DIK_O = 0x18;
+constexpr uint8_t DIK_P = 0x19;
+constexpr uint8_t DIK_LBRACKET = 0x1A;
+constexpr uint8_t DIK_RBRACKET = 0x1B;
+constexpr uint8_t DIK_RETURN = 0x1C;
+constexpr uint8_t DIK_LCONTROL = 0x1D;
+constexpr uint8_t DIK_A = 0x1E;
+constexpr uint8_t DIK_S = 0x1F;
+constexpr uint8_t DIK_D = 0x20;
+constexpr uint8_t DIK_F = 0x21;
+constexpr uint8_t DIK_G = 0x22;
+constexpr uint8_t DIK_H = 0x23;
+constexpr uint8_t DIK_J = 0x24;
+constexpr uint8_t DIK_K = 0x25;
+constexpr uint8_t DIK_L = 0x26;
+constexpr uint8_t DIK_LSHIFT = 0x2A;
+constexpr uint8_t DIK_BACKSLASH = 0x2B;
+constexpr uint8_t DIK_Z = 0x2C;
+constexpr uint8_t DIK_X = 0x2D;
+constexpr uint8_t DIK_C = 0x2E;
+constexpr uint8_t DIK_V = 0x2F;
+constexpr uint8_t DIK_B = 0x30;
+constexpr uint8_t DIK_N = 0x31;
+constexpr uint8_t DIK_M = 0x32;
+constexpr uint8_t DIK_RSHIFT = 0x36;
+constexpr uint8_t DIK_LMENU = 0x38;
+constexpr uint8_t DIK_SPACE = 0x39;
+constexpr uint8_t DIK_F4 = 0x3E;
+constexpr uint8_t DIK_F5 = 0x3F;
+constexpr uint8_t DIK_F7 = 0x41;
+constexpr uint8_t DIK_F8 = 0x42;
+constexpr uint8_t DIK_NUMPAD7 = 0x47;
+constexpr uint8_t DIK_NUMPAD8 = 0x48;
+constexpr uint8_t DIK_NUMPAD9 = 0x49;
+constexpr uint8_t DIK_SUBTRACT = 0x4A;
+constexpr uint8_t DIK_NUMPAD4 = 0x4B;
+constexpr uint8_t DIK_NUMPAD6 = 0x4D;
+constexpr uint8_t DIK_ADD = 0x4E;
+constexpr uint8_t DIK_NUMPAD1 = 0x4F;
+constexpr uint8_t DIK_NUMPAD2 = 0x50;
+constexpr uint8_t DIK_NUMPAD3 = 0x51;
+constexpr uint8_t DIK_DECIMAL = 0x53;
+constexpr uint8_t DIK_NUMPADENTER = 0x9C;
+constexpr uint8_t DIK_RCONTROL = 0x9D;
+constexpr uint8_t DIK_SYSRQ = 0xB7;
+constexpr uint8_t DIK_RMENU = 0xB8;
+constexpr uint8_t DIK_HOME = 0xC7;
+constexpr uint8_t DIK_UP = 0xC8;
+constexpr uint8_t DIK_PRIOR = 0xC9;
+constexpr uint8_t DIK_LEFT = 0xCB;
+constexpr uint8_t DIK_RIGHT = 0xCD;
+constexpr uint8_t DIK_END = 0xCF;
+constexpr uint8_t DIK_DOWN = 0xD0;
+constexpr uint8_t DIK_NEXT = 0xD1;
+constexpr uint8_t DIK_DELETE = 0xD3;
+constexpr uint8_t DIK_LWIN = 0xDB;
+constexpr uint8_t DIK_RWIN = 0xDC;
+
+// The level geometry the last Build made, hit along p0 .. p0 + dir: `t` is the segment fraction, and `face` is null
+// when it is a face of a brush hidden since. False for no hit.
+struct LevelRayHit
+{
+    float t = 0.0f;
+    GFace* face = nullptr;
+};
+bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, LevelRayHit& hit);
 
 void recompute_room_bbox(GRoom* room);
 void unlink_room_faces(GRoom* room, const std::unordered_set<GFace*>& faces);

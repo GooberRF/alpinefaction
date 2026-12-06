@@ -82,6 +82,8 @@ constexpr DWORD hover_refresh_ms = 150;
 constexpr DWORD selection_refresh_ms = 50;
 // Vertex snap: how near the cursor a vertex must be on screen.
 constexpr float vertex_snap_px = 10.0f;
+// Snap vertices within this many pixels of the one nearest the cursor go by depth
+constexpr float vertex_snap_tie_px = 1.0f;
 constexpr uint8_t occluded_alpha = 70;
 // A plane handle's fill, as a fraction of the pass alpha until hovered.
 constexpr float plane_fill_alpha = 0.6f;
@@ -1969,12 +1971,6 @@ struct BrushStart
     std::vector<FaceTextureLock> texture_lock; // Scale with Texture Lock: its faces' textures at the press
 };
 
-struct SnapVertex
-{
-    Pt px;
-    Vector3 pos;
-};
-
 // Copies a Shift drag made of the selection, to take out again if the drag comes to nothing.
 struct Duplicate
 {
@@ -2039,9 +2035,9 @@ struct Drag
     Duplicate dup;
     std::vector<ObjectStart> objects;
     std::vector<BrushStart> brushes;
-    // Vertex snap: the vertices it can land on, gathered once the drag starts.
+    // Vertex snap: the world vertices it can land on, gathered once the drag starts.
     bool snap_vertices_ready = false;
-    std::vector<SnapVertex> snap_vertices;
+    std::vector<Vector3> snap_vertices;
     // The whole selection at the press: a selection change mid-drag (a key, a menu) cancels it.
     std::vector<DedObject*> selection;
     std::vector<BrushNode*> selected_brushes;
@@ -2177,51 +2173,74 @@ Vector3 snap_delta(const Drag& d, const Vector3& delta, float grid)
     return p - d.snap_origin;
 }
 
-// The world vertices of the pickable (not hidden) brushes the drag leaves in place, with where they are on screen in
-// the view last set up (the drag's); off-screen ones are left out.
+// The world vertices of the pickable (not hidden) brushes the drag leaves in place.
 void gather_snap_vertices(Drag& d)
 {
     d.snap_vertices_ready = true;
-    ViewProj vp;
-    if (!current_view_proj(vp)) return;
     std::vector<const BrushNode*> moved;
     for (const BrushStart& b : d.brushes) {
         moved.push_back(b.brush);
     }
     std::sort(moved.begin(), moved.end());
-    const float w = gr_half_width * 2.0f, h = gr_half_height * 2.0f;
     d.level->for_each_brush([&](const BrushNode& brush) {
         const auto* solid = static_cast<const GSolid*>(brush.geometry);
         if (!solid || !brush.pickable() || std::binary_search(moved.begin(), moved.end(), &brush)) return;
         for (int i = 0; i < solid->vertices.size; i++) {
-            const GVertex* v = solid->vertices.data_ptr[i];
-            if (!v) continue;
-            const Vector3 p = brush.to_world(v->pos);
-            Pt px;
-            if (vp.project(p, px) && px.x >= -vertex_snap_px && px.x <= w + vertex_snap_px &&
-                px.y >= -vertex_snap_px && px.y <= h + vertex_snap_px) {
-                d.snap_vertices.push_back({px, p});
+            if (const GVertex* v = solid->vertices.data_ptr[i]) {
+                d.snap_vertices.push_back(brush.to_world(v->pos));
             }
         }
     });
 }
 
-// The move that puts the handle origin (the press pivot) on the snap vertex nearest the cursor, along the handle's
-// axes; a view handle in an orthographic view leaves depth alone. False with none within vertex_snap_px.
+// The move that puts the handle origin (the press pivot) on a snap vertex in the view last set up (the drag's): of the
+// on-screen ones within vertex_snap_px of the cursor and vertex_snap_tie_px of the nearest to it, the nearest to the
+// camera, then the nearest to the cursor. Along the handle's axes, and a view handle in an orthographic view leaves
+// depth alone. False with none within vertex_snap_px.
 bool vertex_snap_delta(const Drag& d, Pt cursor, Vector3& delta)
 {
-    const SnapVertex* best = nullptr;
-    float best_sq = vertex_snap_px * vertex_snap_px;
-    for (const SnapVertex& v : d.snap_vertices) {
-        const float dx = v.px.x - cursor.x, dy = v.px.y - cursor.y;
-        const float sq = dx * dx + dy * dy;
-        if (sq <= best_sq) {
+    ViewProj vp;
+    if (!current_view_proj(vp)) return false;
+    const float w = gr_half_width * 2.0f, h = gr_half_height * 2.0f;
+    // The squared pixel distance from the cursor of an on-screen vertex
+    const auto cursor_sq = [&](const Vector3& p, float& sq) {
+        Pt px;
+        if (!vp.project(p, px) || px.x < -vertex_snap_px || px.x > w + vertex_snap_px || px.y < -vertex_snap_px ||
+            px.y > h + vertex_snap_px) {
+            return false;
+        }
+        const float dx = px.x - cursor.x, dy = px.y - cursor.y;
+        sq = dx * dx + dy * dy;
+        return true;
+    };
+    float nearest_sq = vertex_snap_px * vertex_snap_px;
+    bool any = false;
+    for (const Vector3& p : d.snap_vertices) {
+        float sq = 0.0f;
+        if (cursor_sq(p, sq) && sq <= nearest_sq) {
+            nearest_sq = sq;
+            any = true;
+        }
+    }
+    if (!any) return false;
+    const float window = std::min(std::sqrt(nearest_sq) + vertex_snap_tie_px, vertex_snap_px);
+    const float window_sq = window * window;
+    const Vector3* best = nullptr;
+    float best_sq = 0.0f;
+    float best_depth = 0.0f;
+    for (const Vector3& p : d.snap_vertices) {
+        float sq = 0.0f;
+        if (!cursor_sq(p, sq) || sq > window_sq) continue;
+        // Along the view direction, which orders depth in either projection
+        const float depth = dot(p, vp.fwd);
+        if (!best || depth < best_depth || (depth == best_depth && sq < best_sq)) {
+            best = &p;
             best_sq = sq;
-            best = &v;
+            best_depth = depth;
         }
     }
     if (!best) return false;
-    const Vector3 to = best->pos - d.pivot;
+    const Vector3 to = *best - d.pivot;
     Vector3 out;
     if (d.handle.kind == HandleKind::view) {
         out = d.perspective ? to : to - d.view_fwd * dot(to, d.view_fwd);

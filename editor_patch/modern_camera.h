@@ -46,7 +46,7 @@ bool modern_camera_take_message(MSG& msg);
 // From RED's idle loop: the gesture in progress.
 void modern_camera_idle();
 
-// The level is being emptied (File > New or Open, close): the last orbit's pivot belonged to the old one.
+// The level is being emptied (File > New or Open, close): a gesture and the wheel's partial notches end with it.
 void modern_camera_level_reset();
 
 // The Frame selection key, from the active view's key queue.

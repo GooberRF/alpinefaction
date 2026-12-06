@@ -207,7 +207,7 @@ static void step_grid_size(CMainFrame& frame, CDedLevel& level, bool larger)
     frame.grid_size_index = next;
     SendDlgItemMessageA(frame.top_bar_hwnd(), editor_grid_size_combo, CB_SETCURSEL, static_cast<WPARAM>(next), 0);
     level.grid_size = static_cast<float>(sizes[next]);
-    if (metric_grid()) {
+    if (grid_at_grid_size()) {
         editor_views_mark_repaint_all();
     }
 }
@@ -380,7 +380,7 @@ static void __fastcall grid_size_picked(CMainFrame* frame, int edx)
         return;
     }
     grid_size_picked_hook.call_target(frame, edx);
-    if (metric_grid()) {
+    if (grid_at_grid_size()) {
         editor_views_mark_repaint_all();
     }
 }
@@ -646,7 +646,7 @@ static void draw_ground_lines(const Vector3& eye, double spacing, int skip_every
 }
 
 // A grid on y = 0 around the camera, spaced as the 2D grid is for the lines straight below it. Its colors are the
-// Grid color and stock's major color for it; the grid brightness is their opacity, as the level shows through.
+// Grid color and stock's major color for it; the grid brightness is their opacity.
 static void draw_ground_grid(const CDedLevel& level, const EditorViewport& view)
 {
     Vector3 px_x, px_y, fwd;

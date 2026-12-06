@@ -8,16 +8,15 @@ Version 1.6.0 (TBD): Not yet released
 ### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
 - Turn the scope lens effect off by default (`r_scopeglass 0`)
-- Add a `Pivot` button to the level editor top bar to rotate and scale about the bounds center, each item's origin, the active item, the world origin or a custom point (hold V to move it)
+- Add a `Pivot` button to the level editor top bar to choose the point selections rotate and scale about, including a custom point that also places the Move handles
 - Make the level editor `Mirror` tool mirror about the pivot, in place by default
-- Add a `Vertex snap` toggle to the level editor top bar to snap Move and pivot drags to brush vertices (press 8 to toggle it)
-- Add a `Bindings` page to the level editor's Preferences to change its keyboard shortcuts
+- Add a `Vertex snap` toggle to the level editor top bar to snap Move and pivot drags to brush vertices
+- Add a `Bindings` page to the level editor `Preferences` window to change its keyboard shortcuts
 - Combine the level editor top bar's play buttons into one `Play` button with a dropdown that remembers the selected mode, and show `Lighting`, `Save` and `Pack` as icons
-- Add a `Modern` camera scheme to the level editor (fly, pan, orbit, zoom to cursor and frame selection) and use it by default; `Classic` stays selectable in Alpine Preferences
+- Add a `Modern` camera scheme to the level editor and use it by default (`Camera scheme` on the `Alpine` page of the level editor `Preferences` window)
 - Add 1/64 m and 1/128 m grid sizes to the level editor, and allow typing a grid size in the top bar's `Grid` list
-- Add a `Metric` option for `Grid units` in the level editor's Alpine Preferences, with decimal grid sizes
-- Draw the level editor's 2D grid at the grid size, thinning it out instead of hiding it when zoomed out
-- Make the level editor's 3D view grid follow the grid size and the camera
+- Add a `Metric` option for `Grid units` on the `Alpine` page of the level editor `Preferences` window, with decimal grid sizes
+- Draw the level editor's 2D and 3D grids at the grid size, thinning them out instead of hiding them when zoomed out (`Draw grid at grid size` on the `Alpine` page of the level editor `Preferences` window)
 - Keep a level editor view's `Show Grid` on when it switches to `Free Look`
 
 ### Bug fixes
@@ -30,6 +29,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix face and brush outlines disappearing at some view angles in the level editor (Direct3D 11 renderer only)
 - Fix the level editor's `Snap selection to grid` snapping negative coordinates one grid line toward zero
 - Fix picking a size from the level editor's `Grid` list in Texture mode changing the world grid instead of the texture grid
+- Fix `[` and `]` also changing the level editor's grid size while Terrain Tools is open
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
