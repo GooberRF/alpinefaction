@@ -2380,6 +2380,17 @@ static auto& LogDlg_Append = addr_as_ref<int(void* self, const char* format, ...
 // FUN_00453200: sync DedLight properties (pos, orient, color, etc.) to its internal level_light
 static auto& DedLight_UpdateLevelLight = addr_as_ref<void __fastcall(void* this_)>(0x00453200);
 
+// FUN_00450ab0: the entity class template with this name, null when entity.tbl has none
+static auto& ded_entity_class_find = addr_as_ref<DedEntity*(const char* class_name)>(0x00450AB0);
+
+// FUN_0044e040: the clutter class template with this name, null when clutter.tbl has none
+static auto& ded_clutter_class_find = addr_as_ref<DedClutter*(const char* class_name)>(0x0044E040);
+
+// level->object_classes has a class with this name, compared like the stock add paths (0x004B74E0); with `type`,
+// only a class whose template is of that type counts.
+bool level_has_object_class(const CDedLevel* level, const VString& class_name,
+                            std::optional<DedObjectType> type = std::nullopt);
+
 // FUN_0042a390 / FUN_0042a460: what the move tool and transform undo run after an object's pos or orient
 // changes (lights, nav points, particle emitters, gas regions, decals); no-ops for every other type.
 static auto& ded_object_pos_changed = addr_as_ref<void __stdcall(DedObject* obj)>(0x0042A390);

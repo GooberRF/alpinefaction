@@ -6,8 +6,13 @@ Version 1.6.0 (TBD): Not yet released
 ### Major features
 
 ### Minor features, changes, and enhancements
+[@GooberRF](https://github.com/GooberRF)
+- Show placeholder icons in the level editor for clutter, entities, and items whose class is missing or whose mesh could not be loaded
 
 ### Bug fixes
+[@GooberRF](https://github.com/GooberRF)
+- Fix level editor crashes on entities and clutter whose class is missing from the loaded tables
+- Fix level editor crashes on clutter, entities, and items whose mesh file is missing
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

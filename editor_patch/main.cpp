@@ -916,28 +916,49 @@ void* __fastcall DedClutter_ct(void* this_, int edx)
     return result;
 }
 
-// 0x004B74E0: two empty strings match, otherwise a case-insensitive compare.
-static bool red_vstring_iequals(const VString& a, const VString& b)
+// Stock ctor leaves the skin count unset and only entity.tbl classes fill it; zero keeps unknown classes inert.
+void* __fastcall DedEntity_ct(void* this_, int edx);
+FunHook DedEntity_ct_hook{
+    0x0044F930,
+    DedEntity_ct,
+};
+void* __fastcall DedEntity_ct(void* this_, int edx)
 {
-    if (a.max_len == 0 || b.max_len == 0) {
-        return a.max_len == 0 && b.max_len == 0;
-    }
-    return _stricmp(a.buf, b.buf) == 0;
+    void* result = DedEntity_ct_hook.call_target(this_, edx);
+    static_cast<DedEntity*>(this_)->num_skins = 0;
+    return result;
 }
 
-static bool red_clutter_class_known(void* level, const VString& class_name)
-{
-    const auto& classes = static_cast<CDedLevel*>(level)->object_classes;
-    for (int i = 0; i < classes.size; ++i) {
-        if (red_vstring_iequals(class_name, classes.data_ptr[i]->name)) {
-            return true;
+// The dialog's OnInitDialog dereferences the class lookup unchecked, so refuse to open it for a class the lookup
+// can't find.
+CallHook<int __fastcall(CEntityDialog*)> CEntityDialog_DoModal_hook{
+    0x00404022,
+    [](CEntityDialog* dlg) FASTCALL_LAMBDA {
+        if (!ded_entity_class_find(dlg->class_name.c_str())) {
+            editor_report_blocking("Level", "Entity Properties",
+                std::format("Entity class \"{}\" is not in entity.tbl.", dlg->class_name.c_str()));
+            return IDCANCEL;
         }
-    }
-    return false;
-}
+        return CEntityDialog_DoModal_hook.call_target(dlg);
+    },
+};
 
-// Surface the silent failures above in the editor log: a class missing from clutter.tbl, or a known
-// class whose mesh did not load (0x004BFC30 returns null for that too).
+// Same for clutter when the whole selection shares one class.
+CodeInjection CClutterDialog_DoModal_injection{
+    0x00405EE7,
+    [](auto& regs) {
+        auto* dlg = reinterpret_cast<CClutterDialog*>(static_cast<uintptr_t>(regs.ecx));
+        if (dlg->same_class && !ded_clutter_class_find(dlg->class_name.c_str())) {
+            editor_report_blocking("Level", "Clutter Properties",
+                std::format("Clutter class \"{}\" is not in clutter.tbl.", dlg->class_name.c_str()));
+            regs.eax = IDCANCEL;
+            regs.eip = 0x00405EED;
+        }
+    },
+};
+
+// Log clutter the stock add path fails silently: a class missing from clutter.tbl, or a known class whose
+// mesh did not load (0x004BFC30 returns null for that too).
 void __fastcall CDedLevel_AddClutter(void* this_, int edx, DedObject* obj, int flag);
 FunHook CDedLevel_AddClutter_hook{
     0x004151C0,
@@ -949,7 +970,7 @@ void __fastcall CDedLevel_AddClutter(void* this_, int edx, DedObject* obj, int f
     if (obj->vmesh) {
         return;
     }
-    if (red_clutter_class_known(this_, obj->class_name)) {
+    if (level_has_object_class(static_cast<CDedLevel*>(this_), obj->class_name)) {
         LogDlg_Append(GetLogDlg(), "Clutter mesh failed to load: %s (UID %d)\n", obj->class_name.c_str(), obj->uid);
     }
     else {
@@ -2587,6 +2608,11 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     DedClutter_ct_hook.install();
     CDedLevel_AddClutter_hook.install();
 
+    // Fix crashes on an entity or clutter whose class is missing from its table
+    DedEntity_ct_hook.install();
+    CEntityDialog_DoModal_hook.install();
+    CClutterDialog_DoModal_injection.install();
+
     // Load alpinefaction.vpp
     vpackfile_init_injection.install();
 
@@ -2655,6 +2681,9 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     // Bound file-supplied counts/sizes in the stock v3d/v3m/v3c mesh parser so a crafted
     // mesh opened/imported in the editor can't heap-overflow it (mirrors game_patch guards)
     apply_mesh_parser_hardening();
+
+    // Load a missing .vfx or .v3c mesh as null instead of raising a fatal error
+    apply_mesh_missing_file_patches();
 
     // Keep bones a previewed animation leaves at zero weight from collapsing onto their parents
     ApplyMeshAnimationPatches();

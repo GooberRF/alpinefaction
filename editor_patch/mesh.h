@@ -38,6 +38,9 @@ bool mesh_v3c_action_finished(EditorVMesh* vmesh);
 // Stock v3d/v3m/v3c parser overflow hardening
 void apply_mesh_parser_hardening();
 
+// A missing .vfx or .v3c loads as a null mesh, with null guards for the stock paths that then run
+void apply_mesh_missing_file_patches();
+
 // Animation preview pose fixes
 void ApplyMeshAnimationPatches();
 
