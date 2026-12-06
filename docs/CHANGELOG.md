@@ -10,6 +10,7 @@ Version 1.6.0 (TBD): Not yet released
 - Turn the scope lens effect off by default (`r_scopeglass 0`)
 - Add a `Pivot` button to the level editor top bar to choose the point selections rotate and scale about, including a custom point that also places the Move handles
 - Make the level editor `Mirror` tool mirror about the pivot, in place by default
+- Show placeholder icons in the level editor for clutter, entities, and items whose class is missing or whose mesh could not be loaded
 - Add a `Vertex snap` toggle to the level editor top bar to snap Move and pivot drags to brush vertices
 - Add a `Bindings` page to the level editor `Preferences` window to change its keyboard shortcuts
 - Combine the level editor top bar's play buttons into one `Play` button with a dropdown that remembers the selected mode, and show `Lighting`, `Save` and `Pack` as icons
@@ -25,6 +26,8 @@ Version 1.6.0 (TBD): Not yet released
 - Fix a mesh leak in Bagman and Team Bagman that could crash clients and servers after long sessions
 - Fix numpad Enter not running commands in the new console
 - Fix the new console falsely echoing a command when Enter is pressed with a modifier
+- Fix level editor crashes on entities and clutter whose class is missing from the loaded tables
+- Fix level editor crashes on clutter, entities, and items whose mesh file is missing
 - Fix a level editor crash when placing an Alpine object type with Ctrl + middle click or by holding P and clicking
 - Fix face and brush outlines disappearing at some view angles in the level editor (Direct3D 11 renderer only)
 - Fix the level editor's `Snap selection to grid` snapping negative coordinates one grid line toward zero

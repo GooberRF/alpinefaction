@@ -587,6 +587,14 @@ struct DedClutter : DedObject
 };
 static_assert(offsetof(DedClutter, skin_block) == 0xB8);
 
+// Partial
+struct DedEntity : DedObject
+{
+    char pad_94[0x6B0 - 0x94];
+    int num_skins; // 0x6B0
+};
+static_assert(offsetof(DedEntity, num_skins) == 0x6B0);
+
 struct DedRoomEffect : DedObject
 {
     int effect_type;                   // 0x94 — 2 = Liquid Room, 3 = Ambient Light
@@ -1194,6 +1202,25 @@ struct CLevelDialog : CDialog
 };
 static_assert(offsetof(CLevelDialog, fog_near_spinner) == 0x264);
 static_assert(offsetof(CLevelDialog, fog_far_spinner) == 0x268);
+
+// Entity Properties (0x00403510 runs it modally; OnInitDialog 0x0045D870 looks up the class)
+struct CEntityDialog : CDialog
+{
+    char _pad_5C[0xB9C - 0x5C];
+    CString class_name; // +0xB9C
+};
+static_assert(offsetof(CEntityDialog, class_name) == 0xB9C);
+
+// Clutter Properties (0x00405D50 runs it modally; OnInitDialog 0x004582F0 looks up the class)
+struct CClutterDialog : CDialog
+{
+    char _pad_5C[0x110 - 0x5C];
+    CString class_name; // +0x110
+    char _pad_114[0x130 - 0x114];
+    bool same_class;    // +0x130 set when every selected clutter has class_name
+};
+static_assert(offsetof(CClutterDialog, class_name) == 0x110);
+static_assert(offsetof(CClutterDialog, same_class) == 0x130);
 
 struct CEdit : CWnd
 {

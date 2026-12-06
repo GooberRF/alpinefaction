@@ -458,6 +458,8 @@ constexpr int editor_character_in_use = 0x1;
 static auto& editor_base_characters =
     addr_as_ref<EditorCharacter[editor_max_base_characters]>(0x014FFB10);
 static auto& character_free = addr_as_ref<void __cdecl(void* character)>(0x004C2DD0);
+// Matches by name any slot, in use or not.
+static auto& character_find = addr_as_ref<EditorCharacter* __cdecl(const char* name)>(0x004C2C70);
 
 // One bit per occupied slot, so a load that claimed one is identified by comparing before with
 // after rather than by trusting the loader to report it.
@@ -478,6 +480,9 @@ struct EditorRenderParams; // forward declaration for vmesh_render
 static auto& vmesh_load_v3m = addr_as_ref<EditorVMesh*(const char* filename, int param2, int param3)>(0x004BFC30);
 static auto& vmesh_load_v3c = addr_as_ref<EditorVMesh*(const char* filename, int param2, int param3)>(0x004BFD70);
 static auto& vmesh_load_vfx = addr_as_ref<EditorVMesh*(const char* filename, int param2)>(0x004BFE10);
+// Loaded .vfx files, looked up by name (0x004F8BB0); each entry starts with its name. The count follows the entries.
+static auto& vfx_cache_entries = addr_as_ref<const char*[(0x018F1A2C - 0x018F170C) / 4]>(0x018F170C);
+static auto& vfx_cache_count = addr_as_ref<int>(0x018F1A2C);
 static auto& vmesh_free = addr_as_ref<void(EditorVMesh* vmesh)>(0x004BFEC0);
 static auto& vmesh_render = addr_as_ref<void(EditorVMesh* vmesh, const void* pos, const void* orient, const EditorRenderParams* params)>(0x004C04B0);
 // vmesh_render of one submesh of a static mesh (-1 = all). The Direct3D 8 renderer takes the camera into mesh

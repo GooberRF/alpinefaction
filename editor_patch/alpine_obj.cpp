@@ -1761,6 +1761,31 @@ FunHook<void __fastcall(EditorVfxPart*, int, float, Vector3*, Matrix3*)> vfx_par
     },
 };
 
+static int g_missing_class_icon_handle = -1;
+static int g_missing_mesh_icon_handle = -1;
+
+// Clutter, entities and items without a mesh would otherwise be invisible.
+FunHook<int __fastcall(CDedLevel*, int, DedObject*)> object_icon_hook{
+    0x0041FD50,
+    [](CDedLevel* level, int edx, DedObject* obj) FASTCALL_LAMBDA {
+        if (obj->vmesh
+            || (obj->type != DedObjectType::DED_CLUTTER && obj->type != DedObjectType::DED_ENTITY
+                && obj->type != DedObjectType::DED_ITEM)) {
+            return object_icon_hook.call_target(level, edx, obj);
+        }
+        if (level_has_object_class(level, obj->class_name, obj->type)) {
+            if (g_missing_mesh_icon_handle < 0) {
+                g_missing_mesh_icon_handle = bm_load("Icon_AFMissingMesh.tga", -1, 1);
+            }
+            return g_missing_mesh_icon_handle;
+        }
+        if (g_missing_class_icon_handle < 0) {
+            g_missing_class_icon_handle = bm_load("Icon_AFMissingClass.tga", -1, 1);
+        }
+        return g_missing_class_icon_handle;
+    },
+};
+
 // Hook into the editor's 3D render function to render Alpine objects.
 // Inject after the main object render loop in FUN_0041f6d0, before the icon pass.
 CodeInjection alpine_render_patch{
@@ -3839,6 +3864,7 @@ void ApplyAlpineObjectPatches()
     stock_vmesh_pass_render_hook.install();
     stock_vmesh_pass_selection_sphere_hook.install();
     vfx_part_render_hook.install();
+    object_icon_hook.install();
     alpine_group_save_clear_hook.install();
     group_write_hook.install();
     group_duplicate_temp_open_hook.install();
