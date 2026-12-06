@@ -994,9 +994,16 @@ struct EditorViewData
     uint8_t pad_00[0x04];               // +0x00
     Matrix3 camera_orient;              // +0x04
     Vector3 camera_pos;                 // +0x28
+    uint8_t pad_34[0x4C - 0x34];        // +0x34
+    // The keyboard camera's (0x004014B0) smoothed velocities, which keep moving it after its keys come up
+    Vector3 linear_velocity;            // +0x4C
+    uint8_t pad_58[0x64 - 0x58];        // +0x58
+    Vector3 angular_velocity;           // +0x64  pitch, heading, bank
 };
 static_assert(offsetof(EditorViewData, camera_orient) == 0x04);
 static_assert(offsetof(EditorViewData, camera_pos) == 0x28);
+static_assert(offsetof(EditorViewData, linear_velocity) == 0x4C);
+static_assert(offsetof(EditorViewData, angular_velocity) == 0x64);
 
 // Editor viewport — returned by get_active_viewport()
 struct EditorViewport
@@ -1012,6 +1019,10 @@ struct EditorViewport
     uint8_t lbutton_held;               // +0x62
     uint8_t pad_63[0x6C - 0x63];        // +0x63
     uint8_t needs_repaint;              // +0x6C  repainted from RED's idle loop while set
+    uint8_t pad_6d[0x80 - 0x6D];        // +0x6D
+    // Passed to the gr setup (0x0047DAE0); in a 2D view larger shows more of the level (stock - and = double and
+    // halve it)
+    float zoom;                         // +0x80
 
     // The message map's (0x0055C170) mouse button handlers, thiscall (UINT flags, CPoint point)
     void on_lbutton_down(UINT flags, int x, int y)
@@ -1073,8 +1084,15 @@ static_assert(offsetof(EditorViewport, rbutton_held) == 0x60);
 static_assert(offsetof(EditorViewport, mbutton_held) == 0x61);
 static_assert(offsetof(EditorViewport, lbutton_held) == 0x62);
 static_assert(offsetof(EditorViewport, needs_repaint) == 0x6C);
+static_assert(offsetof(EditorViewport, zoom) == 0x80);
 
 constexpr int editor_view_type_perspective = 0;
+
+// RED's key system, fed by the views' key messages (0x004B5C70): `sc` is the message's scancode (0x80 set for an
+// extended key), `age_ms` how long ago the message was posted.
+static auto& key_process = addr_as_ref<void __cdecl(int sc, int down, int age_ms)>(0x004B59B0);
+// key_process's first step: the keyboard layout's remap of a scancode to the index of g_dinput_keys
+static auto& key_layout_index = addr_as_ref<int __cdecl(int sc)>(0x004B5B70);
 
 static auto& get_active_viewport = addr_as_ref<EditorViewport* __cdecl()>(0x004835B0);
 

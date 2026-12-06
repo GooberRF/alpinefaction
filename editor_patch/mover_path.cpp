@@ -17,6 +17,7 @@
 #include "event.h"
 #include "gizmo.h"
 #include "level.h"
+#include "modern_camera.h"
 #include "mover_path.h"
 #include "resources.h"
 #include "vtypes.h"
@@ -547,7 +548,8 @@ void hover_tick()
     HandleRef handle;
     POINT client = cursor;
     if (view && level && main && IsWindowEnabled(main) && GetForegroundWindow() == main && !view->lbutton_held
-        && !view->rbutton_held && !view->mbutton_held && !editor_transform_key_held() && level->transform_mode == 0
+        && !view->rbutton_held && !view->mbutton_held && !modern_camera_active() && !editor_transform_key_held()
+        && level->transform_mode == 0
         && ScreenToClient(editor_view_hwnd(view), &client)) {
         find_handle(*level, view, client.x, client.y, handle);
     }

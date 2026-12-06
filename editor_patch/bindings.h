@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <cstdint>
 #include <ostream>
 #include <string>
 #include <unordered_map>
@@ -39,13 +40,25 @@ enum class Bind
     terrain_radius_down,
     terrain_radius_up,
     uv_select_all,
+    fly_forward,
+    fly_back,
+    fly_left,
+    fly_right,
+    fly_down,
+    fly_up,
+    frame_selection,
+    count,
 };
 
+// Ctrl, Shift, Alt or Win, by scancode (0x80 set for an extended key).
+bool bindings_is_modifier_key(uint8_t key);
 // A key of the action, from RED's key state (any modifiers).
 bool bindings_key_down(Bind action);
 // A key message's key and modifiers are a chord of the action. An accelerator action matches by virtual key, as
 // TranslateAccelerator does.
 bool bindings_message_matches(Bind action, const MSG& msg);
+// The key message's key is one of the action's, whatever the modifiers.
+bool bindings_message_has_key(Bind action, const MSG& msg);
 // A key of the action, from the OS (GetAsyncKeyState).
 bool bindings_async_held(Bind action);
 // "Ctrl+V", or empty when unbound.

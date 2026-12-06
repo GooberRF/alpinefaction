@@ -24,6 +24,7 @@
 #include "graphics/editor_gr.h"
 #include "level.h"
 #include "mfc_types.h"
+#include "modern_camera.h"
 #include "resources.h"
 #include "terrain_paint.h"
 #include "texture_lock.h"
@@ -102,11 +103,6 @@ void report(const char* where, const std::exception& e)
 }
 
 // ─── Vector math ────────────────────────────────────────────────────────────
-
-bool is_finite(const Vector3& a)
-{
-    return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
-}
 
 const Vector3& frame_axis(const Matrix3& m, int axis)
 {
@@ -729,6 +725,12 @@ void sync_top_bar()
             const std::string label = std::format("{:g}", step);
             SendDlgItemMessageA(bar, IDC_GIZMO_SCALE_STEP, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
+        // Painted before the bar was subclassed, these drew nothing
+        InvalidateRect(GetDlgItem(bar, ID_PLAY_BUTTON), nullptr, FALSE);
+        InvalidateRect(GetDlgItem(bar, ID_PLAY_BUTTON_MENU), nullptr, FALSE);
+        InvalidateRect(GetDlgItem(bar, ID_CALCULATE_MAPS_AND_LIGHT), nullptr, FALSE);
+        InvalidateRect(GetDlgItem(bar, ID_FILE_SAVE), nullptr, FALSE);
+        InvalidateRect(GetDlgItem(bar, ID_CREATE_LEVEL_PACKFILE), nullptr, FALSE);
     }
     const Settings& shown = g_top_bar.shown;
     if (g_top_bar.synced && shown.mode == g_settings.mode && shown.snap == g_settings.snap &&
@@ -745,12 +747,6 @@ void sync_top_bar()
     InvalidateRect(GetDlgItem(bar, ID_GIZMO_VERTEX_SNAP), nullptr, FALSE);
     InvalidateRect(GetDlgItem(bar, ID_GIZMO_TEXLOCK), nullptr, FALSE);
     InvalidateRect(GetDlgItem(bar, ID_GIZMO_TEXPREVIEW), nullptr, FALSE);
-    // Painted before the bar was subclassed, these drew nothing
-    InvalidateRect(GetDlgItem(bar, ID_PLAY_BUTTON), nullptr, FALSE);
-    InvalidateRect(GetDlgItem(bar, ID_PLAY_BUTTON_MENU), nullptr, FALSE);
-    InvalidateRect(GetDlgItem(bar, ID_CALCULATE_MAPS_AND_LIGHT), nullptr, FALSE);
-    InvalidateRect(GetDlgItem(bar, ID_FILE_SAVE), nullptr, FALSE);
-    InvalidateRect(GetDlgItem(bar, ID_CREATE_LEVEL_PACKFILE), nullptr, FALSE);
     SendDlgItemMessageA(bar, IDC_GIZMO_SCALE_STEP, CB_SETCURSEL, g_settings.scale_step, 0);
     g_top_bar.shown = g_settings;
     g_top_bar.synced = true;
@@ -3241,7 +3237,7 @@ void hover_tick()
     Handle handle;
     POINT client = cursor;
     if (view && level && main && IsWindowEnabled(main) && GetForegroundWindow() == main && !view_latched(*view) &&
-        !editor_transform_key_held() && ScreenToClient(editor_view_hwnd(view), &client)) {
+        !modern_camera_active() && !editor_transform_key_held() && ScreenToClient(editor_view_hwnd(view), &client)) {
         Targets targets;
         Placement placement;
         Layout l;
@@ -3459,7 +3455,7 @@ void toggle_snap()
 void pivot_edit_tick()
 {
     const bool held = bindings_async_held(Bind::pivot_hold) && bindings_focus_on_views() &&
-                      bindings_keys_usable(GetFocus()) && !modifier_key_held();
+                      bindings_keys_usable(GetFocus()) && !modifier_key_held() && !modern_camera_holds_keys();
     if (held == g_pivot_edit_held) return;
     g_pivot_edit_held = held;
     refresh_gizmo();
@@ -3544,7 +3540,7 @@ LRESULT CALLBACK hotkey_msg_proc(int code, WPARAM wp, LPARAM lp)
     if (code != HC_ACTION || wp != PM_REMOVE || !msg) {
         return CallNextHookEx(g_hotkey_msg_hook, code, wp, lp);
     }
-    if (take_drag_cancel_key(*msg) || bindings_take_key_message(*msg)) {
+    if (modern_camera_take_message(*msg) || take_drag_cancel_key(*msg) || bindings_take_key_message(*msg)) {
         msg->message = WM_NULL;
     }
     return CallNextHookEx(g_hotkey_msg_hook, code, wp, lp);
@@ -3613,7 +3609,7 @@ CallHook<int()> view_input_key_hook{
     0x0047BD5C,
     []() {
         const int key = view_input_key_hook.call_target();
-        return g_drag.active || mover_path_dragging() ? 0 : bindings_view_key(key);
+        return g_drag.active || mover_path_dragging() || modern_camera_active() ? 0 : bindings_view_key(key);
     },
 };
 
@@ -3626,6 +3622,52 @@ bool gizmo_transform_pivot(std::span<BrushNode* const> brushes, std::span<DedObj
         observe_selection(*level);
     }
     return transform_pivot(brushes, objects, pivot, individual);
+}
+
+bool gizmo_pixel_axes(Vector3& px_x, Vector3& px_y, Vector3& fwd, bool& perspective)
+{
+    ViewProj vp;
+    if (!current_view_proj(vp)) return false;
+    px_x = vp.px_x;
+    px_y = vp.px_y;
+    fwd = vp.fwd;
+    perspective = vp.perspective;
+    return true;
+}
+
+bool gizmo_camera_pivot(Vector3& pivot)
+{
+    const CDedLevel* level = CDedLevel::Get();
+    if (!level) return false;
+    observe_selection(*level);
+    const Targets t = collect_targets(*level, cap_move | cap_rotate | cap_scale);
+    bool individual = false;
+    return !t.empty() && transform_pivot(t.brushes, t.objects, pivot, individual) && is_finite(pivot);
+}
+
+bool gizmo_selection_bounds(Vector3& lo, Vector3& hi)
+{
+    const CDedLevel* level = CDedLevel::Get();
+    if (!level) return false;
+    const Targets t = collect_targets(*level, cap_move | cap_rotate | cap_scale);
+    if (!selection_bounds(t.brushes, t.objects, lo, hi)) return false;
+    for (DedObject* obj : t.objects) {
+        const Volume v = volume_of(*obj);
+        float r = v.radius && v.kind == Volume::Kind::sphere ? *v.radius : 0.0f;
+        if (v.kind == Volume::Kind::box) {
+            // Half the box's diagonal covers it however it is turned.
+            float sq = v.cylinder && v.radius ? 2.0f * *v.radius * *v.radius : 0.0f;
+            for (float* size : v.size) {
+                sq += size ? *size * *size * 0.25f : 0.0f;
+            }
+            r = std::sqrt(sq);
+        }
+        if (r > 0.0f && std::isfinite(r)) {
+            lo = {std::min(lo.x, obj->pos.x - r), std::min(lo.y, obj->pos.y - r), std::min(lo.z, obj->pos.z - r)};
+            hi = {std::max(hi.x, obj->pos.x + r), std::max(hi.y, obj->pos.y + r), std::max(hi.z, obj->pos.z + r)};
+        }
+    }
+    return is_finite(lo) && is_finite(hi);
 }
 
 void gizmo_run_hotkey(int index)

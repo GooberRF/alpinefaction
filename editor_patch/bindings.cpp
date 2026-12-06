@@ -21,6 +21,7 @@
 #include "gizmo.h"
 #include "level.h"
 #include "mfc_types.h"
+#include "modern_camera.h"
 #include "resources.h"
 #include "terrain_paint.h"
 #include "texture_mode.h"
@@ -135,6 +136,8 @@ enum class Mech : uint8_t
     uv_hold,    // value: UV Unwrap queue code that starts it; held until the key comes up
     uv_alpine,  // Select All
     terrain,    // value: 0 smaller, 1 larger
+    fly,        // the Modern camera's fly keys, read while flying
+    view_alpine, // a view press Alpine runs; value: 0 frame selection
 };
 
 enum class Cat : uint8_t
@@ -203,6 +206,7 @@ enum class Scope
     view,
     uv,
     terrain,
+    fly,
 };
 
 struct Clash
@@ -395,6 +399,14 @@ static const Action actions[] = {
      {sc(DIK_C, mod_shift)}},
     {"camera.zoom_out", "Zoom out (2D views)", Cat::camera, Mech::view_press, m_all, 0x0C, 0, {sc(DIK_MINUS)}},
     {"camera.zoom_in", "Zoom in (2D views)", Cat::camera, Mech::view_press, m_all, 0x0D, 0, {sc(DIK_EQUALS)}},
+    {"camera.frame_selection", "Frame selection", Cat::camera, Mech::view_alpine, m_all, 0, 0, {sc(DIK_F)},
+     ext(Bind::frame_selection)},
+    {"fly.forward", "Fly forward", Cat::camera, Mech::fly, m_all, 0, 0, {sc(DIK_W)}, ext(Bind::fly_forward)},
+    {"fly.back", "Fly back", Cat::camera, Mech::fly, m_all, 0, 0, {sc(DIK_S)}, ext(Bind::fly_back)},
+    {"fly.left", "Fly left", Cat::camera, Mech::fly, m_all, 0, 0, {sc(DIK_A)}, ext(Bind::fly_left)},
+    {"fly.right", "Fly right", Cat::camera, Mech::fly, m_all, 0, 0, {sc(DIK_D)}, ext(Bind::fly_right)},
+    {"fly.down", "Fly down", Cat::camera, Mech::fly, m_all, 0, 0, {sc(DIK_Q)}, ext(Bind::fly_down)},
+    {"fly.up", "Fly up", Cat::camera, Mech::fly, m_all, 0, 0, {sc(DIK_E)}, ext(Bind::fly_up)},
 
     {"texture.flip_h", "Flip texture horizontally", Cat::texture, Mech::view_press, m_texture, 0x23, 0, {sc(DIK_H)}},
     {"texture.flip_v", "Flip texture vertically", Cat::texture, Mech::view_press, m_texture, 0x2F, 0, {sc(DIK_V)}},
@@ -509,7 +521,7 @@ static constexpr KeyName key_names[] = {
 static std::vector<KeyChords> g_bound;
 static std::vector<KeyChords> g_defaults;
 static std::vector<KeyChords> g_remembered;
-static std::array<int, 32> g_ext_index{};
+static std::array<int, static_cast<std::size_t>(Bind::count)> g_ext_index{};
 // The accelerators, menu text and tooltips wait for the frame.
 static bool g_apply_pending = true;
 static HACCEL g_accel_table = nullptr;
@@ -702,6 +714,8 @@ static Scope scope_of(Mech mech)
             return Scope::uv;
         case Mech::terrain:
             return Scope::terrain;
+        case Mech::fly:
+            return Scope::fly;
         default:
             return Scope::view;
     }
@@ -710,7 +724,8 @@ static Scope scope_of(Mech mech)
 // Read from the key state, so the key counts whatever the modifiers.
 static bool is_key_state(Mech mech)
 {
-    return mech == Mech::view_hold || mech == Mech::pivot_hold || mech == Mech::camera || mech == Mech::terrain;
+    return mech == Mech::view_hold || mech == Mech::pivot_hold || mech == Mech::camera || mech == Mech::terrain ||
+           mech == Mech::fly;
 }
 
 // Runs from the GetMessage hook or the idle tick, not the accelerator table.
@@ -786,10 +801,14 @@ static std::string where_text(const Action& a)
             return "UV Unwrap";
         case Scope::terrain:
             return "Terrain Tools";
+        case Scope::fly:
+            return "3D view, while flying (Modern)";
         case Scope::view:
             break;
     }
-    std::string text = a.mech == Mech::view_nudge ? "Views, while transforming" : "Views";
+    std::string text = a.mech == Mech::view_nudge   ? "Views, while transforming"
+                       : a.mech == Mech::view_alpine ? "Views (Modern)"
+                                                     : "Views";
     if (a.modes != m_all) {
         std::string modes;
         for (int m = 0; m < static_cast<int>(std::size(mode_names)); m++) {
@@ -817,6 +836,8 @@ static bool chords_conflict(const Action& a, const KeyChord& ca, const Action& b
 {
     if (ca.empty() || cb.empty()) return false;
     const Scope sa = scope_of(a.mech), sb = scope_of(b.mech);
+    // While flying every other key is kept from RED, and the fly keys do nothing otherwise.
+    if (sa == Scope::fly || sb == Scope::fly) return sa == sb && ca.key == cb.key;
     // Terrain Tools' keys take precedence over the views' queued keys only (bindings_view_key), not over the frame's
     // keys or the keys the views and camera read as held.
     if (sa == Scope::terrain || sb == Scope::terrain) {
@@ -916,7 +937,9 @@ static std::string refuse_reason(const Action& a, const KeyChord& c, bool layout
         if (layout && types_with_altgr(c)) return "This key types a character.";
         if (layout && !is_typing_chord(c) && !vk_code) return "Menu commands can't use this key.";
     }
-    if (a.mech == Mech::pivot_hold && is_numlock_dependent(c.key)) return "This action can't use this numpad key.";
+    if ((a.mech == Mech::pivot_hold || a.mech == Mech::fly) && is_numlock_dependent(c.key)) {
+        return "This action can't use this numpad key.";
+    }
     return {};
 }
 
@@ -1389,6 +1412,11 @@ static void init_page(HWND hdlg)
 
 // ─── Exports ────────────────────────────────────────────────────────────────
 
+bool bindings_is_modifier_key(uint8_t key)
+{
+    return is_modifier_key(key);
+}
+
 bool bindings_key_down(Bind action)
 {
     int i = 0;
@@ -1406,6 +1434,15 @@ bool bindings_message_matches(Bind action, const MSG& msg)
         if (a->mech == Mech::accel ? key_to_vk(c.key) == msg.wParam : c.key == message_key(msg.lParam)) return true;
     }
     return false;
+}
+
+bool bindings_message_has_key(Bind action, const MSG& msg)
+{
+    int i = 0;
+    if (!ext_action(action, &i)) return false;
+    const uint8_t key = message_key(msg.lParam);
+    return std::any_of(g_bound[i].begin(), g_bound[i].end(),
+                       [&](const KeyChord& c) { return !c.empty() && c.key == key; });
 }
 
 bool bindings_async_held(Bind action)
@@ -1574,6 +1611,9 @@ int bindings_view_key(int code)
         if (scope != Scope::view) continue;
         const bool press = a.mech == Mech::view_press || a.mech == Mech::view_nudge;
         if ((a.modes & mode) && action_bound_to(i, c)) {
+            if (a.mech == Mech::view_alpine) {
+                modern_camera_frame_selection();
+            }
             return press ? a.value : 0;
         }
         // A key bound to a press of other edit modes does nothing here, rather than what stock gives its code.

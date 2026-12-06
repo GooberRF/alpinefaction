@@ -18,6 +18,12 @@ struct EditorSettings
     bool background_throttle = true;
     bool force_lod0 = true;
     bool placement_follows_tree = true;
+    // Viewport navigation: 0 Classic (stock), otherwise Modern (modern_camera.h)
+    int camera_scheme = 1;
+    // Modern: mouse look and orbit, in degrees per pixel, from min_camera_look_sensitivity to
+    // max_camera_look_sensitivity
+    float camera_look_sensitivity = 0.15f;
+    bool camera_invert_y = false;
     // Level > Repair holes when building
     bool repair_build_holes = true;
     // Level > Rebuild with out-of-level areas
@@ -50,6 +56,9 @@ struct EditorSettings
 };
 
 extern EditorSettings g_editor_settings;
+
+constexpr float min_camera_look_sensitivity = 0.01f;
+constexpr float max_camera_look_sensitivity = 1.0f;
 
 // The renderer this session runs on: alpine_editor.ini's choice, overridden by -d3d11 or -d3d9. Read at Init, before
 // the Preferences load.

@@ -233,6 +233,11 @@ inline float length(const Vector3& a)
     return std::sqrt(dot(a, a));
 }
 
+inline bool is_finite(const Vector3& a)
+{
+    return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
+}
+
 // Zero for a vector too short to have a direction.
 inline Vector3 normalized(const Vector3& a)
 {
@@ -1451,6 +1456,9 @@ struct CFrameWnd : CWnd
 static_assert(offsetof(CFrameWnd, accel_table) == 0x48);
 static_assert(sizeof(CFrameWnd) == 0xBC);
 
+// The Camera speed list in the top bar (IDD_MAIN_FRAME_TOP_BAR)
+constexpr int editor_camera_speed_combo = 1044;
+
 struct CMainFrame : CFrameWnd
 {
     void* views[4];
@@ -1488,6 +1496,19 @@ struct CMainFrame : CFrameWnd
     void OnCalculateLighting()
     {
         AddrCaller{0x00449680}.this_call(this);
+    }
+
+    // The top bar Camera speed (m/s) at camera_speed_index
+    float camera_speed()
+    {
+        return AddrCaller{0x00448A10}.this_call<float>(this);
+    }
+
+    // The Camera speed list's CBN_SELCHANGE: reads its selection into camera_speed_index and gives the four views
+    // that speed
+    void on_camera_speed_changed()
+    {
+        AddrCaller{0x00449790}.this_call(this);
     }
 
     // The top bar (IDD_MAIN_FRAME_TOP_BAR), created by CMainFrame::OnCreate at 0x00447197

@@ -53,6 +53,13 @@ bool gizmo_snapping();
 // `individual` (Individual Origins) each goes about its own position instead. False if there is nothing to bound.
 bool gizmo_transform_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot,
                            bool& individual);
+// The view last set up (EditorViewport::setup_gr): the world step of one pixel rightwards and downwards (at unit depth
+// in perspective) and the unit forward. False when degenerate.
+bool gizmo_pixel_axes(Vector3& px_x, Vector3& px_y, Vector3& fwd, bool& perspective);
+// gizmo_transform_pivot over the edit mode's selected brushes and objects. False when none is selected.
+bool gizmo_camera_pivot(Vector3& pivot);
+// The bounds of the edit mode's selected brushes and objects, objects' box and sphere volumes included.
+bool gizmo_selection_bounds(Vector3& lo, Vector3& hi);
 void gizmo_commit_keyframe_path(CDedLevel& level, DedObject& keyframe, const mover_path::KeyframeData& before,
                                 const mover_path::KeyframeData& after);
 

@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <commctrl.h>
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -24,8 +25,10 @@
 #include <xlog/xlog.h>
 #include "alpine_color_picker.h"
 #include "alpine_obj.h"
+#include "alpine_spinner.h"
 #include "bindings.h"
 #include "command_line.h"
+#include "dialog_tooltips.h"
 #include "editor_settings.h"
 #include "level.h"
 #include "mfc_types.h"
@@ -49,6 +52,7 @@ enum class SettingKind
 {
     int_flag,
     int_value,
+    float_value,
     long_value,
     int_spinner,
     float_spinner,
@@ -139,6 +143,9 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "RebuildWithHoleLines", "", SettingKind::flag, &build_draws_hole_lines},
         {"Alpine", "RebuildWithOutOfLevelAreas", "", SettingKind::flag, &alpine.rebuild_out_of_level},
         {"Alpine", "PlayButtonMode", "", SettingKind::int_value, &alpine.play_button_mode},
+        {"Alpine", "CameraScheme", "", SettingKind::int_value, &alpine.camera_scheme},
+        {"Alpine", "CameraLookSensitivity", "", SettingKind::float_value, &alpine.camera_look_sensitivity},
+        {"Alpine", "CameraInvertY", "", SettingKind::flag, &alpine.camera_invert_y},
         {"TextureBrowser", "TextureBrowserDisplaySize", "", SettingKind::int_value,
          &alpine.texture_browser_display_size},
         {"TextureBrowser", "TextureBrowserMaximized", "", SettingKind::flag, &alpine.texture_browser_maximized},
@@ -203,6 +210,12 @@ bool load_setting(const Setting& setting, std::string_view text)
         *static_cast<int*>(setting.target) = *value;
         return true;
     }
+    case SettingKind::float_value: {
+        const auto value = parse_number<float>(text);
+        if (!value || !std::isfinite(*value)) return false;
+        *static_cast<float*>(setting.target) = *value;
+        return true;
+    }
     case SettingKind::long_value: {
         const auto value = parse_number<LONG>(text);
         if (!value) return false;
@@ -256,6 +269,8 @@ std::string format_setting(const Setting& setting)
     case SettingKind::int_flag:
     case SettingKind::int_value:
         return std::to_string(*static_cast<int*>(setting.target));
+    case SettingKind::float_value:
+        return std::format("{}", *static_cast<float*>(setting.target));
     case SettingKind::flag:
         return *static_cast<bool*>(setting.target) ? "1" : "0";
     case SettingKind::long_value:
@@ -451,8 +466,54 @@ bool is_checked(HWND hdlg, int id)
     return IsDlgButtonChecked(hdlg, id) == BST_CHECKED;
 }
 
+std::optional<float> read_look_sensitivity(HWND hdlg)
+{
+    char text[32] = {};
+    GetDlgItemTextA(hdlg, IDC_PREFS_LOOK_SENSITIVITY, text, sizeof(text));
+    const auto value = parse_number<float>(trim(text));
+    return value && std::isfinite(*value) ? value : std::nullopt;
+}
+
+void show_look_sensitivity(HWND hdlg)
+{
+    const std::string text = std::format("{}", g_editor_settings.camera_look_sensitivity);
+    SetDlgItemTextA(hdlg, IDC_PREFS_LOOK_SENSITIVITY, text.c_str());
+}
+
+void update_camera_controls(HWND hdlg)
+{
+    const bool modern = g_editor_settings.camera_scheme != 0;
+    for (int id : {IDC_PREFS_LOOK_SENSITIVITY, IDC_PREFS_LOOK_SENSITIVITY_SPIN, IDC_PREFS_INVERT_Y}) {
+        EnableWindow(GetDlgItem(hdlg, id), modern);
+    }
+}
+
+void init_camera_controls(HWND hdlg)
+{
+    const HWND scheme = GetDlgItem(hdlg, IDC_PREFS_CAMERA_SCHEME);
+    SendMessageA(scheme, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Classic"));
+    SendMessageA(scheme, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Modern"));
+    SendMessageA(scheme, CB_SETCURSEL, g_editor_settings.camera_scheme != 0 ? 1 : 0, 0);
+    show_look_sensitivity(hdlg);
+    alpine_spinner_init(hdlg, IDC_PREFS_LOOK_SENSITIVITY, IDC_PREFS_LOOK_SENSITIVITY_SPIN, 0.01f,
+                        min_camera_look_sensitivity, max_camera_look_sensitivity, 2);
+    set_check(hdlg, IDC_PREFS_INVERT_Y, g_editor_settings.camera_invert_y);
+    static constexpr DialogTooltip tips[] = {
+        {IDC_PREFS_CAMERA_SCHEME,
+         "Modern adds mouse navigation to the views:\n"
+         "Right drag: fly (3D) or pan (2D)\n"
+         "Middle drag: pan\n"
+         "Wheel: move toward the cursor (3D) or zoom (2D); while flying, camera speed\n"
+         "Alt + left or middle drag: orbit (3D)\n"
+         "Classic keeps the stock controls only."},
+        {IDC_PREFS_LOOK_SENSITIVITY, "Degrees per pixel for mouse look and orbit"},
+    };
+    alpine_dlg_add_tooltips(hdlg, tips);
+    update_camera_controls(hdlg);
+}
+
 // Edits apply at once, as on the stock tabs; Cancel restores what the dialog opened with.
-INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
+INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_INITDIALOG) {
         const HWND renderer = GetDlgItem(hdlg, IDC_PREFS_RENDERER);
@@ -464,6 +525,29 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
         set_check(hdlg, IDC_PREFS_FORCE_LOD0, g_editor_settings.force_lod0);
         set_check(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE, g_editor_settings.placement_follows_tree);
         update_hover_color_controls(hdlg);
+        init_camera_controls(hdlg);
+        return TRUE;
+    }
+    if (msg == WM_NOTIFY) {
+        return alpine_spinner_handle_notify(hdlg, lp) ? TRUE : FALSE;
+    }
+    if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_CAMERA_SCHEME && HIWORD(wp) == CBN_SELCHANGE) {
+        const LRESULT sel = SendMessageA(GetDlgItem(hdlg, IDC_PREFS_CAMERA_SCHEME), CB_GETCURSEL, 0, 0);
+        g_editor_settings.camera_scheme = sel == 1 ? 1 : 0;
+        update_camera_controls(hdlg);
+        return TRUE;
+    }
+    // Typing (or the spinner) applies the value clamped, leaving the text alone mid-edit.
+    if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_LOOK_SENSITIVITY && HIWORD(wp) == EN_CHANGE) {
+        if (const auto value = read_look_sensitivity(hdlg)) {
+            g_editor_settings.camera_look_sensitivity =
+                std::clamp(*value, min_camera_look_sensitivity, max_camera_look_sensitivity);
+        }
+        return TRUE;
+    }
+    // Leaving the field shows what applies. Cancel restores the settings before this runs, so it must not apply.
+    if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_LOOK_SENSITIVITY && HIWORD(wp) == EN_KILLFOCUS) {
+        show_look_sensitivity(hdlg);
         return TRUE;
     }
     if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_RENDERER && HIWORD(wp) == CBN_SELCHANGE) {
@@ -496,6 +580,9 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
         break;
     case IDC_PREFS_PLACEMENT_FOLLOWS_TREE:
         g_editor_settings.placement_follows_tree = is_checked(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE);
+        break;
+    case IDC_PREFS_INVERT_Y:
+        g_editor_settings.camera_invert_y = is_checked(hdlg, IDC_PREFS_INVERT_Y);
         break;
     default:
         return FALSE;

@@ -13,6 +13,7 @@ Version 1.6.0 (TBD): Not yet released
 - Add a `Vertex snap` toggle to the level editor top bar to snap Move and pivot drags to brush vertices (press 8 to toggle it)
 - Add a `Bindings` page to the level editor's Preferences to change its keyboard shortcuts
 - Combine the level editor top bar's play buttons into one `Play` button with a dropdown that remembers the selected mode, and show `Lighting`, `Save` and `Pack` as icons
+- Add a `Modern` camera scheme to the level editor (fly, pan, orbit, zoom to cursor and frame selection) and use it by default; `Classic` stays selectable in Alpine Preferences
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -20,6 +21,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix a mesh leak in Bagman and Team Bagman that could crash clients and servers after long sessions
 - Fix numpad Enter not running commands in the new console
 - Fix the new console falsely echoing a command when Enter is pressed with a modifier
+- Fix a level editor crash when placing an Alpine object type with Ctrl + middle click or by holding P and clicking
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

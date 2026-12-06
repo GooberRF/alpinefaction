@@ -24,6 +24,7 @@
 #include "graphics/editor_gr.h"
 #include "level.h"
 #include "mfc_types.h"
+#include "modern_camera.h"
 #include "resources.h"
 #include "texture_mode.h"
 #include "textures.h"
@@ -1847,7 +1848,8 @@ void hover_tick()
     const HWND main = GetMainFrameHandle();
     POINT client = cursor;
     if (view && main && IsWindowEnabled(main) && GetForegroundWindow() == main && !view->lbutton_held &&
-        !view->rbutton_held && !view->mbutton_held && !editor_transform_key_held() && !level->transform_in_progress &&
+        !view->rbutton_held && !view->mbutton_held && !modern_camera_active() && !editor_transform_key_held() &&
+        !level->transform_in_progress &&
         ScreenToClient(editor_view_hwnd(view), &client)) {
         view->setup_gr(0);
         pick = texture_mode_pick(*level, static_cast<float>(client.x), static_cast<float>(client.y));

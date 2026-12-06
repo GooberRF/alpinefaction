@@ -59,6 +59,8 @@ set(SRCS
     placement_panel.h
     viewport_input.cpp
     viewport_input.h
+    modern_camera.cpp
+    modern_camera.h
     note.cpp
     note.h
     corona.cpp

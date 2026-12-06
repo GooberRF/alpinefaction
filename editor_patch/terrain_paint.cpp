@@ -16,6 +16,7 @@
 #include "bindings.h"
 #include "level.h"
 #include "mfc_types.h"
+#include "modern_camera.h"
 #include "resources.h"
 #include "terrain.h"
 #include "terrain_build.h"
@@ -1045,7 +1046,7 @@ void paint_tick()
     POINT cursor{};
     GetCursorPos(&cursor);
     void* view = g_stroke.active ? g_stroke.view : editor_view_under_cursor(cursor);
-    if (!terrain_paintable(t)) view = nullptr;
+    if (!terrain_paintable(t) || (!g_stroke.active && modern_camera_active())) view = nullptr;
     const DWORD now = GetTickCount();
 
     // Held still, a sculpt stroke keeps dabbing where it last dabbed.
