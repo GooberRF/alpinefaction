@@ -1632,6 +1632,37 @@ CodeInjection alpine_create_object_patch{
     },
 };
 
+// Ctrl + middle click (0x00414250) and the held P click (0x00414410) also call the factory, then write the new
+// object's class name (+0x50) with no NULL check: an Alpine type crashed them. They skip to their epilogues instead,
+// whose stack depth and unwind state match these sites.
+static void alpine_type_not_placed()
+{
+    g_alpine_create_type = 0;
+    if (const HWND bar = editor_status_bar()) {
+        SetWindowTextA(bar, "Double-click this object type in the tree to place it.");
+    }
+}
+
+CodeInjection alpine_middle_click_place_patch{
+    0x004142ff,
+    [](auto& regs) {
+        if (regs.eax == 0) {
+            alpine_type_not_placed();
+            regs.eip = 0x004143f7;
+        }
+    },
+};
+
+CodeInjection alpine_hold_place_patch{
+    0x00414500,
+    [](auto& regs) {
+        if (regs.eax == 0) {
+            alpine_type_not_placed();
+            regs.eip = 0x0041461c;
+        }
+    },
+};
+
 // ─── Rendering ──────────────────────────────────────────────────────────────
 
 // Terrain goes into the depth buffer before the level's own faces, so liquid and alpha faces blend over it as in
@@ -3824,6 +3855,8 @@ void ApplyAlpineObjectPatches()
     alpine_object_tree_patch.install();
     alpine_factory_hook.install();
     alpine_create_object_patch.install();
+    alpine_middle_click_place_patch.install();
+    alpine_hold_place_patch.install();
     alpine_render_surfaces_3d_patch.install();
     alpine_render_surfaces_portal_hook.install();
     alpine_render_surfaces_patch.install();

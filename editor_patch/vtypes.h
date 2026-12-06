@@ -684,6 +684,9 @@ static auto& vmesh_reset_actions = addr_as_ref<void(EditorVMesh* vmesh)>(0x004C0
 // Drawing primitives
 static auto& draw_3d_arrow = addr_as_ref<void(float, float, float, float, float, float, int, int, int)>(0x004CC2F0);
 static auto& draw_link_line = addr_as_ref<void(float, float, float, float, float, float, int, int, int)>(0x004CC2B0);
+// A world line from (x1, y1, z1) to (x2, y2, z2) in an opaque color
+static auto& draw_colored_line_3d = addr_as_ref<void __cdecl(float x1, float y1, float z1, float x2, float y2, float z2,
+                                                             int r, int g, int b, uint32_t mode)>(0x004CC240);
 static auto& project_to_screen = addr_as_ref<uint32_t(void* screen_out, const void* world_pos)>(0x004C5E30);
 static auto& set_draw_color = addr_as_ref<void(uint32_t r, uint32_t g, uint32_t b, uint32_t a)>(0x004B9700);
 static auto& gr_set_bitmap = addr_as_ref<void(int bm_handle, int unk)>(0x004B97E0);
@@ -824,6 +827,8 @@ enum UvUnwrapDragMode : int
     UV_UNWRAP_DRAG_MOVE = 3,
     UV_UNWRAP_DRAG_ROTATE = 4,
     UV_UNWRAP_DRAG_SCALE = 5,
+    // Ctrl+S in Decal UVs mode (0x00474A61); S's key up ends it (0x00474D00)
+    UV_UNWRAP_DRAG_DECAL_SCALE_CTRL = 10,
 };
 static auto& uv_unwrap_vertices = addr_as_ref<VArray<UvUnwrapVertex*>>(0x006CA558);
 static auto& uv_unwrap_drag_mode = addr_as_ref<int>(0x006CA618); // UvUnwrapDragMode
@@ -997,9 +1002,16 @@ struct EditorViewData
     uint8_t pad_00[0x04];               // +0x00
     Matrix3 camera_orient;              // +0x04
     Vector3 camera_pos;                 // +0x28
+    uint8_t pad_34[0x4C - 0x34];        // +0x34
+    // The keyboard camera's (0x004014B0) smoothed velocities, which keep moving it after its keys come up
+    Vector3 linear_velocity;            // +0x4C
+    uint8_t pad_58[0x64 - 0x58];        // +0x58
+    Vector3 angular_velocity;           // +0x64  pitch, heading, bank
 };
 static_assert(offsetof(EditorViewData, camera_orient) == 0x04);
 static_assert(offsetof(EditorViewData, camera_pos) == 0x28);
+static_assert(offsetof(EditorViewData, linear_velocity) == 0x4C);
+static_assert(offsetof(EditorViewData, angular_velocity) == 0x64);
 
 // Editor viewport — returned by get_active_viewport()
 struct EditorViewport
@@ -1015,6 +1027,12 @@ struct EditorViewport
     uint8_t lbutton_held;               // +0x62
     uint8_t pad_63[0x6C - 0x63];        // +0x63
     uint8_t needs_repaint;              // +0x6C  repainted from RED's idle loop while set
+    uint8_t pad_6d[0x80 - 0x6D];        // +0x6D
+    // Passed to the gr setup (0x0047DAE0); in a 2D view larger shows more of the level (stock - and = double and
+    // halve it)
+    float zoom;                         // +0x80
+    // The view popup's Show Grid (toggled by 0x0047DA30); off for a new 3D view
+    bool show_grid;                     // +0x84
 
     // The message map's (0x0055C170) mouse button handlers, thiscall (UINT flags, CPoint point)
     void on_lbutton_down(UINT flags, int x, int y)
@@ -1076,9 +1094,18 @@ static_assert(offsetof(EditorViewport, rbutton_held) == 0x60);
 static_assert(offsetof(EditorViewport, mbutton_held) == 0x61);
 static_assert(offsetof(EditorViewport, lbutton_held) == 0x62);
 static_assert(offsetof(EditorViewport, needs_repaint) == 0x6C);
+static_assert(offsetof(EditorViewport, zoom) == 0x80);
+static_assert(offsetof(EditorViewport, show_grid) == 0x84);
 
 constexpr int editor_view_type_perspective = 0;
 
+// RED's key system, fed by the views' key messages (0x004B5C70): `sc` is the message's scancode (0x80 set for an
+// extended key), `age_ms` how long ago the message was posted.
+static auto& key_process = addr_as_ref<void __cdecl(int sc, int down, int age_ms)>(0x004B59B0);
+// key_process's first step: the keyboard layout's remap of a scancode to the index of g_dinput_keys
+static auto& key_layout_index = addr_as_ref<int __cdecl(int sc)>(0x004B5B70);
+
+// The first of the main frame's views that is perspective (normally the 3D view), not the focused one
 static auto& get_active_viewport = addr_as_ref<EditorViewport* __cdecl()>(0x004835B0);
 
 // Where the object tree puts a new object: the active viewport's camera, else the origin.

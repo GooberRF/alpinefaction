@@ -53,6 +53,8 @@
 #include "face_list_cache.h"
 #include "memory_guard.h"
 #include "mover_path.h"
+#include "gizmo.h"
+#include "modern_camera.h"
 
 // Forward declarations
 int get_level_rfl_version();
@@ -253,6 +255,8 @@ void __fastcall CDedLevel_DeleteContents_hooked(CDedLevel* level, void* edx_unus
     texture_mode_level_reset();
     brush_preview_level_reset();
     mover_path_level_reset();
+    gizmo_level_reset();
+    modern_camera_level_reset();
     // Also runs as the document closes at exit, when the views may be gone, so nothing is repainted.
     alpine_lm_reset_level_state();
 }
@@ -732,6 +736,34 @@ static void populate_isolated_face_map()
         }
         node = node->next;
     } while (node && node != head);
+}
+
+bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, LevelRayHit& hit)
+{
+    if (!level.solid) return false;
+    SolidRayQuery query;
+    query.p0 = p0;
+    query.dir = dir;
+    query.radius = 0.0f;
+    query.pos = {0.0f, 0.0f, 0.0f};
+    query.orient = identity_orient;
+    query.flags = SRQ_LEVEL_SOLID;
+    SolidRayResult result;
+    if (!level.solid->collide(query, result)) return false;
+    hit = {result.t, result.face};
+    if (hit.face) {
+        // The level geometry keeps a brush's faces until the next Build, by the brush face's id
+        const int face_id = hit.face->face_id;
+        const bool hidden = level.for_each_brush([&](BrushNode& brush) {
+            auto* geometry = static_cast<GSolid*>(brush.geometry);
+            return geometry && brush.state == BRUSH_STATE_HIDDEN &&
+                   geometry->for_each_face([&](GFace& face) { return face.face_id == face_id; });
+        });
+        if (hidden) {
+            hit.face = nullptr;
+        }
+    }
+    return true;
 }
 
 // Split any rooms that contain faces from multiple isolated brushes (geoable or

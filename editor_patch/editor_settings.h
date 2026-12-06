@@ -1,6 +1,10 @@
 #pragma once
 
 #include <windows.h>
+#include <charconv>
+#include <optional>
+#include <string_view>
+#include <system_error>
 
 enum class EditorRendererKind
 {
@@ -18,11 +22,23 @@ struct EditorSettings
     bool background_throttle = true;
     bool force_lod0 = true;
     bool placement_follows_tree = true;
-    bool mirror_across_world_axes = false;
+    // Viewport navigation: 0 Classic (stock), otherwise Modern (modern_camera.h)
+    int camera_scheme = 1;
+    // Modern: mouse look and orbit, in degrees per pixel, from min_camera_look_sensitivity to
+    // max_camera_look_sensitivity
+    float camera_look_sensitivity = 0.15f;
+    bool camera_invert_y = false;
+    // The top bar Grid list: 0 Classic (stock's powers of two), otherwise Metric (grid_units.h)
+    int grid_units = 0;
+    // Classic: the 2D and 3D grid lines at the grid size rather than stock's; Metric always draws them so
+    bool grid_at_grid_size = true;
     // Level > Repair holes when building
     bool repair_build_holes = true;
     // Level > Rebuild with out-of-level areas
     bool rebuild_out_of_level = false;
+    // The top bar Play button's mode, as its dropdown last picked: 0 Play level, 1 from camera, 2 Play in multi,
+    // 3 from camera
+    int play_button_mode = 2;
 
     // View menu, Direct3D 11 only
     bool preview_level_fog = false;
@@ -48,6 +64,22 @@ struct EditorSettings
 };
 
 extern EditorSettings g_editor_settings;
+
+// The whole text as a number, nothing before or after it
+template<typename T>
+std::optional<T> parse_number(std::string_view text)
+{
+    T value{};
+    const char* end = text.data() + text.size();
+    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+    if (ec != std::errc{} || ptr != end) {
+        return std::nullopt;
+    }
+    return value;
+}
+
+constexpr float min_camera_look_sensitivity = 0.01f;
+constexpr float max_camera_look_sensitivity = 1.0f;
 
 // The renderer this session runs on: alpine_editor.ini's choice, overridden by -d3d11 or -d3d9. Read at Init, before
 // the Preferences load.

@@ -35,3 +35,24 @@ HWND alpine_dlg_add_tooltips(HWND hdlg, std::span<const DialogTooltip> tips)
     }
     return tooltip;
 }
+
+void alpine_dlg_update_tooltip(HWND hdlg, int control_id, const char* text)
+{
+    const HWND control = GetDlgItem(hdlg, control_id);
+    if (!control) return;
+    // The tooltip is a top-level window owned by the dialog's top-level window (a child dialog can't own it).
+    const HWND owner = GetAncestor(hdlg, GA_ROOT);
+    for (HWND tooltip = FindWindowExA(nullptr, nullptr, TOOLTIPS_CLASSA, nullptr); tooltip;
+         tooltip = FindWindowExA(nullptr, tooltip, TOOLTIPS_CLASSA, nullptr)) {
+        if (GetWindow(tooltip, GW_OWNER) != owner) continue;
+        // Both tools alpine_dlg_add_tooltips added for the control
+        for (UINT_PTR id : {reinterpret_cast<UINT_PTR>(control), static_cast<UINT_PTR>(control_id)}) {
+            TOOLINFOA ti{};
+            ti.cbSize = TTTOOLINFOA_V2_SIZE;
+            ti.hwnd = hdlg;
+            ti.uId = id;
+            ti.lpszText = const_cast<char*>(text);
+            SendMessageA(tooltip, TTM_UPDATETIPTEXTA, 0, reinterpret_cast<LPARAM>(&ti));
+        }
+    }
+}

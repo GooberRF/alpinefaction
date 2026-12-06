@@ -6,6 +6,8 @@ set(SRCS
     alpine_obj.h
     alpine_spinner.cpp
     alpine_spinner.h
+    bindings.cpp
+    bindings.h
     brush_import.cpp
     brush_import.h
     command_line.cpp
@@ -39,6 +41,8 @@ set(SRCS
     graphics/d3d11/engine/rf_gr.h
     graphics/d3d11/engine/rf_math.h
     graphics/d3d11/engine/rf_mesh.h
+    grid_units.cpp
+    grid_units.h
     headless_bake.cpp
     headless_bake.h
     mesh_export.cpp
@@ -57,6 +61,8 @@ set(SRCS
     placement_panel.h
     viewport_input.cpp
     viewport_input.h
+    modern_camera.cpp
+    modern_camera.h
     note.cpp
     note.h
     corona.cpp

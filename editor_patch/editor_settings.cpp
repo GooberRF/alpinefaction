@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <commctrl.h>
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -24,8 +25,12 @@
 #include <xlog/xlog.h>
 #include "alpine_color_picker.h"
 #include "alpine_obj.h"
+#include "alpine_spinner.h"
+#include "bindings.h"
 #include "command_line.h"
+#include "dialog_tooltips.h"
 #include "editor_settings.h"
+#include "grid_units.h"
 #include "level.h"
 #include "mfc_types.h"
 #include "resources.h"
@@ -37,12 +42,18 @@ EditorSettings g_editor_settings;
 namespace
 {
 
-constexpr const char* alpine_tab_name = "Alpine";
+struct AlpinePage
+{
+    const char* name;
+    int dialog_id;
+    DLGPROC proc;
+};
 
 enum class SettingKind
 {
     int_flag,
     int_value,
+    float_value,
     long_value,
     int_spinner,
     float_spinner,
@@ -69,6 +80,8 @@ std::vector<std::string> g_orphaned_settings;
 // The ini is there but could not be read, so saving would replace it with defaults
 bool g_settings_unreadable = false;
 EditorSettings g_settings_before_dialog;
+// Switching Grid units changes the grid size, which Cancel puts back
+float g_grid_size_before_dialog = 0.0f;
 
 std::vector<Setting> settings_of(PreferencesDialog& dlg)
 {
@@ -122,7 +135,6 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "BackgroundThrottle", "", SettingKind::flag, &alpine.background_throttle},
         {"Alpine", "ForceLOD0", "", SettingKind::flag, &alpine.force_lod0},
         {"Alpine", "PlacementFollowsTree", "", SettingKind::flag, &alpine.placement_follows_tree},
-        {"Alpine", "MirrorAcrossWorldAxes", "", SettingKind::flag, &alpine.mirror_across_world_axes},
         {"Alpine", "PreviewLevelFog", "", SettingKind::flag, &alpine.preview_level_fog},
         {"Alpine", "ShowInvisibleFaces", "", SettingKind::flag, &alpine.show_invisible_faces},
         {"Alpine", "ShowBackFaces", "", SettingKind::flag, &alpine.show_back_faces},
@@ -133,6 +145,12 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "RepairBuildHoles", "", SettingKind::flag, &alpine.repair_build_holes},
         {"Alpine", "RebuildWithHoleLines", "", SettingKind::flag, &build_draws_hole_lines},
         {"Alpine", "RebuildWithOutOfLevelAreas", "", SettingKind::flag, &alpine.rebuild_out_of_level},
+        {"Alpine", "PlayButtonMode", "", SettingKind::int_value, &alpine.play_button_mode},
+        {"Alpine", "CameraScheme", "", SettingKind::int_value, &alpine.camera_scheme},
+        {"Alpine", "CameraLookSensitivity", "", SettingKind::float_value, &alpine.camera_look_sensitivity},
+        {"Alpine", "CameraInvertY", "", SettingKind::flag, &alpine.camera_invert_y},
+        {"Alpine", "GridUnits", "", SettingKind::int_value, &alpine.grid_units},
+        {"Alpine", "GridAtGridSize", "", SettingKind::flag, &alpine.grid_at_grid_size},
         {"TextureBrowser", "TextureBrowserDisplaySize", "", SettingKind::int_value,
          &alpine.texture_browser_display_size},
         {"TextureBrowser", "TextureBrowserMaximized", "", SettingKind::flag, &alpine.texture_browser_maximized},
@@ -142,18 +160,6 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
     });
     add_rect("TextureBrowser", "Texture Browser", false, alpine.texture_browser_rect);
     return settings;
-}
-
-template<typename T>
-std::optional<T> parse_number(std::string_view text)
-{
-    T value{};
-    const char* end = text.data() + text.size();
-    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
-    if (ec != std::errc{} || ptr != end) {
-        return std::nullopt;
-    }
-    return value;
 }
 
 std::optional<EditorRendererKind> parse_renderer(std::string_view text)
@@ -195,6 +201,12 @@ bool load_setting(const Setting& setting, std::string_view text)
         const auto value = parse_number<int>(text);
         if (!value) return false;
         *static_cast<int*>(setting.target) = *value;
+        return true;
+    }
+    case SettingKind::float_value: {
+        const auto value = parse_number<float>(text);
+        if (!value || !std::isfinite(*value)) return false;
+        *static_cast<float*>(setting.target) = *value;
         return true;
     }
     case SettingKind::long_value: {
@@ -250,6 +262,8 @@ std::string format_setting(const Setting& setting)
     case SettingKind::int_flag:
     case SettingKind::int_value:
         return std::to_string(*static_cast<int*>(setting.target));
+    case SettingKind::float_value:
+        return std::format("{}", *static_cast<float*>(setting.target));
     case SettingKind::flag:
         return *static_cast<bool*>(setting.target) ? "1" : "0";
     case SettingKind::long_value:
@@ -361,6 +375,7 @@ void load_settings(PreferencesDialog& dlg)
             values->erase(it);
         }
         if (from_ini) {
+            bindings_load(*values);
             for (const auto& [key, value] : *values) {
                 if (!key.starts_with("AFES")) {
                     g_orphaned_settings.push_back(key + "=" + value);
@@ -417,6 +432,7 @@ void save_settings(PreferencesDialog& dlg)
         }
         out << setting.key << "=" << format_setting(setting) << "\n";
     }
+    bindings_write(out);
 
     write_file_replacing(path, string_replace(out.str(), "\n", "\r\n"));
     xlog::info("[Settings] Saved {}", path);
@@ -443,8 +459,78 @@ bool is_checked(HWND hdlg, int id)
     return IsDlgButtonChecked(hdlg, id) == BST_CHECKED;
 }
 
+std::optional<float> read_look_sensitivity(HWND hdlg)
+{
+    char text[32] = {};
+    GetDlgItemTextA(hdlg, IDC_PREFS_LOOK_SENSITIVITY, text, sizeof(text));
+    const auto value = parse_number<float>(trim(text));
+    return value && std::isfinite(*value) ? value : std::nullopt;
+}
+
+void show_look_sensitivity(HWND hdlg)
+{
+    const std::string text = std::format("{}", g_editor_settings.camera_look_sensitivity);
+    SetDlgItemTextA(hdlg, IDC_PREFS_LOOK_SENSITIVITY, text.c_str());
+}
+
+void update_camera_controls(HWND hdlg)
+{
+    const bool modern = g_editor_settings.camera_scheme != 0;
+    for (int id : {IDC_PREFS_LOOK_SENSITIVITY, IDC_PREFS_LOOK_SENSITIVITY_SPIN, IDC_PREFS_INVERT_Y}) {
+        EnableWindow(GetDlgItem(hdlg, id), modern);
+    }
+}
+
+void init_camera_controls(HWND hdlg)
+{
+    const HWND scheme = GetDlgItem(hdlg, IDC_PREFS_CAMERA_SCHEME);
+    SendMessageA(scheme, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Classic"));
+    SendMessageA(scheme, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Modern"));
+    SendMessageA(scheme, CB_SETCURSEL, g_editor_settings.camera_scheme != 0 ? 1 : 0, 0);
+    show_look_sensitivity(hdlg);
+    alpine_spinner_init(hdlg, IDC_PREFS_LOOK_SENSITIVITY, IDC_PREFS_LOOK_SENSITIVITY_SPIN, 0.01f,
+                        min_camera_look_sensitivity, max_camera_look_sensitivity, 2);
+    set_check(hdlg, IDC_PREFS_INVERT_Y, g_editor_settings.camera_invert_y);
+    static constexpr DialogTooltip tips[] = {
+        {IDC_PREFS_CAMERA_SCHEME,
+         "Modern adds mouse navigation to the views:\n"
+         "Right drag: fly (3D) or pan (2D)\n"
+         "Middle drag: pan\n"
+         "Wheel: move toward the cursor (3D) or zoom (2D); while flying, camera speed\n"
+         "Alt + left or middle drag: orbit (3D)\n"
+         "Classic keeps the stock controls only."},
+        {IDC_PREFS_LOOK_SENSITIVITY, "Degrees per pixel for mouse look and orbit"},
+        {IDC_PREFS_GRID_UNITS,
+         "The top bar Grid sizes, in meters:\n"
+         "Classic: halving and doubling, 1/128 to 64\n"
+         "Metric: 0.001, 0.005, 0.01 ... 50, 100"},
+        {IDC_PREFS_GRID_AT_GRID_SIZE,
+         "Grid lines at the grid size, thinned out as the view zooms out, in the 2D and 3D views.\n"
+         "Off: the original grid. Metric always draws them at the grid size."},
+    };
+    alpine_dlg_add_tooltips(hdlg, tips);
+    update_camera_controls(hdlg);
+}
+
+// Metric always draws the grid at the grid size
+void update_grid_controls(HWND hdlg)
+{
+    const bool metric = g_editor_settings.grid_units != 0;
+    set_check(hdlg, IDC_PREFS_GRID_AT_GRID_SIZE, metric || g_editor_settings.grid_at_grid_size);
+    EnableWindow(GetDlgItem(hdlg, IDC_PREFS_GRID_AT_GRID_SIZE), !metric);
+}
+
+void init_grid_units_control(HWND hdlg)
+{
+    const HWND units = GetDlgItem(hdlg, IDC_PREFS_GRID_UNITS);
+    SendMessageA(units, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Classic"));
+    SendMessageA(units, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Metric"));
+    SendMessageA(units, CB_SETCURSEL, g_editor_settings.grid_units != 0 ? 1 : 0, 0);
+    update_grid_controls(hdlg);
+}
+
 // Edits apply at once, as on the stock tabs; Cancel restores what the dialog opened with.
-INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
+INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_INITDIALOG) {
         const HWND renderer = GetDlgItem(hdlg, IDC_PREFS_RENDERER);
@@ -455,8 +541,40 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
         set_check(hdlg, IDC_PREFS_BACKGROUND_THROTTLE, g_editor_settings.background_throttle);
         set_check(hdlg, IDC_PREFS_FORCE_LOD0, g_editor_settings.force_lod0);
         set_check(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE, g_editor_settings.placement_follows_tree);
-        set_check(hdlg, IDC_PREFS_MIRROR_WORLD_AXES, g_editor_settings.mirror_across_world_axes);
         update_hover_color_controls(hdlg);
+        init_camera_controls(hdlg);
+        init_grid_units_control(hdlg);
+        return TRUE;
+    }
+    if (msg == WM_NOTIFY) {
+        return alpine_spinner_handle_notify(hdlg, lp) ? TRUE : FALSE;
+    }
+    if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_CAMERA_SCHEME && HIWORD(wp) == CBN_SELCHANGE) {
+        const LRESULT sel = SendMessageA(GetDlgItem(hdlg, IDC_PREFS_CAMERA_SCHEME), CB_GETCURSEL, 0, 0);
+        g_editor_settings.camera_scheme = sel == 1 ? 1 : 0;
+        update_camera_controls(hdlg);
+        return TRUE;
+    }
+    if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_GRID_UNITS && HIWORD(wp) == CBN_SELCHANGE) {
+        const int units = SendMessageA(GetDlgItem(hdlg, IDC_PREFS_GRID_UNITS), CB_GETCURSEL, 0, 0) == 1 ? 1 : 0;
+        if (units != g_editor_settings.grid_units) {
+            g_editor_settings.grid_units = units;
+            grid_units_changed();
+            update_grid_controls(hdlg);
+        }
+        return TRUE;
+    }
+    // Typing (or the spinner) applies the value clamped, leaving the text alone mid-edit.
+    if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_LOOK_SENSITIVITY && HIWORD(wp) == EN_CHANGE) {
+        if (const auto value = read_look_sensitivity(hdlg)) {
+            g_editor_settings.camera_look_sensitivity =
+                std::clamp(*value, min_camera_look_sensitivity, max_camera_look_sensitivity);
+        }
+        return TRUE;
+    }
+    // Leaving the field shows what applies. Cancel restores the settings before this runs, so it must not apply.
+    if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_LOOK_SENSITIVITY && HIWORD(wp) == EN_KILLFOCUS) {
+        show_look_sensitivity(hdlg);
         return TRUE;
     }
     if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_RENDERER && HIWORD(wp) == CBN_SELCHANGE) {
@@ -490,8 +608,11 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
     case IDC_PREFS_PLACEMENT_FOLLOWS_TREE:
         g_editor_settings.placement_follows_tree = is_checked(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE);
         break;
-    case IDC_PREFS_MIRROR_WORLD_AXES:
-        g_editor_settings.mirror_across_world_axes = is_checked(hdlg, IDC_PREFS_MIRROR_WORLD_AXES);
+    case IDC_PREFS_INVERT_Y:
+        g_editor_settings.camera_invert_y = is_checked(hdlg, IDC_PREFS_INVERT_Y);
+        break;
+    case IDC_PREFS_GRID_AT_GRID_SIZE:
+        g_editor_settings.grid_at_grid_size = is_checked(hdlg, IDC_PREFS_GRID_AT_GRID_SIZE);
         break;
     default:
         return FALSE;
@@ -499,6 +620,12 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
     apply_settings_side_effects();
     return TRUE;
 }
+
+// The Alpine pages, added to the tree after the stock ones
+const AlpinePage alpine_pages[] = {
+    {"Alpine", IDD_ALPINE_PREFERENCES_PAGE, alpine_tab_proc},
+    {"Bindings", IDD_ALPINE_BINDINGS_PAGE, bindings_page_proc},
+};
 
 } // namespace
 
@@ -562,13 +689,18 @@ void __fastcall preferences_remember_values_new(PreferencesDialog* self, int edx
 {
     preferences_remember_values_hook.call_target(self, edx);
     g_settings_before_dialog = g_editor_settings;
+    const CDedLevel* level = CDedLevel::Get();
+    g_grid_size_before_dialog = level ? level->grid_size : 0.0f;
+    bindings_remember();
 
-    TVINSERTSTRUCTA insert{};
-    insert.hParent = TVI_ROOT;
-    insert.hInsertAfter = TVI_LAST;
-    insert.item.mask = TVIF_TEXT;
-    insert.item.pszText = const_cast<char*>(alpine_tab_name);
-    SendMessageA(self->tree._d.m_hWnd, TVM_INSERTITEMA, 0, reinterpret_cast<LPARAM>(&insert));
+    for (const AlpinePage& page : alpine_pages) {
+        TVINSERTSTRUCTA insert{};
+        insert.hParent = TVI_ROOT;
+        insert.hInsertAfter = TVI_LAST;
+        insert.item.mask = TVIF_TEXT;
+        insert.item.pszText = const_cast<char*>(page.name);
+        SendMessageA(self->tree._d.m_hWnd, TVM_INSERTITEMA, 0, reinterpret_cast<LPARAM>(&insert));
+    }
 }
 
 void __fastcall preferences_cancel_new(PreferencesDialog* self, int edx);
@@ -576,37 +708,50 @@ FunHook<decltype(preferences_cancel_new)> preferences_cancel_hook{0x0046A940, pr
 
 void __fastcall preferences_cancel_new(PreferencesDialog* self, int edx)
 {
+    const int grid_units = g_editor_settings.grid_units;
     g_editor_settings = g_settings_before_dialog;
+    const CDedLevel* level = CDedLevel::Get();
+    if (g_editor_settings.grid_units != grid_units || (level && level->grid_size != g_grid_size_before_dialog)) {
+        grid_units_restore(g_grid_size_before_dialog);
+    }
     apply_settings_side_effects();
+    bindings_restore();
     preferences_cancel_hook.call_target(self, edx);
 }
 
 // Shows the tab named by the clicked tree item. The stock switch destroys current_page and opens the next tab in its
-// place, so the Alpine tab only hides current_page and covers it.
+// place, so an Alpine tab only hides current_page and covers it.
 void __fastcall preferences_show_tab_new(PreferencesDialog* self, int edx, const VString* name);
 FunHook<decltype(preferences_show_tab_new)> preferences_show_tab_hook{0x0046AB30, preferences_show_tab_new};
 
 void __fastcall preferences_show_tab_new(PreferencesDialog* self, int edx, const VString* name)
 {
     const HWND dlg = GetParent(self->tree._d.m_hWnd);
-    const HWND alpine_tab = GetDlgItem(dlg, IDD_ALPINE_PREFERENCES_PAGE);
-    if (std::strcmp(name->c_str(), alpine_tab_name) != 0) {
-        if (alpine_tab) {
-            DestroyWindow(alpine_tab);
+    const AlpinePage* shown = nullptr;
+    for (const AlpinePage& page : alpine_pages) {
+        const HWND tab = GetDlgItem(dlg, page.dialog_id);
+        if (std::strcmp(name->c_str(), page.name) == 0) {
+            shown = &page;
+            if (tab) return;
         }
+        else if (tab) {
+            DestroyWindow(tab);
+        }
+    }
+    if (!shown) {
         preferences_show_tab_hook.call_target(self, edx, name);
         return;
     }
     const HWND current = self->current_page ? self->current_page->_d.m_hWnd : nullptr;
-    if (alpine_tab || !IsWindow(current)) return;
+    if (!IsWindow(current)) return;
 
     RECT rect;
     GetWindowRect(current, &rect);
     MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&rect), 2);
-    const HWND tab = CreateDialogParamA(reinterpret_cast<HINSTANCE>(&__ImageBase),
-                                        MAKEINTRESOURCEA(IDD_ALPINE_PREFERENCES_PAGE), dlg, alpine_tab_proc, 0);
+    const HWND tab = CreateDialogParamA(reinterpret_cast<HINSTANCE>(&__ImageBase), MAKEINTRESOURCEA(shown->dialog_id),
+                                        dlg, shown->proc, 0);
     if (!tab) return;
-    SetWindowLongPtrA(tab, GWLP_ID, IDD_ALPINE_PREFERENCES_PAGE);
+    SetWindowLongPtrA(tab, GWLP_ID, shown->dialog_id);
     ShowWindow(current, SW_HIDE);
     SetWindowPos(tab, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
                  SWP_NOZORDER | SWP_SHOWWINDOW);

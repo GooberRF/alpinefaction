@@ -35,6 +35,7 @@
 #include <patch_common/CodeInjection.h>
 #include <crash_handler_stub.h>
 #include "alpine_color_picker.h"
+#include "bindings.h"
 #include "command_line.h"
 #include "exports.h"
 #include "editor_settings.h"
@@ -49,6 +50,7 @@
 #include "alpine_obj.h"
 #include "geometry.h"
 #include "gizmo.h"
+#include "grid_units.h"
 #include "textures.h"
 #include "meshes.h"
 #include "sounds.h"
@@ -67,6 +69,7 @@
 #include "mesh_browser.h"
 #include "placement_panel.h"
 #include "mover_path.h"
+#include "modern_camera.h"
 #include "liquid_emission.h"
 #include "selection.h"
 #include "viewport_input.h"
@@ -1249,7 +1252,7 @@ void __fastcall CMainFrame_fill_camera_speed_combo_new(CMainFrame* this_, [[mayb
     // Both callers store the index before calling; value is just the stock entry at it
     this_->camera_speed_index = std::clamp(this_->camera_speed_index, 0, max_camera_speed_index);
     const HWND bar = this_->top_bar_hwnd();
-    constexpr int combo_id = 1044; // camera speed combo in IDD_MAIN_FRAME_TOP_BAR
+    constexpr int combo_id = editor_camera_speed_combo;
     SendDlgItemMessageA(bar, combo_id, CB_RESETCONTENT, 0, 0);
     for (float speed : camera_speeds) {
         const std::string label = std::format("{:g}", speed);
@@ -1519,9 +1522,9 @@ static void decal_patch_limit()
 
 static bool is_edit_key_held()
 {
-    return g_dinput_keys[DIK_R]
-        || g_dinput_keys[DIK_M]
-        || g_dinput_keys[DIK_S]
+    return bindings_key_down(Bind::view_rotate)
+        || bindings_key_down(Bind::view_move)
+        || bindings_key_down(Bind::view_scale)
         || g_dinput_keys[DIK_LSHIFT];
 }
 
@@ -1639,6 +1642,7 @@ int __fastcall CEditorApp_OnIdle_new(void* self, int edx, int count)
     try {
         memory_guard_idle();
         if (!headless_bake_idle()) {
+            modern_camera_idle();
             terrain_paint_idle();
             gizmo_idle();
             mover_path_idle();
@@ -1656,7 +1660,7 @@ CodeInjection autosave_defer_during_edit_injection{
     [](auto& regs) {
         auto* level = CDedLevel::Get();
         if (headless_bake_active() || is_edit_key_held() || (level && level->transform_in_progress) ||
-            terrain_paint_stroke_active() || gizmo_dragging() || mover_path_dragging()) {
+            terrain_paint_stroke_active() || gizmo_dragging() || mover_path_dragging() || modern_camera_active()) {
             regs.eip = 0x004831B4; // defer autosave until the text tick we are not in an edit operation
         }
         else {
@@ -2038,6 +2042,10 @@ BOOL __fastcall CMainFrame_OnCmdMsg(CWnd* this_, int, UINT nID, int nCode, void*
             case ID_GIZMO_ROTATE:
             case ID_GIZMO_SCALE:
             case ID_GIZMO_SNAP:
+            case ID_GIZMO_PIVOT:
+            case ID_GIZMO_VERTEX_SNAP:
+            case ID_PLAY_BUTTON:
+            case ID_PLAY_BUTTON_MENU:
             case ID_GIZMO_TEXLOCK:
             case ID_GIZMO_TEXPREVIEW:
                 handler = [nID]() { gizmo_button_clicked(nID); };
@@ -2560,7 +2568,9 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     ApplyTerrainBuildPatches();
     ApplyTerrainPreviewPatches();
     ApplyViewportInputPatches();
+    ApplyModernCameraPatches();
     ApplyGizmoPatches();
+    ApplyGridUnitsPatches();
     ApplyMoverPathPatches();
     ApplyLiquidEmissionPatches();
     ApplyTextureModePatches();
@@ -2572,6 +2582,7 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     ApplyAlpineObjectPatches();
     ApplyTexturesPatches();
     ApplyEditorSettingsPatches();
+    ApplyBindingsPatches();
     ApplyLightmapPatches();
     ApplyGeometryPatches();
     ApplyAlpineLightmapPatches();

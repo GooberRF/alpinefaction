@@ -233,6 +233,11 @@ inline float length(const Vector3& a)
     return std::sqrt(dot(a, a));
 }
 
+inline bool is_finite(const Vector3& a)
+{
+    return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
+}
+
 // Zero for a vector too short to have a direction.
 inline Vector3 normalized(const Vector3& a)
 {
@@ -1470,9 +1475,19 @@ static auto& editor_file_default_matrix = *reinterpret_cast<Matrix3*>(0x01642060
 
 struct CFrameWnd : CWnd
 {
-    char padding_frame[0x80]; // 0xBC - 0x3C = 0x80
+    char padding_frame[0xC];
+    // m_hAccelTable: LoadAccelTable (0x005400AC) stores it, GetDefaultAccelerator (0x005400D2) reads it
+    HACCEL accel_table; // +0x48
+    char padding_frame_tail[0x70];
 };
+static_assert(offsetof(CFrameWnd, accel_table) == 0x48);
 static_assert(sizeof(CFrameWnd) == 0xBC);
+
+// The Camera speed list in the top bar (IDD_MAIN_FRAME_TOP_BAR)
+constexpr int editor_camera_speed_combo = 1044;
+// The top bar's Grid list, and its hidden unit label
+constexpr int editor_grid_size_combo = 1042;
+constexpr int editor_grid_unit_label = 1380;
 
 struct CMainFrame : CFrameWnd
 {
@@ -1491,6 +1506,7 @@ struct CMainFrame : CFrameWnd
     int texture_grid_size_index;
     float camera_speed_allowed_values[6];
     int camera_speed_index;
+    // Steps down by 0.2 per press of its key, back to 1 past 0; the grid is not drawn below 0.2
     float grid_brightness;
     COLORREF custom_colors[16];
     int favorite_textures[8];
@@ -1513,6 +1529,19 @@ struct CMainFrame : CFrameWnd
         AddrCaller{0x00449680}.this_call(this);
     }
 
+    // The top bar Camera speed (m/s) at camera_speed_index
+    float camera_speed()
+    {
+        return AddrCaller{0x00448A10}.this_call<float>(this);
+    }
+
+    // The Camera speed list's CBN_SELCHANGE: reads its selection into camera_speed_index and gives the four views
+    // that speed
+    void on_camera_speed_changed()
+    {
+        AddrCaller{0x00449790}.this_call(this);
+    }
+
     // The top bar (IDD_MAIN_FRAME_TOP_BAR), created by CMainFrame::OnCreate at 0x00447197
     HWND top_bar_hwnd()
     {
@@ -1530,6 +1559,10 @@ static_assert(offsetof(CMainFrame, doc) == 0xD0);
 static_assert(offsetof(CMainFrame, dialog_bar) == 0xDC);
 static_assert(offsetof(CMainFrame, status_bar) == 0x164);
 static_assert(offsetof(CMainFrame, custom_colors) == 0x4E8, "custom_colors offset mismatch!");
+static_assert(offsetof(CMainFrame, texture_grid_size_available_values) == 0x49C);
+static_assert(offsetof(CMainFrame, grid_size_index) == 0x4BC);
+static_assert(offsetof(CMainFrame, texture_grid_size_index) == 0x4C4);
+static_assert(offsetof(CMainFrame, grid_brightness) == 0x4E4);
 
 static auto& g_main_frame = addr_as_ref<CMainFrame*>(0x006F9E68);
 static auto& g_app_main_wnd = addr_as_ref<CWnd*>(0x006F9DBC); // the app's m_pMainWnd

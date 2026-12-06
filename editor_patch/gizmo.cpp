@@ -16,20 +16,22 @@
 #include <common/utils/math-utils.h>
 #include <xlog/xlog.h>
 #include "alpine_obj.h"
+#include "bindings.h"
 #include "dialog_tooltips.h"
 #include "dir_light.h"
+#include "editor_settings.h"
 #include "gizmo.h"
 #include "graphics/editor_gr.h"
+#include "grid_units.h"
 #include "level.h"
 #include "mfc_types.h"
+#include "modern_camera.h"
 #include "resources.h"
 #include "terrain_paint.h"
 #include "texture_lock.h"
 #include "mover_path.h"
 #include "texture_mode.h"
 #include "vtypes.h"
-
-extern HMODULE g_module;
 
 namespace
 {
@@ -77,6 +79,11 @@ constexpr float uniform_px_per_double = 100.0f;
 constexpr float scale_box_half = 0.04f;
 
 constexpr DWORD hover_refresh_ms = 150;
+constexpr DWORD selection_refresh_ms = 50;
+// Vertex snap: how near the cursor a vertex must be on screen.
+constexpr float vertex_snap_px = 10.0f;
+// Snap vertices within this many pixels of the one nearest the cursor go by depth
+constexpr float vertex_snap_tie_px = 1.0f;
 constexpr uint8_t occluded_alpha = 70;
 // A plane handle's fill, as a fraction of the pass alpha until hovered.
 constexpr float plane_fill_alpha = 0.6f;
@@ -99,11 +106,6 @@ void report(const char* where, const std::exception& e)
 }
 
 // ─── Vector math ────────────────────────────────────────────────────────────
-
-bool is_finite(const Vector3& a)
-{
-    return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
-}
 
 const Vector3& frame_axis(const Matrix3& m, int axis)
 {
@@ -297,6 +299,17 @@ enum class Mode : int
 constexpr int mode_count = 4;
 constexpr std::array<UINT, mode_count> mode_button_ids{ID_GIZMO_SELECT, ID_GIZMO_MOVE, ID_GIZMO_ROTATE, ID_GIZMO_SCALE};
 
+// What Rotate, Scale and Mirror work about.
+enum class PivotMode : int
+{
+    bounds_center = 0,
+    individual_origins = 1, // each target about its own position; the gizmo shows at the bounds center
+    active_element = 2,     // the most recently selected target
+    world_origin = 3,
+    custom = 4,
+};
+constexpr int pivot_mode_count = 5;
+
 // Session only.
 struct Settings
 {
@@ -305,30 +318,143 @@ struct Settings
     int scale_step = default_scale_step; // index into scale_steps
     bool texture_lock = false;
     bool textured_preview = false;
+    PivotMode pivot = PivotMode::bounds_center;
+    bool pin_pivot = false;
+    bool vertex_snap = false;
 };
 Settings g_settings;
+
+// The selected objects, and brushes by uid, which an undo snapshot's brush clones keep; each sorted.
+struct SelectionKey
+{
+    std::vector<DedObject*> objects;
+    std::vector<int> brush_uids;
+
+    bool operator==(const SelectionKey&) const = default;
+};
+
+// A point placed from the Pivot menu or by a hold-V drag, kept for the selection it was placed for (any selection
+// while pinned). Losing it in Custom mode goes back to the mode before.
+struct CustomPivot
+{
+    bool set = false;
+    Vector3 point;
+    PivotMode previous = PivotMode::bounds_center;
+    SelectionKey key;
+    uint32_t serial = 0; // which placement, for an undo record of a move it followed
+};
+CustomPivot g_custom_pivot;
+uint32_t g_next_custom_pivot_serial = 1;
+
+// A selected object, or a selected brush by uid.
+struct SelectedItem
+{
+    DedObject* object = nullptr;
+    bool brush = false;
+    int brush_uid = 0;
+};
+
+// Stock keeps no selection order for brushes (a state flag on each), so the selection is watched for what was added
+// last: the active element.
+struct SelectionWatch
+{
+    bool observed = false;
+    SelectionKey key;
+    bool has_active = false;
+    SelectedItem active;
+    DWORD checked = 0;
+};
+SelectionWatch g_selection;
+
+// V is held over the views: the gizmo moves the pivot instead (pivot_edit_tick).
+bool g_pivot_edit_held = false;
 
 struct TopBarState
 {
     HWND hwnd = nullptr;
     WNDPROC base_proc = nullptr;
+    HWND tips = nullptr;
     bool synced = false;
     Settings shown;
 };
 TopBarState g_top_bar;
 
-constexpr DialogTooltip top_bar_tips[] = {
-    {ID_GIZMO_SELECT, "Select (1)"},
-    {ID_GIZMO_MOVE, "Move (2)"},
-    {ID_GIZMO_ROTATE, "Rotate (3)"},
-    {ID_GIZMO_SCALE, "Scale (4)"},
-    {ID_GIZMO_SNAP, "Snap (5): grid / angle / scale steps; Ctrl inverts while dragging"},
-    {ID_GIZMO_TEXLOCK, "Texture lock (6): scaling brushes, or moving or stretching their faces and vertices, keeps "
-                        "their textures in place in the world"},
-    {ID_GIZMO_TEXPREVIEW, "Textured brush preview (7): brushes changed since the last Build show a textured preview"
-                        "in the 3D view"},
-    {IDC_GIZMO_SCALE_STEP, "Scale snap step"},
+// The top bar Play button's modes (EditorSettings::play_button_mode), run through their commands
+struct PlayMode
+{
+    UINT cmd;
+    Bind action;
+    const char* name;
+    // The icon: a triangle in this color, with a camera badge for the from camera modes
+    COLORREF color;
+    bool camera;
 };
+constexpr COLORREF play_level_color = RGB(0, 140, 40);
+constexpr COLORREF play_multi_color = RGB(30, 90, 210);
+constexpr PlayMode play_modes[] = {
+    {ID_PLAY_LEVEL, Bind::play_level, "Play level", play_level_color, false},
+    {ID_PLAY_LEVEL_FROM_CAMERA, Bind::play_from_camera, "Play level from camera", play_level_color, true},
+    {ID_PLAY_MULTI, Bind::play_multi, "Play in multi", play_multi_color, false},
+    {ID_PLAY_MULTI_CAMERA, Bind::play_multi_camera, "Play in multi from camera", play_multi_color, true},
+};
+constexpr int default_play_mode = 2;
+
+const PlayMode& play_mode()
+{
+    int& mode = g_editor_settings.play_button_mode;
+    if (mode < 0 || mode >= static_cast<int>(std::size(play_modes))) {
+        mode = default_play_mode;
+    }
+    return play_modes[mode];
+}
+
+// "Select (1)": the keys follow the bindings.
+HWND add_top_bar_tips(HWND bar)
+{
+    auto with_key = [](const char* name, Bind action, const char* rest = "") {
+        const std::string key = bindings_chord_text(action);
+        return std::string{name} + (key.empty() ? "" : " (" + key + ")") + rest;
+    };
+    const std::string pivot_key = bindings_chord_text(Bind::pivot_hold);
+    const std::string texts[] = {
+        with_key("Select", Bind::gizmo_select),
+        with_key("Move", Bind::gizmo_move),
+        with_key("Rotate", Bind::gizmo_rotate),
+        with_key("Scale", Bind::gizmo_scale),
+        with_key("Snap", Bind::gizmo_snap, ": grid / angle / scale steps; Ctrl inverts while dragging"),
+        "Pivot: the point Rotate, Scale and Mirror work about" +
+            (pivot_key.empty() ? std::string{} : "; hold " + pivot_key + " to move it"),
+        with_key("Texture lock", Bind::gizmo_texture_lock,
+                 ": scaling brushes, or moving or stretching their faces and vertices, keeps their textures in place "
+                 "in the world"),
+        with_key("Textured brush preview", Bind::gizmo_textured_preview,
+                 ": brushes changed since the last Build show a textured preview in the 3D view"),
+        with_key("Vertex snap", Bind::gizmo_vertex_snap,
+                 ": Move and pivot drags snap to the brush vertex nearest the cursor"),
+        with_key(play_mode().name, play_mode().action),
+        with_key("Calculate maps and light", Bind::maps_and_light),
+        with_key("Save", Bind::save),
+        with_key("Create level packfile", Bind::create_packfile),
+    };
+    const DialogTooltip tips[] = {
+        {ID_GIZMO_SELECT, texts[0].c_str()},
+        {ID_GIZMO_MOVE, texts[1].c_str()},
+        {ID_GIZMO_ROTATE, texts[2].c_str()},
+        {ID_GIZMO_SCALE, texts[3].c_str()},
+        {ID_GIZMO_SNAP, texts[4].c_str()},
+        {ID_GIZMO_PIVOT, texts[5].c_str()},
+        {ID_GIZMO_VERTEX_SNAP, texts[8].c_str()},
+        {ID_PLAY_BUTTON, texts[9].c_str()},
+        {ID_PLAY_BUTTON_MENU, "Play mode"},
+        {ID_CALCULATE_MAPS_AND_LIGHT, texts[10].c_str()},
+        {ID_FILE_SAVE, texts[11].c_str()},
+        {ID_CREATE_LEVEL_PACKFILE, texts[12].c_str()},
+        {ID_GIZMO_TEXLOCK, texts[6].c_str()},
+        {ID_GIZMO_TEXPREVIEW, texts[7].c_str()},
+        {IDC_GIZMO_SCALE_STEP, "Scale snap step"},
+    };
+    return alpine_dlg_add_tooltips(bar, tips);
+}
 
 HWND top_bar_hwnd()
 {
@@ -338,13 +464,17 @@ HWND top_bar_hwnd()
 
 bool is_icon_button(UINT id)
 {
-    return id == ID_GIZMO_SNAP || id == ID_GIZMO_TEXLOCK || id == ID_GIZMO_TEXPREVIEW ||
+    return id == ID_GIZMO_SNAP || id == ID_GIZMO_PIVOT || id == ID_GIZMO_VERTEX_SNAP || id == ID_GIZMO_TEXLOCK ||
+           id == ID_GIZMO_TEXPREVIEW || id == ID_PLAY_BUTTON || id == ID_PLAY_BUTTON_MENU ||
+           id == ID_CALCULATE_MAPS_AND_LIGHT || id == ID_FILE_SAVE || id == ID_CREATE_LEVEL_PACKFILE ||
            std::find(mode_button_ids.begin(), mode_button_ids.end(), id) != mode_button_ids.end();
 }
 
 bool icon_button_on(UINT id)
 {
     if (id == ID_GIZMO_SNAP) return g_settings.snap;
+    if (id == ID_GIZMO_PIVOT) return g_settings.pivot != PivotMode::bounds_center;
+    if (id == ID_GIZMO_VERTEX_SNAP) return g_settings.vertex_snap;
     if (id == ID_GIZMO_TEXLOCK) return g_settings.texture_lock;
     if (id == ID_GIZMO_TEXPREVIEW) return g_settings.textured_preview;
     const auto it = std::find(mode_button_ids.begin(), mode_button_ids.end(), id);
@@ -387,10 +517,10 @@ struct Glyph
         stroke(pts, width, ink);
     }
 
-    void fill(const GlyphPoints& pts) const
+    void fill(const GlyphPoints& pts, COLORREF color) const
     {
-        const HPEN pen = CreatePen(PS_SOLID, 1, ink);
-        const HBRUSH brush = CreateSolidBrush(ink);
+        const HPEN pen = CreatePen(PS_SOLID, 1, color);
+        const HBRUSH brush = CreateSolidBrush(color);
         const HGDIOBJ old_pen = SelectObject(dc, pen);
         const HGDIOBJ old_brush = SelectObject(dc, brush);
         const std::vector<POINT> poly = to_px(pts);
@@ -399,6 +529,11 @@ struct Glyph
         SelectObject(dc, old_pen);
         DeleteObject(brush);
         DeleteObject(pen);
+    }
+
+    void fill(const GlyphPoints& pts) const
+    {
+        fill(pts, ink);
     }
 };
 
@@ -456,12 +591,68 @@ void draw_glyph(const Glyph& g, UINT id)
             g.stroke({{0.5f, 4.5f}, {15.5f, 4.5f}}, 1.2f, g.paper);
             break;
         }
+        case ID_GIZMO_PIVOT:
+            // A dot in a crosshair
+            g.stroke(glyph_arc(8.0f, 8.0f, 5.0f, 0.0f, 360.0f, 24), 1.3f);
+            g.stroke({{8.0f, 0.5f}, {8.0f, 4.5f}}, 1.3f);
+            g.stroke({{8.0f, 11.5f}, {8.0f, 15.5f}}, 1.3f);
+            g.stroke({{0.5f, 8.0f}, {4.5f, 8.0f}}, 1.3f);
+            g.stroke({{11.5f, 8.0f}, {15.5f, 8.0f}}, 1.3f);
+            g.fill(glyph_arc(8.0f, 8.0f, 1.8f, 0.0f, 360.0f, 12));
+            break;
+        case ID_GIZMO_VERTEX_SNAP:
+            // A box corner with a vertex dot on it
+            g.stroke({{2.0f, 14.5f}, {2.0f, 4.0f}, {12.0f, 4.0f}}, 1.3f);
+            g.stroke({{12.0f, 4.0f}, {12.0f, 14.5f}}, 1.0f);
+            g.fill(glyph_arc(12.0f, 4.0f, 2.8f, 0.0f, 360.0f, 12));
+            break;
         case ID_GIZMO_TEXLOCK:
             // A padlock
             g.stroke(glyph_arc(8.0f, 6.5f, 3.5f, 0.0f, 180.0f, 12), 1.6f);
             g.stroke({{4.5f, 6.5f}, {4.5f, 8.0f}}, 1.6f);
             g.stroke({{11.5f, 6.5f}, {11.5f, 8.0f}}, 1.6f);
             g.fill({{2.5f, 8.0f}, {13.5f, 8.0f}, {13.5f, 15.0f}, {2.5f, 15.0f}});
+            break;
+        case ID_PLAY_BUTTON: {
+            const PlayMode& mode = play_mode();
+            if (!mode.camera) {
+                g.fill({{3.0f, 1.5f}, {3.0f, 14.5f}, {14.0f, 8.0f}}, mode.color);
+                break;
+            }
+            // A smaller triangle up-left, and a movie camera (body and lens hood) in the corner
+            g.fill({{1.0f, 0.0f}, {1.0f, 7.5f}, {8.0f, 3.75f}}, mode.color);
+            g.fill({{1.0f, 8.0f}, {11.5f, 8.0f}, {11.5f, 16.0f}, {1.0f, 16.0f}}, g.paper);
+            g.fill({{9.5f, 11.0f}, {16.0f, 7.5f}, {16.0f, 16.0f}, {9.5f, 14.0f}}, g.paper);
+            g.fill({{2.0f, 9.0f}, {10.5f, 9.0f}, {10.5f, 16.0f}, {2.0f, 16.0f}});
+            g.fill({{10.5f, 11.5f}, {16.0f, 8.5f}, {16.0f, 16.0f}, {10.5f, 13.5f}});
+            break;
+        }
+        case ID_PLAY_BUTTON_MENU:
+            g.fill({{4.0f, 6.0f}, {12.0f, 6.0f}, {8.0f, 11.0f}});
+            break;
+        case ID_CALCULATE_MAPS_AND_LIGHT:
+            // A light bulb: glass, neck and a ridged base
+            g.stroke(glyph_arc(8.0f, 6.0f, 4.8f, -55.0f, 235.0f, 24), 1.6f);
+            g.stroke({{5.2f, 9.9f}, {5.8f, 12.0f}}, 1.4f);
+            g.stroke({{10.8f, 9.9f}, {10.2f, 12.0f}}, 1.4f);
+            g.fill({{5.5f, 12.0f}, {10.5f, 12.0f}, {10.5f, 14.5f}, {5.5f, 14.5f}});
+            g.stroke({{5.5f, 13.2f}, {10.5f, 13.2f}}, 0.8f, g.paper);
+            g.fill({{7.0f, 14.5f}, {9.0f, 14.5f}, {9.0f, 16.0f}, {7.0f, 16.0f}});
+            break;
+        case ID_FILE_SAVE:
+            // A floppy disk: outline with a clipped corner, shutter with its window, label
+            g.stroke({{1.0f, 1.0f}, {12.5f, 1.0f}, {15.0f, 3.5f}, {15.0f, 15.0f}, {1.0f, 15.0f}, {1.0f, 1.0f}}, 1.3f);
+            g.fill({{4.0f, 1.0f}, {11.5f, 1.0f}, {11.5f, 5.5f}, {4.0f, 5.5f}});
+            g.fill({{8.5f, 2.0f}, {10.0f, 2.0f}, {10.0f, 4.5f}, {8.5f, 4.5f}}, g.paper);
+            g.stroke({{3.5f, 15.0f}, {3.5f, 9.0f}, {12.5f, 9.0f}, {12.5f, 15.0f}}, 1.3f);
+            break;
+        case ID_CREATE_LEVEL_PACKFILE:
+            // A closed carton: front, top and side faces, tape down the top and front
+            g.stroke({{1.0f, 6.0f}, {11.0f, 6.0f}, {11.0f, 15.0f}, {1.0f, 15.0f}, {1.0f, 6.0f}}, 1.3f);
+            g.stroke({{1.0f, 6.0f}, {5.0f, 1.5f}, {15.0f, 1.5f}, {11.0f, 6.0f}}, 1.3f);
+            g.stroke({{15.0f, 1.5f}, {15.0f, 10.5f}, {11.0f, 15.0f}}, 1.3f);
+            g.stroke({{6.0f, 6.0f}, {10.0f, 1.5f}}, 1.3f);
+            g.stroke({{6.0f, 6.0f}, {6.0f, 9.5f}}, 1.3f);
             break;
         case ID_GIZMO_TEXPREVIEW:
             // A checkered tile
@@ -531,23 +722,32 @@ void sync_top_bar()
         g_top_bar.hwnd = bar;
         g_top_bar.base_proc = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrA(bar, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(top_bar_proc)));
-        alpine_dlg_add_tooltips(bar, top_bar_tips);
+        g_top_bar.tips = add_top_bar_tips(bar);
         SendDlgItemMessageA(bar, IDC_GIZMO_SCALE_STEP, CB_RESETCONTENT, 0, 0);
         for (float step : scale_steps) {
             const std::string label = std::format("{:g}", step);
             SendDlgItemMessageA(bar, IDC_GIZMO_SCALE_STEP, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
+        // Painted before the bar was subclassed, these drew nothing
+        InvalidateRect(GetDlgItem(bar, ID_PLAY_BUTTON), nullptr, FALSE);
+        InvalidateRect(GetDlgItem(bar, ID_PLAY_BUTTON_MENU), nullptr, FALSE);
+        InvalidateRect(GetDlgItem(bar, ID_CALCULATE_MAPS_AND_LIGHT), nullptr, FALSE);
+        InvalidateRect(GetDlgItem(bar, ID_FILE_SAVE), nullptr, FALSE);
+        InvalidateRect(GetDlgItem(bar, ID_CREATE_LEVEL_PACKFILE), nullptr, FALSE);
     }
     const Settings& shown = g_top_bar.shown;
     if (g_top_bar.synced && shown.mode == g_settings.mode && shown.snap == g_settings.snap &&
         shown.scale_step == g_settings.scale_step && shown.texture_lock == g_settings.texture_lock &&
-        shown.textured_preview == g_settings.textured_preview) {
+        shown.textured_preview == g_settings.textured_preview && shown.pivot == g_settings.pivot &&
+        shown.vertex_snap == g_settings.vertex_snap) {
         return;
     }
     for (UINT id : mode_button_ids) {
         InvalidateRect(GetDlgItem(bar, static_cast<int>(id)), nullptr, FALSE);
     }
     InvalidateRect(GetDlgItem(bar, ID_GIZMO_SNAP), nullptr, FALSE);
+    InvalidateRect(GetDlgItem(bar, ID_GIZMO_PIVOT), nullptr, FALSE);
+    InvalidateRect(GetDlgItem(bar, ID_GIZMO_VERTEX_SNAP), nullptr, FALSE);
     InvalidateRect(GetDlgItem(bar, ID_GIZMO_TEXLOCK), nullptr, FALSE);
     InvalidateRect(GetDlgItem(bar, ID_GIZMO_TEXPREVIEW), nullptr, FALSE);
     SendDlgItemMessageA(bar, IDC_GIZMO_SCALE_STEP, CB_SETCURSEL, g_settings.scale_step, 0);
@@ -652,6 +852,133 @@ Targets collect_targets(const CDedLevel& level, uint32_t cap)
         std::erase_if(t.objects, [](const DedObject* obj) { return obj->type == DedObjectType::DED_SUN_ARROW; });
     }
     return t;
+}
+
+// What the edit mode has selected for the gizmo, whatever its mode.
+SelectionKey selection_key(const CDedLevel& level)
+{
+    SelectionKey key;
+    if (mode_has_objects(level.edit_mode)) {
+        key.objects.assign(level.selection.data_ptr, level.selection.data_ptr + std::max(level.selection.size, 0));
+        std::sort(key.objects.begin(), key.objects.end());
+    }
+    if (mode_has_brushes(level.edit_mode)) {
+        level.for_each_brush([&](const BrushNode& brush) {
+            if (brush.state == BRUSH_STATE_SELECTED) {
+                key.brush_uids.push_back(brush.uid);
+            }
+        });
+        std::sort(key.brush_uids.begin(), key.brush_uids.end());
+    }
+    return key;
+}
+
+// ─── Pivot state ────────────────────────────────────────────────────────────
+
+void drop_custom_pivot()
+{
+    if (g_settings.pivot == PivotMode::custom) {
+        g_settings.pivot = g_custom_pivot.previous;
+    }
+    g_custom_pivot = CustomPivot{};
+}
+
+void set_pivot_mode(PivotMode mode)
+{
+    if (mode == PivotMode::custom) {
+        if (!g_custom_pivot.set) return;
+        if (g_settings.pivot != PivotMode::custom) {
+            g_custom_pivot.previous = g_settings.pivot;
+        }
+    }
+    g_settings.pivot = mode;
+}
+
+void place_custom_pivot(const CDedLevel& level, const Vector3& point)
+{
+    if (!is_finite(point)) return;
+    g_custom_pivot.set = true;
+    g_custom_pivot.point = point;
+    g_custom_pivot.key = selection_key(level);
+    g_custom_pivot.serial = g_next_custom_pivot_serial++;
+    set_pivot_mode(PivotMode::custom);
+}
+
+// The last selected item in stock order (objects in selection order, then brushes in list order), or with `old` the
+// last one that `old` lacks.
+bool last_selected(const CDedLevel& level, const SelectionKey* old, SelectedItem& item)
+{
+    bool found = false;
+    if (mode_has_objects(level.edit_mode)) {
+        for (int i = 0; i < level.selection.size; i++) {
+            DedObject* obj = level.selection.data_ptr[i];
+            if (!old || !std::binary_search(old->objects.begin(), old->objects.end(), obj)) {
+                item = {obj, false, 0};
+                found = true;
+            }
+        }
+    }
+    if (mode_has_brushes(level.edit_mode)) {
+        level.for_each_brush([&](const BrushNode& brush) {
+            if (brush.state == BRUSH_STATE_SELECTED &&
+                (!old || !std::binary_search(old->brush_uids.begin(), old->brush_uids.end(), brush.uid))) {
+                item = {nullptr, true, brush.uid};
+                found = true;
+            }
+        });
+    }
+    return found;
+}
+
+bool key_holds(const SelectionKey& key, const SelectedItem& item)
+{
+    return item.brush ? std::binary_search(key.brush_uids.begin(), key.brush_uids.end(), item.brush_uid)
+                      : std::binary_search(key.objects.begin(), key.objects.end(), item.object);
+}
+
+// What was added to the selection since it was last seen becomes the active element (the last of several added
+// together, in stock order); losing it falls back to the last item left. A change also drops an unpinned custom pivot
+// placed for another selection (an undo snapshot's brush clones keep their uids, so they are no change). True when the
+// pivot changed.
+bool observe_selection(const CDedLevel& level)
+{
+    g_selection.checked = GetTickCount();
+    SelectionKey key = selection_key(level);
+    if (g_selection.observed && key == g_selection.key) return false;
+    SelectedItem added;
+    if (last_selected(level, g_selection.observed ? &g_selection.key : nullptr, added)) {
+        g_selection.active = added;
+        g_selection.has_active = true;
+    }
+    else if (!g_selection.has_active || !key_holds(key, g_selection.active)) {
+        g_selection.has_active = last_selected(level, nullptr, g_selection.active);
+    }
+    g_selection.key = std::move(key);
+    g_selection.observed = true;
+    if (g_custom_pivot.set && !g_settings.pin_pivot && g_selection.key != g_custom_pivot.key) {
+        drop_custom_pivot();
+        return true;
+    }
+    return false;
+}
+
+// The active element among these, else the last of them.
+const Vector3* active_position(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects)
+{
+    if (g_selection.has_active) {
+        const SelectedItem& a = g_selection.active;
+        if (a.brush) {
+            for (const BrushNode* brush : brushes) {
+                if (brush->uid == a.brush_uid) return &brush->pos;
+            }
+        }
+        else if (std::find(objects.begin(), objects.end(), a.object) != objects.end()) {
+            return &a.object->pos;
+        }
+    }
+    if (!brushes.empty()) return &brushes.back()->pos;
+    if (!objects.empty()) return &objects.back()->pos;
+    return nullptr;
 }
 
 // The size fields of a box or sphere volume object, as the viewport draws them: full box sizes along the object's
@@ -947,12 +1274,12 @@ void write_brush_shape(GSolid& solid, const BrushShape& shape)
     solid.bounding_sphere_center = shape.sphere_center;
 }
 
-// The center of the bounds over object positions and brush world vertices, as the stock transform pivot
-// (0x004265E0). The one place the pivot is chosen.
-bool selection_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot)
+// The bounds over object positions and brush world vertices. False if there is nothing to bound.
+bool selection_bounds(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& lo,
+                      Vector3& hi)
 {
-    Vector3 lo{INFINITY, INFINITY, INFINITY};
-    Vector3 hi{-INFINITY, -INFINITY, -INFINITY};
+    lo = {INFINITY, INFINITY, INFINITY};
+    hi = {-INFINITY, -INFINITY, -INFINITY};
     auto grow = [&](const Vector3& p) {
         lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
         hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
@@ -972,9 +1299,47 @@ bool selection_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* c
             }
         }
     }
-    if (!(lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z)) return false;
+    return lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z;
+}
+
+// The center of the bounds, as the stock transform pivot (0x004265E0).
+bool selection_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot)
+{
+    Vector3 lo, hi;
+    if (!selection_bounds(brushes, objects, lo, hi)) return false;
     pivot = (lo + hi) * 0.5f;
     return is_finite(pivot);
+}
+
+// The pivot by the Pivot setting (a non-custom Move keeps the bounds center). `individual`: each target goes about its
+// own position, and `pivot` is only where the gizmo shows.
+bool transform_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot,
+                     bool& individual)
+{
+    individual = false;
+    switch (g_settings.pivot) {
+        case PivotMode::individual_origins:
+            individual = true;
+            break;
+        case PivotMode::active_element:
+            if (const Vector3* pos = active_position(brushes, objects)) {
+                pivot = *pos;
+                return is_finite(pivot);
+            }
+            return false;
+        case PivotMode::world_origin:
+            pivot = {};
+            return !objects.empty() || !brushes.empty();
+        case PivotMode::custom:
+            if (g_custom_pivot.set) {
+                pivot = g_custom_pivot.point;
+                return true;
+            }
+            break;
+        default:
+            break;
+    }
+    return selection_pivot(brushes, objects, pivot);
 }
 
 // Global: world axes (stock Global M-drags follow the camera instead). Local: the first target's own axes.
@@ -993,6 +1358,9 @@ struct Placement
     Vector3 pivot;
     Matrix3 frame;
     bool uniform_only = false;
+    bool individual = false; // Rotate / Scale: each target about its own position
+    bool custom = false;     // the pivot is the custom one
+    bool pivot_edit = false; // Move handles that move the pivot
 };
 
 // Scale shows when something has a size to change or several positions can spread; it offers only the uniform
@@ -1006,7 +1374,8 @@ bool scale_placement(const Targets& t, Placement& p)
         per_axis = per_axis || kind == SizeKind::per_axis;
     }
     p.uniform_only = sized && !per_axis;
-    return sized || t.count() > 1;
+    // Individual Origins spreads no positions.
+    return sized || (t.count() > 1 && g_settings.pivot != PivotMode::individual_origins);
 }
 
 bool gizmo_shown(const CDedLevel& level, Targets& targets, Placement& placement)
@@ -1015,9 +1384,26 @@ bool gizmo_shown(const CDedLevel& level, Targets& targets, Placement& placement)
     if (mode == Mode::select || terrain_paint_panel_open() || brush_clip_dialog) return false;
     if (!mode_has_objects(level.edit_mode) && !mode_has_brushes(level.edit_mode)) return false;
     targets = collect_targets(level, mode_cap(mode));
+    if (targets.empty()) return false;
+    // Hold V: Move handles that move the pivot itself.
+    if (g_pivot_edit_held) {
+        bool individual = false;
+        placement.mode = Mode::move;
+        placement.pivot_edit = true;
+        placement.frame = gizmo_frame(level, targets);
+        return transform_pivot(targets.brushes, targets.objects, placement.pivot, individual);
+    }
     placement.mode = mode;
-    if (targets.empty() || (mode == Mode::scale && !scale_placement(targets, placement))) return false;
-    if (!selection_pivot(targets.brushes, targets.objects, placement.pivot)) return false;
+    if (mode == Mode::scale && !scale_placement(targets, placement)) return false;
+    // A move goes the same wherever its handles are: they stay at the bounds center, but at a custom pivot, which a
+    // Global snap then puts on the grid.
+    placement.custom = g_settings.pivot == PivotMode::custom && g_custom_pivot.set;
+    if (mode == Mode::move && !placement.custom) {
+        if (!selection_pivot(targets.brushes, targets.objects, placement.pivot)) return false;
+    }
+    else if (!transform_pivot(targets.brushes, targets.objects, placement.pivot, placement.individual)) {
+        return false;
+    }
     placement.frame = gizmo_frame(level, targets);
     return true;
 }
@@ -1162,6 +1548,7 @@ struct Handle
 struct Layout
 {
     Mode mode = Mode::move;
+    bool pivot_edit = false;
     ViewProj vp;
     Vector3 pivot;
     Matrix3 frame;
@@ -1246,6 +1633,7 @@ bool make_layout(const EditorViewport& view, const Placement& placement, Layout&
     const Vector3& pivot = placement.pivot;
     const Matrix3& frame = placement.frame;
     l.mode = mode;
+    l.pivot_edit = placement.pivot_edit;
     l.pivot = pivot;
     l.frame = frame;
     l.two_d = view.view_type != editor_view_type_perspective;
@@ -1367,6 +1755,7 @@ struct Rgb
 constexpr Rgb axis_colors[3] = {{235, 60, 70}, {125, 200, 40}, {50, 120, 245}};
 constexpr Rgb hot_color{255, 225, 60};
 constexpr Rgb view_color{225, 225, 225};
+constexpr Rgb pivot_color{255, 140, 0};
 
 void line(const Vector3& a, const Vector3& b, uint32_t mode)
 {
@@ -1525,6 +1914,16 @@ void flush_lines()
     editor_gr_flush();
 }
 
+// Hold V: a crosshair through the pivot marks handles that move it.
+void draw_pivot_marker(const Layout& l)
+{
+    set_draw_color(pivot_color.r, pivot_color.g, pivot_color.b, 255);
+    const float r = view_circle_radius * 2.0f * l.size;
+    line(l.pivot - l.right * r, l.pivot + l.right * r, mode_overlay);
+    line(l.pivot - l.down * r, l.pivot + l.down * r, mode_overlay);
+    draw_screen_circle(l, view_circle_radius * 0.5f * l.size, mode_overlay);
+}
+
 // Over the 3D view, handles behind level geometry show dimmed: a dim pass ignoring depth, then a full one tested
 // against it. The hovered or dragged handle is always drawn in full.
 void draw_gizmo(const Layout& l, Handle hot, const Handle* only)
@@ -1544,6 +1943,10 @@ void draw_gizmo(const Layout& l, Handle hot, const Handle* only)
         else if (hot.kind != HandleKind::none) {
             draw_handle(l, hot, true, 255, mode_overlay, false);
         }
+    }
+    if (l.pivot_edit) {
+        flush_lines();
+        draw_pivot_marker(l);
     }
     flush_lines();
 }
@@ -1589,7 +1992,11 @@ struct Drag
     Handle handle;
     Matrix3 frame;
     Vector3 pivot;        // at the press
-    Vector3 snap_origin;  // the first target's position at the press, which a Global snap puts on the grid
+    bool individual = false;
+    bool custom_pivot = false;
+    bool pivot_only = false; // hold V: the drag moves the pivot, not the targets
+    Vector3 snap_origin;  // the first target's position (or the custom or dragged pivot) at the press, which a Global
+                          // snap puts on the grid
     Vector3 plane_normal; // plane and view handles
     Vector3 view_fwd;     // the camera's at the press
     Vector3 grab;         // plane and view handles: where the press ray met the drag plane
@@ -1628,6 +2035,9 @@ struct Drag
     Duplicate dup;
     std::vector<ObjectStart> objects;
     std::vector<BrushStart> brushes;
+    // Vertex snap: the world vertices it can land on, gathered once the drag starts.
+    bool snap_vertices_ready = false;
+    std::vector<Vector3> snap_vertices;
     // The whole selection at the press: a selection change mid-drag (a key, a menu) cancels it.
     std::vector<DedObject*> selection;
     std::vector<BrushNode*> selected_brushes;
@@ -1750,7 +2160,7 @@ Vector3 snap_delta(const Drag& d, const Vector3& delta, float grid)
         for (int i : handle_axes(d)) {
             const Vector3& e = frame_axis(d.frame, i);
             const float c = dot(delta, e);
-            out = out + e * (std::round(c / grid) * grid - c);
+            out = out + e * (grid_units_round(c, grid) - c);
         }
         return out;
     }
@@ -1758,9 +2168,92 @@ Vector3 snap_delta(const Drag& d, const Vector3& delta, float grid)
     for (int i : handle_axes(d)) {
         const Vector3& e = frame_axis(d.frame, i);
         const float c = dot(p, e);
-        p = p + e * (std::round(c / grid) * grid - c);
+        p = p + e * (grid_units_round(c, grid) - c);
     }
     return p - d.snap_origin;
+}
+
+// The world vertices of the pickable (not hidden) brushes the drag leaves in place.
+void gather_snap_vertices(Drag& d)
+{
+    d.snap_vertices_ready = true;
+    std::vector<const BrushNode*> moved;
+    for (const BrushStart& b : d.brushes) {
+        moved.push_back(b.brush);
+    }
+    std::sort(moved.begin(), moved.end());
+    d.level->for_each_brush([&](const BrushNode& brush) {
+        const auto* solid = static_cast<const GSolid*>(brush.geometry);
+        if (!solid || !brush.pickable() || std::binary_search(moved.begin(), moved.end(), &brush)) return;
+        for (int i = 0; i < solid->vertices.size; i++) {
+            if (const GVertex* v = solid->vertices.data_ptr[i]) {
+                d.snap_vertices.push_back(brush.to_world(v->pos));
+            }
+        }
+    });
+}
+
+// The move that puts the handle origin (the press pivot) on a snap vertex in the view last set up (the drag's): of the
+// on-screen ones within vertex_snap_px of the cursor and vertex_snap_tie_px of the nearest to it, the nearest to the
+// camera, then the nearest to the cursor. Along the handle's axes, and a view handle in an orthographic view leaves
+// depth alone. False with none within vertex_snap_px.
+bool vertex_snap_delta(const Drag& d, Pt cursor, Vector3& delta)
+{
+    ViewProj vp;
+    if (!current_view_proj(vp)) return false;
+    const float w = gr_half_width * 2.0f, h = gr_half_height * 2.0f;
+    // The squared pixel distance from the cursor of an on-screen vertex
+    const auto cursor_sq = [&](const Vector3& p, float& sq) {
+        Pt px;
+        if (!vp.project(p, px) || px.x < -vertex_snap_px || px.x > w + vertex_snap_px || px.y < -vertex_snap_px ||
+            px.y > h + vertex_snap_px) {
+            return false;
+        }
+        const float dx = px.x - cursor.x, dy = px.y - cursor.y;
+        sq = dx * dx + dy * dy;
+        return true;
+    };
+    float nearest_sq = vertex_snap_px * vertex_snap_px;
+    bool any = false;
+    for (const Vector3& p : d.snap_vertices) {
+        float sq = 0.0f;
+        if (cursor_sq(p, sq) && sq <= nearest_sq) {
+            nearest_sq = sq;
+            any = true;
+        }
+    }
+    if (!any) return false;
+    const float window = std::min(std::sqrt(nearest_sq) + vertex_snap_tie_px, vertex_snap_px);
+    const float window_sq = window * window;
+    const Vector3* best = nullptr;
+    float best_sq = 0.0f;
+    float best_depth = 0.0f;
+    for (const Vector3& p : d.snap_vertices) {
+        float sq = 0.0f;
+        if (!cursor_sq(p, sq) || sq > window_sq) continue;
+        // Along the view direction, which orders depth in either projection
+        const float depth = dot(p, vp.fwd);
+        if (!best || depth < best_depth || (depth == best_depth && sq < best_sq)) {
+            best = &p;
+            best_sq = sq;
+            best_depth = depth;
+        }
+    }
+    if (!best) return false;
+    const Vector3 to = *best - d.pivot;
+    Vector3 out;
+    if (d.handle.kind == HandleKind::view) {
+        out = d.perspective ? to : to - d.view_fwd * dot(to, d.view_fwd);
+    }
+    else {
+        for (int i : handle_axes(d)) {
+            const Vector3& e = frame_axis(d.frame, i);
+            out = out + e * dot(to, e);
+        }
+    }
+    if (!is_finite(out) || length(out) > max_drag_distance) return false;
+    delta = out;
+    return true;
 }
 
 // The turn so far, from the press; `pivot_px` is where the pivot is on screen now.
@@ -1838,9 +2331,9 @@ Vector3 scale_vector(const Drag& d, const Vector3& v)
     return out;
 }
 
-Vector3 scale_point(const Drag& d, const Vector3& p)
+Vector3 scale_point(const Drag& d, const Vector3& origin, const Vector3& p)
 {
-    return d.pivot + scale_vector(d, p - d.pivot);
+    return origin + scale_vector(d, p - origin);
 }
 
 // How much the scale stretches a unit direction.
@@ -1927,14 +2420,15 @@ void place_brush_vertices(const Drag& d, const BrushStart& b, bool scaled)
         return;
     }
     const Matrix3& m = b.orient;
+    const Vector3& origin = d.individual ? b.pos : d.pivot;
     for (int i = 0; i < solid->vertices.size; i++) {
         if (GVertex* v = solid->vertices.data_ptr[i]) {
-            const Vector3 w = scale_point(d, m * b.shape.verts[i] + b.pos) - b.brush->pos;
+            const Vector3 w = scale_point(d, origin, m * b.shape.verts[i] + b.pos) - b.brush->pos;
             v->pos = {dot(w, m.rvec), dot(w, m.uvec), dot(w, m.fvec)};
         }
     }
     refresh_solid(*solid);
-    texture_lock_apply(*b.brush, b.texture_lock, &d.pivot);
+    texture_lock_apply(*b.brush, b.texture_lock, &origin);
 }
 
 // Each target back to its press pose, or given the drag's transform.
@@ -1945,9 +2439,9 @@ void apply_pose(const Drag& d, bool transformed, bool notify)
         if (!transformed) return pos;
         switch (d.mode) {
             case Mode::rotate:
-                return d.pivot + rot.apply(pos - d.pivot);
+                return d.individual ? pos : d.pivot + rot.apply(pos - d.pivot);
             case Mode::scale:
-                return scale_point(d, pos);
+                return d.individual ? pos : scale_point(d, d.pivot, pos);
             default:
                 return pos + d.delta;
         }
@@ -1997,7 +2491,7 @@ const char* handle_name(const Drag& d)
     }
 }
 
-void show_status(const Drag& d, bool snap, float step)
+void show_status(const Drag& d, bool snap, float step, bool on_vertex)
 {
     const HWND bar = editor_status_bar();
     if (!bar) return;
@@ -2023,12 +2517,16 @@ void show_status(const Drag& d, bool snap, float step)
         }
     }
     else {
-        text += "Move";
+        text += d.pivot_only ? "Move pivot" : "Move";
+        const int decimals = grid_units_decimals(d.level->grid_size);
         for (int i : handle_axes(d)) {
-            text += std::format(" {} {:+.2f}", axis_names[i], dot(d.delta, frame_axis(d.frame, i)));
+            text += std::format(" {} {:+.{}f}", axis_names[i], dot(d.delta, frame_axis(d.frame, i)), decimals);
         }
         text += " m";
-        if (snap) {
+        if (on_vertex) {
+            text += "  (vertex)";
+        }
+        else if (snap) {
             text += std::format("  (snap {:g} m)", step);
         }
     }
@@ -2065,10 +2563,13 @@ struct SideRecord
     bool sun = false;
     SunArrowState sun_before;
     SunArrowState sun_after;
+    // The custom pivot that followed the move, by its serial (0 none)
+    uint32_t pivot_serial = 0;
+    Vector3 pivot_delta;
 
     bool empty() const
     {
-        return objects.empty() && brushes.empty() && !sun;
+        return objects.empty() && brushes.empty() && !sun && !pivot_serial;
     }
 };
 std::vector<SideRecord> g_side_records;
@@ -2246,6 +2747,16 @@ void cancel_drag(bool check_alive)
 // Ctrl / Shift finalize (0x0047BD57) leaves it alone.
 void commit_drag()
 {
+    // A pivot drag changes no level state: no undo step.
+    if (g_drag.pivot_only) {
+        const Drag d = take_drag();
+        end_drag_ui(d);
+        if (d.changed()) {
+            place_custom_pivot(*d.level, d.pivot + d.delta);
+            sync_top_bar();
+        }
+        return;
+    }
     // It allocates, so it is built while a throw still cancels the drag.
     SideRecord record;
     if (g_drag.changed()) {
@@ -2255,6 +2766,13 @@ void commit_drag()
             record.sun_before = g_drag.sun_start;
             record.sun_after = sun_arrow_state_toward(g_drag.level, g_drag.objects.front().obj->orient.fvec);
         }
+    }
+    // An unpinned custom pivot goes with what it was placed for, and back with an undo.
+    const bool pivot_follows = g_drag.custom_pivot && g_drag.mode == Mode::move && g_custom_pivot.set &&
+                               !g_settings.pin_pivot;
+    if (pivot_follows) {
+        record.pivot_serial = g_custom_pivot.serial;
+        record.pivot_delta = g_drag.delta;
     }
     const Drag d = take_drag();
     end_drag_ui(d);
@@ -2293,6 +2811,13 @@ void commit_drag()
         level->mark_geometry_dirty();
     }
     mark_level_modified();
+    if (pivot_follows) {
+        g_custom_pivot.point = g_custom_pivot.point + d.delta;
+    }
+    // A Shift drag hands an unpinned custom pivot to its copies.
+    if (g_custom_pivot.set && !g_settings.pin_pivot && d.duplicated) {
+        g_custom_pivot.key = selection_key(*level);
+    }
 }
 
 // The handle under a view's client point, set up for that view.
@@ -2357,16 +2882,19 @@ bool begin_scale(Drag& d, const Layout& l, Pt cursor)
 void measure_scale_targets(Drag& d)
 {
     for (const ObjectStart& o : d.objects) {
-        d.reach = std::max(d.reach, length(o.pos - d.pivot));
+        if (!d.individual) {
+            d.reach = std::max(d.reach, length(o.pos - d.pivot));
+        }
         if (d.handle.kind == HandleKind::view && o.obj->type == DedObjectType::DED_MESH && o.extras.draw_scale > 0.0f) {
             d.factor_min = std::max(d.factor_min, alpine_mesh_scale::min_scale / o.extras.draw_scale);
             d.factor_max = std::min(d.factor_max, alpine_mesh_scale::max_scale / o.extras.draw_scale);
         }
     }
     for (const BrushStart& b : d.brushes) {
-        d.reach = std::max(d.reach, length(b.pos - d.pivot));
+        const Vector3& origin = d.individual ? b.pos : d.pivot;
+        d.reach = std::max(d.reach, length(b.pos - origin));
         for (const Vector3& v : b.shape.verts) {
-            d.reach = std::max(d.reach, length(b.orient * v + b.pos - d.pivot));
+            d.reach = std::max(d.reach, length(b.orient * v + b.pos - origin));
         }
     }
     d.factor_max = std::max(d.factor_max, d.factor_min);
@@ -2456,7 +2984,12 @@ void capture_targets(Drag& d, const Targets& targets)
         d.factor_max = max_scale_factor;
         measure_scale_targets(d);
     }
-    d.snap_origin = d.objects.empty() ? d.brushes.front().pos : d.objects.front().pos;
+    if (d.custom_pivot || d.pivot_only) {
+        d.snap_origin = d.pivot;
+    }
+    else {
+        d.snap_origin = d.objects.empty() ? d.brushes.front().pos : d.objects.front().pos;
+    }
     d.selection.assign(level.selection.data_ptr, level.selection.data_ptr + std::max(level.selection.size, 0));
     d.selected_brushes = level.selected_brushes();
 }
@@ -2468,7 +3001,11 @@ bool begin_drag(CDedLevel& level, EditorViewport* view, Pt cursor)
     Placement placement;
     Layout l;
     Handle handle;
-    if (!hwnd || !handle_under(level, view, cursor, targets, placement, l, handle)) return false;
+    if (!hwnd) return false;
+    if (observe_selection(level)) {
+        sync_top_bar();
+    }
+    if (!handle_under(level, view, cursor, targets, placement, l, handle)) return false;
 
     Drag d;
     d.level = &level;
@@ -2481,6 +3018,9 @@ bool begin_drag(CDedLevel& level, EditorViewport* view, Pt cursor)
     d.handle = handle;
     d.frame = l.frame;
     d.pivot = placement.pivot;
+    d.individual = placement.individual;
+    d.custom_pivot = placement.custom;
+    d.pivot_only = placement.pivot_edit;
     d.view_fwd = l.vp.fwd;
     d.grab_px = cursor;
     const EditorRay ray = editor_screen_ray(cursor.x, cursor.y);
@@ -2500,7 +3040,7 @@ bool begin_drag(CDedLevel& level, EditorViewport* view, Pt cursor)
             break;
     }
     if (!measured) return false;
-    capture_targets(d, targets);
+    capture_targets(d, d.pivot_only ? Targets{} : targets);
     d.last_cursor = {static_cast<LONG>(cursor.x), static_cast<LONG>(cursor.y)};
     d.last_snap = snapping();
     if (const HWND bar = editor_status_bar()) {
@@ -2603,6 +3143,7 @@ void drag_update(bool force)
     Pt pivot_px;
     if (d.mode != Mode::move && (!current_view_proj(vp) || !vp.project(d.pivot, pivot_px))) return;
     bool snapped = false;
+    bool on_vertex = false;
     float step = 0.0f;
     if (d.mode == Mode::rotate) {
         Vector3 axis;
@@ -2637,14 +3178,25 @@ void drag_update(bool force)
         if (!solve_move(d, editor_screen_ray(px.x, px.y), px, delta)) return;
         step = d.level->grid_size;
         snapped = snap && step > 1e-6f && std::isfinite(step);
-        if (snapped) {
+        if (g_settings.vertex_snap) {
+            if (!d.snap_vertices_ready) {
+                gather_snap_vertices(d);
+            }
+            on_vertex = vertex_snap_delta(d, px, delta);
+        }
+        if (on_vertex) {
+            snapped = false;
+        }
+        else if (snapped) {
             delta = snap_delta(d, delta, step);
         }
         if (delta == d.delta) return;
         d.delta = delta;
     }
-    apply_pose(d, true, true);
-    show_status(d, snapped, step);
+    if (!d.pivot_only) {
+        apply_pose(d, true, true);
+    }
+    show_status(d, snapped, step, on_vertex);
     editor_views_mark_repaint_all();
 }
 
@@ -2706,7 +3258,7 @@ void hover_tick()
     Handle handle;
     POINT client = cursor;
     if (view && level && main && IsWindowEnabled(main) && GetForegroundWindow() == main && !view_latched(*view) &&
-        !editor_transform_key_held() && ScreenToClient(editor_view_hwnd(view), &client)) {
+        !modern_camera_active() && !editor_transform_key_held() && ScreenToClient(editor_view_hwnd(view), &client)) {
         Targets targets;
         Placement placement;
         Layout l;
@@ -2732,6 +3284,175 @@ void set_mode(Mode mode)
     refresh_gizmo();
 }
 
+// ─── Pivot ──────────────────────────────────────────────────────────────────
+
+constexpr UINT pivot_menu_mode = 1; // + PivotMode
+constexpr UINT pivot_menu_pin = 10;
+constexpr UINT pivot_menu_reset = 11;
+constexpr UINT pivot_menu_bounds = 20; // + bounds_point's index
+
+constexpr const char* pivot_mode_names[pivot_mode_count] = {"Bounds Center", "Individual Origins", "Active Element",
+                                                            "World Origin", "Custom"};
+// The bounds' center and its faces' centers, then its corners.
+constexpr const char* bounds_face_names[] = {"Center", "Min X", "Max X", "Min Y", "Max Y", "Min Z", "Max Z"};
+constexpr int bounds_face_count = static_cast<int>(std::size(bounds_face_names));
+constexpr int bounds_point_count = bounds_face_count + 8;
+
+// A corner's index bits: 4 max X, 2 max Y, 1 max Z.
+std::string bounds_point_name(int index)
+{
+    if (index < bounds_face_count) return bounds_face_names[index];
+    const int corner = index - bounds_face_count;
+    auto end = [&](int bit) { return (corner & bit) ? "Max" : "Min"; };
+    return std::format("{} X, {} Y, {} Z", end(4), end(2), end(1));
+}
+
+Vector3 bounds_point(const Vector3& lo, const Vector3& hi, int index)
+{
+    if (index >= bounds_face_count) {
+        const int corner = index - bounds_face_count;
+        return {(corner & 4) ? hi.x : lo.x, (corner & 2) ? hi.y : lo.y, (corner & 1) ? hi.z : lo.z};
+    }
+    Vector3 p = (lo + hi) * 0.5f;
+    switch (index) {
+        case 1:
+            p.x = lo.x;
+            break;
+        case 2:
+            p.x = hi.x;
+            break;
+        case 3:
+            p.y = lo.y;
+            break;
+        case 4:
+            p.y = hi.y;
+            break;
+        case 5:
+            p.z = lo.z;
+            break;
+        case 6:
+            p.z = hi.z;
+            break;
+        default:
+            break;
+    }
+    return p;
+}
+
+// Run between drags (a Shift drag hands the custom pivot to its copies when it commits), at most every
+// selection_refresh_ms: anything that resolves the active element observes the selection first.
+void selection_tick()
+{
+    const CDedLevel* level = CDedLevel::Get();
+    if (!level || GetTickCount() - g_selection.checked < selection_refresh_ms) return;
+    if (observe_selection(*level)) {
+        sync_top_bar();
+        refresh_gizmo();
+    }
+}
+
+void run_pivot_menu_command(UINT cmd, const Vector3& lo, const Vector3& hi)
+{
+    const CDedLevel* level = CDedLevel::Get();
+    if (cmd >= pivot_menu_mode && cmd < pivot_menu_mode + pivot_mode_count) {
+        set_pivot_mode(static_cast<PivotMode>(cmd - pivot_menu_mode));
+    }
+    else if (cmd == pivot_menu_pin) {
+        g_settings.pin_pivot = !g_settings.pin_pivot;
+        // Unpinned, it belongs to the selection of now.
+        if (!g_settings.pin_pivot && g_custom_pivot.set && level) {
+            g_custom_pivot.key = selection_key(*level);
+        }
+    }
+    else if (cmd == pivot_menu_reset) {
+        drop_custom_pivot();
+        g_settings.pivot = PivotMode::bounds_center;
+    }
+    else if (cmd >= pivot_menu_bounds && cmd < pivot_menu_bounds + bounds_point_count && level) {
+        place_custom_pivot(*level, bounds_point(lo, hi, static_cast<int>(cmd - pivot_menu_bounds)));
+    }
+}
+
+void run_play_mode(const PlayMode& mode)
+{
+    // As the File menu sends it, so the command's own checks run
+    PostMessageA(GetMainFrameHandle(), WM_COMMAND, MAKEWPARAM(mode.cmd, 0), 0);
+}
+
+// Under the Play button: picking a mode runs it and makes it the button's.
+void show_play_menu()
+{
+    const HWND bar = top_bar_hwnd();
+    const HWND button = bar ? GetDlgItem(bar, ID_PLAY_BUTTON) : nullptr;
+    RECT r{};
+    if (!button || !GetWindowRect(button, &r)) return;
+    const HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    const int count = static_cast<int>(std::size(play_modes));
+    for (int i = 0; i < count; i++) {
+        const std::string key = bindings_chord_text(play_modes[i].action);
+        const std::string text = std::string{play_modes[i].name} + (key.empty() ? "" : "\t" + key);
+        AppendMenuA(menu, MF_STRING, i + 1, text.c_str());
+    }
+    CheckMenuRadioItem(menu, 1, count, g_editor_settings.play_button_mode + 1, MF_BYCOMMAND);
+    const int cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, r.left,
+                                   r.bottom, 0, bar, nullptr);
+    DestroyMenu(menu);
+    if (cmd < 1 || cmd > count) return;
+    g_editor_settings.play_button_mode = cmd - 1;
+    InvalidateRect(button, nullptr, FALSE);
+    gizmo_bindings_changed();
+    run_play_mode(play_mode());
+}
+
+// Under the top bar's Pivot button.
+void show_pivot_menu()
+{
+    const HWND bar = top_bar_hwnd();
+    const HWND button = bar ? GetDlgItem(bar, ID_GIZMO_PIVOT) : nullptr;
+    RECT r{};
+    if (!button || !GetWindowRect(button, &r)) return;
+    const CDedLevel* level = CDedLevel::Get();
+    if (level) {
+        observe_selection(*level);
+    }
+    const Targets selected = level ? collect_targets(*level, cap_move | cap_rotate | cap_scale) : Targets{};
+    Vector3 lo, hi;
+    const bool bounded = selection_bounds(selected.brushes, selected.objects, lo, hi);
+    const HMENU menu = CreatePopupMenu();
+    const HMENU bounds = CreatePopupMenu();
+    if (!menu || !bounds) {
+        DestroyMenu(menu);
+        DestroyMenu(bounds);
+        return;
+    }
+    for (int i = 0; i < pivot_mode_count; i++) {
+        const bool grayed = static_cast<PivotMode>(i) == PivotMode::custom && !g_custom_pivot.set;
+        AppendMenuA(menu, MF_STRING | (grayed ? MF_GRAYED : 0), pivot_menu_mode + i, pivot_mode_names[i]);
+    }
+    CheckMenuRadioItem(menu, pivot_menu_mode, pivot_menu_mode + pivot_mode_count - 1,
+                       pivot_menu_mode + static_cast<UINT>(g_settings.pivot), MF_BYCOMMAND);
+    AppendMenuA(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuA(menu, MF_STRING | (g_settings.pin_pivot ? MF_CHECKED : 0), pivot_menu_pin, "Pin Custom Pivot");
+    AppendMenuA(menu, MF_STRING, pivot_menu_reset, "Reset Pivot");
+    for (int i = 0; i < bounds_point_count; i++) {
+        if (i == bounds_face_count) {
+            AppendMenuA(bounds, MF_SEPARATOR, 0, nullptr);
+        }
+        AppendMenuA(bounds, MF_STRING, pivot_menu_bounds + i, bounds_point_name(i).c_str());
+    }
+    // The menu owns the submenu from here.
+    AppendMenuA(menu, MF_POPUP | (bounded ? 0 : MF_GRAYED), reinterpret_cast<UINT_PTR>(bounds), "Move Pivot to Bounds");
+    const UINT cmd = static_cast<UINT>(TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY,
+                                                      r.left, r.bottom, 0, bar, nullptr));
+    DestroyMenu(menu);
+    if (cmd) {
+        run_pivot_menu_command(cmd, lo, hi);
+    }
+    sync_top_bar();
+    refresh_gizmo();
+}
+
 // Coords can change without a repaint (the G key, 0x00448990).
 int g_shown_coords_local = -1;
 
@@ -2749,46 +3470,27 @@ void toggle_snap()
     sync_top_bar();
 }
 
-bool focus_on_views()
+// Hold the pivot key (V) over the views, as the hotkeys are usable and with no modifier: the key is read from the OS
+// each tick, so losing focus or a dialog opening ends the hold. Stock's own V (0x0047BA70) acts only in Texture mode,
+// where the gizmo never shows.
+void pivot_edit_tick()
 {
-    const HWND focus = GetFocus();
-    if (focus && focus == GetMainFrameHandle()) return true;
-    for (int i = 0; focus && i < editor_num_views; i++) {
-        if (editor_view_hwnd(editor_view_at(i)) == focus) return true;
-    }
-    return false;
-}
-
-// Typed keys belong to edit controls (an editable combo's text box is one), rich edits and combo boxes (a drop-down
-// list selects by typed character), so no hotkey takes them there. A tree or list box gets the hotkey instead, its
-// type-ahead losing the digit (hotkey_msg_proc).
-bool typing_in(HWND hwnd)
-{
-    char cls[32] = {};
-    if (!hwnd || !GetClassNameA(hwnd, cls, sizeof(cls))) return false;
-    return _stricmp(cls, "Edit") == 0 || _strnicmp(cls, "RichEdit", 8) == 0 || _stricmp(cls, "ComboBox") == 0 ||
-           _stricmp(cls, "ComboLBox") == 0;
-}
-
-// RED is in front with no modal dialog or menu open, and the keyboard focus is in its main frame or a window it owns,
-// and not in a text field or list (a menu's mnemonics, such as the recent files' 1, take the digits).
-bool hotkeys_usable(HWND focus)
-{
-    const HWND main = GetMainFrameHandle();
-    const HWND front = GetForegroundWindow();
-    GUITHREADINFO gui{};
-    gui.cbSize = sizeof(gui);
-    if (GetGUIThreadInfo(GetCurrentThreadId(), &gui) &&
-        (gui.flags & (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))) {
-        return false;
-    }
-    return main && IsWindowEnabled(main) && front && GetAncestor(front, GA_ROOTOWNER) == main && focus &&
-           GetAncestor(focus, GA_ROOTOWNER) == main && !typing_in(focus);
+    const bool held = bindings_async_held(Bind::pivot_hold) && bindings_focus_on_views() &&
+                      bindings_keys_usable(GetFocus()) && !modifier_key_held() && !modern_camera_holds_keys();
+    if (held == g_pivot_edit_held) return;
+    g_pivot_edit_held = held;
+    refresh_gizmo();
 }
 
 void toggle_texture_lock()
 {
     g_settings.texture_lock = !g_settings.texture_lock;
+    sync_top_bar();
+}
+
+void toggle_vertex_snap()
+{
+    g_settings.vertex_snap = !g_settings.vertex_snap;
     sync_top_bar();
 }
 
@@ -2813,64 +3515,23 @@ void run_hotkey(int index)
     else if (index == mode_count + 2) {
         toggle_textured_preview();
     }
+    else if (index == mode_count + 3) {
+        toggle_vertex_snap();
+    }
 }
 
-// 1-4 pick the mode, 5 toggles Snap, 6 Texture Lock and 7 Textured Brush Preview (unbound in stock and AF). A focused
-// view gives them through DirectInput; elsewhere in the frame the window message runs them and is dropped, so no tree
-// or list type-ahead selects on the digit.
-constexpr int hotkey_count = 7;
-bool g_hotkey_down[hotkey_count] = {};
-bool g_hotkey_message_taken[hotkey_count] = {};
+// The frame-wide keys (bindings.cpp), gizmo hotkeys among them, run in this GetMessage hook.
 HHOOK g_hotkey_msg_hook = nullptr;
-
-void hotkey_tick()
-{
-    const bool usable = focus_on_views() && hotkeys_usable(GetFocus()) && !modifier_key_held();
-    for (int i = 0; i < hotkey_count; i++) {
-        const bool down = g_dinput_keys[DIK_1 + i] != 0;
-        const bool pressed = down && !g_hotkey_down[i];
-        g_hotkey_down[i] = down;
-        if (pressed && usable) {
-            run_hotkey(i);
-        }
-    }
-}
-
-// A key message may run a hotkey with a control focused (a focused view reads DirectInput instead, hotkey_tick), or
-// with no usable focus at all, as when a clicked button disabled itself: the active window then gets the key as
-// WM_SYSKEYDOWN with Alt up (lParam bit 29 clear).
-bool message_may_run_hotkey(const MSG& msg)
-{
-    if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0 || GetKeyState(VK_MENU) < 0) return false;
-    const HWND focus = GetFocus();
-    if (msg.message == WM_SYSKEYDOWN) {
-        const bool unfocused = !focus || !IsWindowEnabled(focus);
-        return unfocused && !(msg.lParam & (1 << 29)) && hotkeys_usable(msg.hwnd);
-    }
-    return !focus_on_views() && hotkeys_usable(focus);
-}
 
 bool is_key_message(UINT message)
 {
     return message == WM_KEYDOWN || message == WM_SYSKEYDOWN || message == WM_KEYUP || message == WM_SYSKEYUP;
 }
 
-// A key of the frame's Undo or Redo accelerator, with its modifiers.
+// A key of the Undo or Redo binding, with its modifiers.
 bool undo_redo_accelerator(const MSG& msg)
 {
-    static const HACCEL table = LoadAcceleratorsA(g_module, MAKEINTRESOURCEA(IDR_MAIN_FRAME));
-    std::array<ACCEL, 128> accels{};
-    const int count = table ? CopyAcceleratorTableA(table, accels.data(), static_cast<int>(accels.size())) : 0;
-    const BYTE mods = (GetKeyState(VK_CONTROL) < 0 ? FCONTROL : 0) | (GetKeyState(VK_SHIFT) < 0 ? FSHIFT : 0) |
-                      (GetKeyState(VK_MENU) < 0 ? FALT : 0);
-    for (int i = 0; i < count; i++) {
-        const ACCEL& a = accels[i];
-        if ((a.cmd == ID_EDIT_UNDO || a.cmd == ID_EDIT_REDO) && (a.fVirt & FVIRTKEY) && a.key == msg.wParam &&
-            (a.fVirt & (FCONTROL | FSHIFT | FALT)) == mods) {
-            return true;
-        }
-    }
-    return false;
+    return bindings_message_matches(Bind::undo, msg) || bindings_message_matches(Bind::redo, msg);
 }
 
 // The drag's mouse capture makes TranslateAccelerator drop menu accelerators without a WM_COMMAND, so Undo / Redo
@@ -2900,32 +3561,8 @@ LRESULT CALLBACK hotkey_msg_proc(int code, WPARAM wp, LPARAM lp)
     if (code != HC_ACTION || wp != PM_REMOVE || !msg) {
         return CallNextHookEx(g_hotkey_msg_hook, code, wp, lp);
     }
-    if (take_drag_cancel_key(*msg)) {
+    if (modern_camera_take_message(*msg) || take_drag_cancel_key(*msg) || bindings_take_key_message(*msg)) {
         msg->message = WM_NULL;
-    }
-    else if (msg->wParam >= '1' && msg->wParam < '1' + hotkey_count) {
-        const int i = static_cast<int>(msg->wParam - '1');
-        if (msg->message == WM_KEYUP || msg->message == WM_SYSKEYUP) {
-            g_hotkey_message_taken[i] = false;
-        }
-        else if (msg->message == WM_KEYDOWN || msg->message == WM_SYSKEYDOWN) {
-            const bool repeat = (msg->lParam & (1 << 30)) != 0;
-            if (!repeat) {
-                g_hotkey_message_taken[i] = message_may_run_hotkey(*msg);
-                if (g_hotkey_message_taken[i]) {
-                    try {
-                        run_hotkey(i);
-                    }
-                    catch (const std::exception& e) {
-                        xlog::error("[Gizmo] hotkey: {}", e.what());
-                    }
-                }
-            }
-            // Dropping the key down also drops the WM_CHAR TranslateMessage would make of it.
-            if (g_hotkey_message_taken[i]) {
-                msg->message = WM_NULL;
-            }
-        }
     }
     return CallNextHookEx(g_hotkey_msg_hook, code, wp, lp);
 }
@@ -2945,6 +3582,7 @@ void render_view()
         placement.mode = g_drag.mode;
         placement.pivot = g_drag.mode == Mode::move ? g_drag.pivot + g_drag.delta : g_drag.pivot;
         placement.frame = g_drag.frame;
+        placement.pivot_edit = g_drag.pivot_only;
         only = &g_drag.handle;
     }
     else {
@@ -2992,15 +3630,79 @@ CallHook<int()> view_input_key_hook{
     0x0047BD5C,
     []() {
         const int key = view_input_key_hook.call_target();
-        return g_drag.active || mover_path_dragging() ? 0 : key;
+        return g_drag.active || mover_path_dragging() || modern_camera_active() ? 0 : bindings_view_key(key);
     },
 };
 
 } // namespace
 
-bool gizmo_selection_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot)
+bool gizmo_transform_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot,
+                           bool& individual)
 {
-    return selection_pivot(brushes, objects, pivot);
+    if (const CDedLevel* level = CDedLevel::Get()) {
+        observe_selection(*level);
+    }
+    return transform_pivot(brushes, objects, pivot, individual);
+}
+
+bool gizmo_pixel_axes(Vector3& px_x, Vector3& px_y, Vector3& fwd, bool& perspective)
+{
+    ViewProj vp;
+    if (!current_view_proj(vp)) return false;
+    px_x = vp.px_x;
+    px_y = vp.px_y;
+    fwd = vp.fwd;
+    perspective = vp.perspective;
+    return true;
+}
+
+bool gizmo_camera_pivot(Vector3& pivot)
+{
+    const CDedLevel* level = CDedLevel::Get();
+    if (!level) return false;
+    observe_selection(*level);
+    const Targets t = collect_targets(*level, cap_move | cap_rotate | cap_scale);
+    bool individual = false;
+    return !t.empty() && transform_pivot(t.brushes, t.objects, pivot, individual) && is_finite(pivot);
+}
+
+bool gizmo_selection_bounds(Vector3& lo, Vector3& hi)
+{
+    const CDedLevel* level = CDedLevel::Get();
+    if (!level) return false;
+    const Targets t = collect_targets(*level, cap_move | cap_rotate | cap_scale);
+    if (!selection_bounds(t.brushes, t.objects, lo, hi)) return false;
+    for (DedObject* obj : t.objects) {
+        const Volume v = volume_of(*obj);
+        float r = v.radius && v.kind == Volume::Kind::sphere ? *v.radius : 0.0f;
+        if (v.kind == Volume::Kind::box) {
+            // Half the box's diagonal covers it however it is turned.
+            float sq = v.cylinder && v.radius ? 2.0f * *v.radius * *v.radius : 0.0f;
+            for (float* size : v.size) {
+                sq += size ? *size * *size * 0.25f : 0.0f;
+            }
+            r = std::sqrt(sq);
+        }
+        if (r > 0.0f && std::isfinite(r)) {
+            lo = {std::min(lo.x, obj->pos.x - r), std::min(lo.y, obj->pos.y - r), std::min(lo.z, obj->pos.z - r)};
+            hi = {std::max(hi.x, obj->pos.x + r), std::max(hi.y, obj->pos.y + r), std::max(hi.z, obj->pos.z + r)};
+        }
+    }
+    return is_finite(lo) && is_finite(hi);
+}
+
+void gizmo_run_hotkey(int index)
+{
+    run_hotkey(index);
+}
+
+void gizmo_bindings_changed()
+{
+    if (!g_top_bar.hwnd || !IsWindow(g_top_bar.hwnd)) return;
+    if (g_top_bar.tips) {
+        DestroyWindow(g_top_bar.tips);
+    }
+    g_top_bar.tips = add_top_bar_tips(g_top_bar.hwnd);
 }
 
 void gizmo_idle()
@@ -3010,12 +3712,14 @@ void gizmo_idle()
             g_hotkey_msg_hook = SetWindowsHookExA(WH_GETMESSAGE, hotkey_msg_proc, nullptr, GetCurrentThreadId());
         }
         sync_top_bar();
-        hotkey_tick();
+        bindings_idle();
         coords_tick();
+        pivot_edit_tick();
         if (g_drag.active) {
             drag_tick();
         }
         else {
+            selection_tick();
             hover_tick();
         }
     }
@@ -3157,6 +3861,18 @@ void gizmo_button_clicked(UINT id)
         if (id == ID_GIZMO_SNAP) {
             toggle_snap();
         }
+        else if (id == ID_GIZMO_PIVOT) {
+            show_pivot_menu();
+        }
+        else if (id == ID_GIZMO_VERTEX_SNAP) {
+            toggle_vertex_snap();
+        }
+        else if (id == ID_PLAY_BUTTON) {
+            run_play_mode(play_mode());
+        }
+        else if (id == ID_PLAY_BUTTON_MENU) {
+            show_play_menu();
+        }
         else if (id == ID_GIZMO_TEXLOCK) {
             toggle_texture_lock();
         }
@@ -3216,6 +3932,10 @@ void gizmo_undo_entry_applied(UndoEntry* entry, bool undone)
         if (record->sun) {
             sun_arrow_restore(level, undone ? record->sun_before : record->sun_after);
         }
+        if (record->pivot_serial && g_custom_pivot.set && g_custom_pivot.serial == record->pivot_serial) {
+            const Vector3 step = undone ? record->pivot_delta * -1.0f : record->pivot_delta;
+            g_custom_pivot.point = g_custom_pivot.point + step;
+        }
         editor_views_mark_repaint_all();
     }
     catch (const std::exception& e) {
@@ -3226,6 +3946,12 @@ void gizmo_undo_entry_applied(UndoEntry* entry, bool undone)
 void gizmo_level_loaded()
 {
     g_side_records.clear();
+}
+
+void gizmo_level_reset()
+{
+    drop_custom_pivot();
+    g_selection = SelectionWatch{};
 }
 
 void ApplyGizmoPatches()

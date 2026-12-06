@@ -12,7 +12,6 @@
 #include <xlog/xlog.h>
 #include <common/decal_clip.h>
 #include "alpine_spinner.h"
-#include "editor_settings.h"
 #include "geometry.h"
 #include "gizmo.h"
 #include "level.h"
@@ -90,14 +89,21 @@ static INT_PTR CALLBACK MirrorDlgProc(HWND hdlg, UINT msg, WPARAM wParam, LPARAM
     return FALSE;
 }
 
-// The mirror plane's coordinate on `axis`: through the center of what is mirrored, or the world origin.
-static float mirror_plane(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, int axis)
+static float axis_coord(const Vector3& v, int axis)
 {
-    Vector3 center;
-    if (g_editor_settings.mirror_across_world_axes || !gizmo_selection_pivot(brushes, objects, center)) {
+    return reinterpret_cast<const float*>(&v)[axis];
+}
+
+// Where the mirror plane crosses `axis`: through the gizmo's pivot for what is mirrored, or with `individual` through
+// each item's own position.
+static float mirror_plane(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, int axis,
+                          bool& individual)
+{
+    Vector3 pivot;
+    if (!gizmo_transform_pivot(brushes, objects, pivot, individual)) {
         return 0.0f;
     }
-    return reinterpret_cast<const float*>(&center)[axis];
+    return axis_coord(pivot, axis);
 }
 
 // Mirror a single brush's geometry across the plane at `plane` on the given axis.
@@ -221,10 +227,11 @@ void handle_brush_mirror()
     // Re-collect after undo snapshot (undo clones brushes)
     selected = collect_selected_brushes(level);
 
-    const float plane = mirror_plane(selected, {}, axis);
+    bool individual = false;
+    const float plane = mirror_plane(selected, {}, axis, individual);
     std::set<GVertex*> mirrored_verts;
     for (BrushNode* brush : selected) {
-        mirror_brush(brush, axis, plane, mirrored_verts);
+        mirror_brush(brush, axis, individual ? axis_coord(brush->pos, axis) : plane, mirrored_verts);
     }
 
     level->mark_geometry_dirty();
@@ -261,13 +268,15 @@ void handle_group_mirror()
     // Re-collect after undo snapshot (undo clones brushes)
     selected_brushes = collect_selected_brushes(level);
 
-    const float plane = mirror_plane(
-        selected_brushes, {selected_objects.data_ptr, static_cast<std::size_t>(selected_objects.size)}, axis);
+    bool individual = false;
+    const float plane = mirror_plane(selected_brushes,
+                                     {selected_objects.data_ptr, static_cast<std::size_t>(selected_objects.size)},
+                                     axis, individual);
 
     // Mirror brushes
     std::set<GVertex*> mirrored_verts;
     for (BrushNode* brush : selected_brushes) {
-        mirror_brush(brush, axis, plane, mirrored_verts);
+        mirror_brush(brush, axis, individual ? axis_coord(brush->pos, axis) : plane, mirrored_verts);
     }
 
     // Mirror objects — selection VArray does not need re-acquisition after undo snapshot.
@@ -276,7 +285,8 @@ void handle_group_mirror()
     int num_objects = 0;
     auto& sel = level->selection;
     for (int i = 0; i < sel.size; i++) {
-        mirror_object(sel.data_ptr[i], axis, plane);
+        DedObject* obj = sel.data_ptr[i];
+        mirror_object(obj, axis, individual ? axis_coord(obj->pos, axis) : plane);
         num_objects++;
     }
 
