@@ -7,6 +7,7 @@
 #include <exception>
 #include <format>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -946,9 +947,9 @@ void write_brush_shape(GSolid& solid, const BrushShape& shape)
     solid.bounding_sphere_center = shape.sphere_center;
 }
 
-// The centre of the targets' bounds over object positions and brush world vertices, as the stock transform pivot
+// The center of the bounds over object positions and brush world vertices, as the stock transform pivot
 // (0x004265E0). The one place the pivot is chosen.
-bool selection_pivot(const Targets& t, Vector3& pivot)
+bool selection_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot)
 {
     Vector3 lo{INFINITY, INFINITY, INFINITY};
     Vector3 hi{-INFINITY, -INFINITY, -INFINITY};
@@ -956,10 +957,10 @@ bool selection_pivot(const Targets& t, Vector3& pivot)
         lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
         hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
     };
-    for (const DedObject* obj : t.objects) {
+    for (const DedObject* obj : objects) {
         grow(obj->pos);
     }
-    for (const BrushNode* brush : t.brushes) {
+    for (const BrushNode* brush : brushes) {
         const auto* solid = static_cast<const GSolid*>(brush->geometry);
         if (!solid || solid->vertices.size <= 0) {
             grow(brush->pos);
@@ -1016,7 +1017,7 @@ bool gizmo_shown(const CDedLevel& level, Targets& targets, Placement& placement)
     targets = collect_targets(level, mode_cap(mode));
     placement.mode = mode;
     if (targets.empty() || (mode == Mode::scale && !scale_placement(targets, placement))) return false;
-    if (!selection_pivot(targets, placement.pivot)) return false;
+    if (!selection_pivot(targets.brushes, targets.objects, placement.pivot)) return false;
     placement.frame = gizmo_frame(level, targets);
     return true;
 }
@@ -2996,6 +2997,11 @@ CallHook<int()> view_input_key_hook{
 };
 
 } // namespace
+
+bool gizmo_selection_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot)
+{
+    return selection_pivot(brushes, objects, pivot);
+}
 
 void gizmo_idle()
 {

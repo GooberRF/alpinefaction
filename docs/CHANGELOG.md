@@ -7,10 +7,16 @@ Version 1.6.0 (TBD): Not yet released
 
 ### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
+- Turn the scope lens effect off by default (`r_scopeglass 0`)
+- Make the level editor `Mirror` tool mirror in place, across the center of the selection, with a new preferences option to mirror across the world axes instead
 - Show placeholder icons in the level editor for clutter, entities, and items whose class is missing or whose mesh could not be loaded
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
+- Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
+- Fix a mesh leak in Bagman and Team Bagman that could crash clients and servers after long sessions
+- Fix numpad Enter not running commands in the new console
+- Fix the new console falsely echoing a command when Enter is pressed with a modifier
 - Fix level editor crashes on entities and clutter whose class is missing from the loaded tables
 - Fix level editor crashes on clutter, entities, and items whose mesh file is missing
 

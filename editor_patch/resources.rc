@@ -2262,6 +2262,7 @@ FONT 8, "MS Sans Serif"
     LTEXT           "Renderer (when RED next starts):", -1, 11, 82, 112, 8
     COMBOBOX        IDC_PREFS_RENDERER, 124, 80, 98, 48, WS_TABSTOP | CBS_DROPDOWNLIST
     AUTOCHECKBOX    "Placement panel follows the object tree selection", IDC_PREFS_PLACEMENT_FOLLOWS_TREE, 11, 98, 218, 10
+    AUTOCHECKBOX    "Mirror across the world axes instead of in place", IDC_PREFS_MIRROR_WORLD_AXES, 11, 110, 218, 10
 }
 
 // VERSIONINFO

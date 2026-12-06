@@ -2,6 +2,7 @@
 #include <cmath>
 #include <vector>
 #include <set>
+#include <span>
 #include <algorithm>
 #include <type_traits>
 #include <windows.h>
@@ -11,6 +12,7 @@
 #include <xlog/xlog.h>
 #include <common/decal_clip.h>
 #include "alpine_spinner.h"
+#include "editor_settings.h"
 #include "geometry.h"
 #include "gizmo.h"
 #include "level.h"
@@ -88,8 +90,18 @@ static INT_PTR CALLBACK MirrorDlgProc(HWND hdlg, UINT msg, WPARAM wParam, LPARAM
     return FALSE;
 }
 
-// Mirror a single brush's geometry across the world origin on the given axis.
-static void mirror_brush(BrushNode* brush, int axis, std::set<GVertex*>& mirrored_verts)
+// The mirror plane's coordinate on `axis`: through the center of what is mirrored, or the world origin.
+static float mirror_plane(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, int axis)
+{
+    Vector3 center;
+    if (g_editor_settings.mirror_across_world_axes || !gizmo_selection_pivot(brushes, objects, center)) {
+        return 0.0f;
+    }
+    return reinterpret_cast<const float*>(&center)[axis];
+}
+
+// Mirror a single brush's geometry across the plane at `plane` on the given axis.
+static void mirror_brush(BrushNode* brush, int axis, float plane, std::set<GVertex*>& mirrored_verts)
 {
     auto* solid = static_cast<GSolid*>(brush->geometry);
 
@@ -136,8 +148,8 @@ static void mirror_brush(BrushNode* brush, int axis, std::set<GVertex*>& mirrore
 
     recompute_solid_bbox(solid);
 
-    // Mirror brush position and orientation across world origin
-    reinterpret_cast<float*>(&brush->pos)[axis] = -reinterpret_cast<float*>(&brush->pos)[axis];
+    // Mirror brush position and orientation across the plane
+    reinterpret_cast<float*>(&brush->pos)[axis] = 2.0f * plane - reinterpret_cast<float*>(&brush->pos)[axis];
 
     // R' = F * R * F: negate elements where exactly one of (row, col) equals the axis
     float* orient = reinterpret_cast<float*>(&brush->orient);
@@ -150,10 +162,10 @@ static void mirror_brush(BrushNode* brush, int axis, std::set<GVertex*>& mirrore
     }
 }
 
-// Mirror a DedObject's position and orientation across the world origin on the given axis.
-static void mirror_object(DedObject* obj, int axis)
+// Mirror a DedObject's position and orientation across the plane at `plane` on the given axis.
+static void mirror_object(DedObject* obj, int axis, float plane)
 {
-    reinterpret_cast<float*>(&obj->pos)[axis] = -reinterpret_cast<float*>(&obj->pos)[axis];
+    reinterpret_cast<float*>(&obj->pos)[axis] = 2.0f * plane - reinterpret_cast<float*>(&obj->pos)[axis];
 
     // R' = R * F: negate column `axis` to reflect each basis vector across the mirror plane
     float* orient = reinterpret_cast<float*>(&obj->orient);
@@ -209,9 +221,10 @@ void handle_brush_mirror()
     // Re-collect after undo snapshot (undo clones brushes)
     selected = collect_selected_brushes(level);
 
+    const float plane = mirror_plane(selected, {}, axis);
     std::set<GVertex*> mirrored_verts;
     for (BrushNode* brush : selected) {
-        mirror_brush(brush, axis, mirrored_verts);
+        mirror_brush(brush, axis, plane, mirrored_verts);
     }
 
     level->mark_geometry_dirty();
@@ -248,10 +261,13 @@ void handle_group_mirror()
     // Re-collect after undo snapshot (undo clones brushes)
     selected_brushes = collect_selected_brushes(level);
 
+    const float plane = mirror_plane(
+        selected_brushes, {selected_objects.data_ptr, static_cast<std::size_t>(selected_objects.size)}, axis);
+
     // Mirror brushes
     std::set<GVertex*> mirrored_verts;
     for (BrushNode* brush : selected_brushes) {
-        mirror_brush(brush, axis, mirrored_verts);
+        mirror_brush(brush, axis, plane, mirrored_verts);
     }
 
     // Mirror objects — selection VArray does not need re-acquisition after undo snapshot.
@@ -260,7 +276,7 @@ void handle_group_mirror()
     int num_objects = 0;
     auto& sel = level->selection;
     for (int i = 0; i < sel.size; i++) {
-        mirror_object(sel.data_ptr[i], axis);
+        mirror_object(sel.data_ptr[i], axis, plane);
         num_objects++;
     }
 
