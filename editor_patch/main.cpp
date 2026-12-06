@@ -35,6 +35,7 @@
 #include <patch_common/CodeInjection.h>
 #include <crash_handler_stub.h>
 #include "alpine_color_picker.h"
+#include "bindings.h"
 #include "command_line.h"
 #include "exports.h"
 #include "editor_settings.h"
@@ -1498,9 +1499,9 @@ static void decal_patch_limit()
 
 static bool is_edit_key_held()
 {
-    return g_dinput_keys[DIK_R]
-        || g_dinput_keys[DIK_M]
-        || g_dinput_keys[DIK_S]
+    return bindings_key_down(Bind::view_rotate)
+        || bindings_key_down(Bind::view_move)
+        || bindings_key_down(Bind::view_scale)
         || g_dinput_keys[DIK_LSHIFT];
 }
 
@@ -2017,6 +2018,10 @@ BOOL __fastcall CMainFrame_OnCmdMsg(CWnd* this_, int, UINT nID, int nCode, void*
             case ID_GIZMO_ROTATE:
             case ID_GIZMO_SCALE:
             case ID_GIZMO_SNAP:
+            case ID_GIZMO_PIVOT:
+            case ID_GIZMO_VERTEX_SNAP:
+            case ID_PLAY_BUTTON:
+            case ID_PLAY_BUTTON_MENU:
             case ID_GIZMO_TEXLOCK:
             case ID_GIZMO_TEXPREVIEW:
                 handler = [nID]() { gizmo_button_clicked(nID); };
@@ -2551,6 +2556,7 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     ApplyAlpineObjectPatches();
     ApplyTexturesPatches();
     ApplyEditorSettingsPatches();
+    ApplyBindingsPatches();
     ApplyLightmapPatches();
     ApplyGeometryPatches();
     ApplyAlpineLightmapPatches();

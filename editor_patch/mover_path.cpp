@@ -13,6 +13,7 @@
 #include <common/rfl_chunk_reader.h>
 #include <xlog/xlog.h>
 #include "alpine_obj.h"
+#include "bindings.h"
 #include "event.h"
 #include "gizmo.h"
 #include "level.h"

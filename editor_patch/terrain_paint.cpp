@@ -13,6 +13,7 @@
 #include <xlog/xlog.h>
 #include "alpine_obj.h"
 #include "alpine_spinner.h"
+#include "bindings.h"
 #include "level.h"
 #include "mfc_types.h"
 #include "resources.h"
@@ -1123,16 +1124,16 @@ void set_radius(float r)
     }
 }
 
-// [ and ] scale the radius, repeating while held. RED's key state only moves while its window has
+// [ and ] (by default) scale the radius, repeating while held. RED's key state only moves while its window has
 // the keyboard, so these never fire while typing in the panel.
 void poll_keys()
 {
     const bool focus = GetForegroundWindow() == GetMainFrameHandle();
     const DWORD now = GetTickCount();
-    const uint8_t codes[2] = {DIK_LBRACKET, DIK_RBRACKET};
+    const Bind keys[2] = {Bind::terrain_radius_down, Bind::terrain_radius_up};
     for (int i = 0; i < 2; i++) {
         KeyRepeat& k = g_keys[i];
-        const bool down = focus && g_dinput_keys[codes[i]] != 0;
+        const bool down = focus && bindings_key_down(keys[i]);
         if (down && (!k.down || static_cast<int32_t>(now - k.next) >= 0)) {
             set_radius(i == 0 ? g_settings.radius / 1.15f : g_settings.radius * 1.15f);
             k.next = now + (k.down ? 60 : 400);

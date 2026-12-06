@@ -18,6 +18,7 @@
 #include <xlog/xlog.h>
 #include "alpine_obj.h"
 #include "alpine_spinner.h"
+#include "bindings.h"
 #include "dialog_tooltips.h"
 #include "editor_settings.h"
 #include "graphics/editor_gr.h"
@@ -1383,7 +1384,6 @@ constexpr DialogTooltip texture_panel_tips[] = {
     {IDC_TEXTURE_MAP_AXIS_Z, "Point the map gizmo's axis along Z"},
     {IDC_TEXTURE_MAP_WRAPS, "Cylinder and Sphere: times the texture goes around, with square texels. 0 keeps the "
                             "texture's own scale at the Resize Map radius"},
-    {IDC_TEXTURE_PASTE_TEXTURE, "Paste (Ctrl+V) also applies the copied face's texture"},
 };
 
 LRESULT CALLBACK texture_panel_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR subclass_id,
@@ -1788,8 +1788,8 @@ LRESULT CALLBACK uv_unwrap_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         }
         return 0;
     }
-    // Stock has no Ctrl+A; its key bookkeeping runs first
-    if (msg == WM_KEYDOWN && wparam == 'A' && GetKeyState(VK_CONTROL) < 0) {
+    // Stock has no Select All key; its key bookkeeping runs first
+    if (msg == WM_KEYDOWN && bindings_message_matches(Bind::uv_select_all, MSG{hwnd, msg, wparam, lparam})) {
         const LRESULT result = DefSubclassProc(hwnd, msg, wparam, lparam);
         if (uv_unwrap_dialog() && uv_unwrap_idle()) {
             uv_unwrap_select_all();
@@ -1813,6 +1813,7 @@ LRESULT CALLBACK uv_unwrap_msg_hook_proc(int code, WPARAM wparam, LPARAM lparam)
             CheckDlgButton(msg->hwnd, IDC_UV_ROTATE_KEEP_ASPECT,
                            g_uv_rotate_keeps_aspect ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(msg->hwnd, IDC_UV_FACE_COLORS, g_uv_face_colors ? BST_CHECKED : BST_UNCHECKED);
+            bindings_label_uv_unwrap(msg->hwnd);
             SetWindowSubclass(msg->hwnd, uv_unwrap_proc, 1, 0);
             HHOOK hook = g_uv_unwrap_msg_hook;
             g_uv_unwrap_msg_hook = nullptr;
@@ -1911,6 +1912,22 @@ void texture_mode_render_view()
     });
 }
 
+static std::string paste_tip()
+{
+    const std::string key = bindings_chord_text(Bind::paste);
+    return "Paste" + (key.empty() ? std::string{} : " (" + key + ")") + " also applies the copied face's texture";
+}
+
+void texture_mode_bindings_changed()
+{
+    // UV Unwrap is modal, so no binding changes while it is open.
+    TextureModePanel* panel = texture_mode_panel();
+    const HWND hwnd = panel ? WndToHandle(reinterpret_cast<CWnd*>(panel)) : nullptr;
+    if (hwnd && IsWindow(hwnd)) {
+        alpine_dlg_update_tooltip(hwnd, IDC_TEXTURE_PASTE_TEXTURE, paste_tip().c_str());
+    }
+}
+
 void texture_mode_panel_created(HWND hwnd, TextureMapType map_type)
 {
     alpine_dlg_set_float_field(hwnd, IDC_TEXTURE_FIT_U, g_fit_tiles_u);
@@ -1930,7 +1947,10 @@ void texture_mode_panel_created(HWND hwnd, TextureMapType map_type)
     if (map_type == TEXTURE_MAP_SPHERE) {
         SendDlgItemMessageA(hwnd, IDC_TEXTURE_MAP_TYPE, CB_SETCURSEL, TEXTURE_MAP_SPHERE, 0);
     }
-    alpine_dlg_add_tooltips(hwnd, texture_panel_tips);
+    const std::string paste_text = paste_tip();
+    std::vector<DialogTooltip> tips{std::begin(texture_panel_tips), std::end(texture_panel_tips)};
+    tips.push_back({IDC_TEXTURE_PASTE_TEXTURE, paste_text.c_str()});
+    alpine_dlg_add_tooltips(hwnd, tips);
     SetWindowSubclass(hwnd, texture_panel_proc, 1, 0);
 }
 

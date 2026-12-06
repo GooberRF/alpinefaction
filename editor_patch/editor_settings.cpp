@@ -24,6 +24,7 @@
 #include <xlog/xlog.h>
 #include "alpine_color_picker.h"
 #include "alpine_obj.h"
+#include "bindings.h"
 #include "command_line.h"
 #include "editor_settings.h"
 #include "level.h"
@@ -37,7 +38,12 @@ EditorSettings g_editor_settings;
 namespace
 {
 
-constexpr const char* alpine_tab_name = "Alpine";
+struct AlpinePage
+{
+    const char* name;
+    int dialog_id;
+    DLGPROC proc;
+};
 
 enum class SettingKind
 {
@@ -122,7 +128,6 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "BackgroundThrottle", "", SettingKind::flag, &alpine.background_throttle},
         {"Alpine", "ForceLOD0", "", SettingKind::flag, &alpine.force_lod0},
         {"Alpine", "PlacementFollowsTree", "", SettingKind::flag, &alpine.placement_follows_tree},
-        {"Alpine", "MirrorAcrossWorldAxes", "", SettingKind::flag, &alpine.mirror_across_world_axes},
         {"Alpine", "PreviewLevelFog", "", SettingKind::flag, &alpine.preview_level_fog},
         {"Alpine", "ShowInvisibleFaces", "", SettingKind::flag, &alpine.show_invisible_faces},
         {"Alpine", "ShowBackFaces", "", SettingKind::flag, &alpine.show_back_faces},
@@ -133,6 +138,7 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "RepairBuildHoles", "", SettingKind::flag, &alpine.repair_build_holes},
         {"Alpine", "RebuildWithHoleLines", "", SettingKind::flag, &build_draws_hole_lines},
         {"Alpine", "RebuildWithOutOfLevelAreas", "", SettingKind::flag, &alpine.rebuild_out_of_level},
+        {"Alpine", "PlayButtonMode", "", SettingKind::int_value, &alpine.play_button_mode},
         {"TextureBrowser", "TextureBrowserDisplaySize", "", SettingKind::int_value,
          &alpine.texture_browser_display_size},
         {"TextureBrowser", "TextureBrowserMaximized", "", SettingKind::flag, &alpine.texture_browser_maximized},
@@ -361,6 +367,7 @@ void load_settings(PreferencesDialog& dlg)
             values->erase(it);
         }
         if (from_ini) {
+            bindings_load(*values);
             for (const auto& [key, value] : *values) {
                 if (!key.starts_with("AFES")) {
                     g_orphaned_settings.push_back(key + "=" + value);
@@ -417,6 +424,7 @@ void save_settings(PreferencesDialog& dlg)
         }
         out << setting.key << "=" << format_setting(setting) << "\n";
     }
+    bindings_write(out);
 
     write_file_replacing(path, string_replace(out.str(), "\n", "\r\n"));
     xlog::info("[Settings] Saved {}", path);
@@ -455,7 +463,6 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
         set_check(hdlg, IDC_PREFS_BACKGROUND_THROTTLE, g_editor_settings.background_throttle);
         set_check(hdlg, IDC_PREFS_FORCE_LOD0, g_editor_settings.force_lod0);
         set_check(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE, g_editor_settings.placement_follows_tree);
-        set_check(hdlg, IDC_PREFS_MIRROR_WORLD_AXES, g_editor_settings.mirror_across_world_axes);
         update_hover_color_controls(hdlg);
         return TRUE;
     }
@@ -490,15 +497,18 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM)
     case IDC_PREFS_PLACEMENT_FOLLOWS_TREE:
         g_editor_settings.placement_follows_tree = is_checked(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE);
         break;
-    case IDC_PREFS_MIRROR_WORLD_AXES:
-        g_editor_settings.mirror_across_world_axes = is_checked(hdlg, IDC_PREFS_MIRROR_WORLD_AXES);
-        break;
     default:
         return FALSE;
     }
     apply_settings_side_effects();
     return TRUE;
 }
+
+// The Alpine pages, added to the tree after the stock ones
+const AlpinePage alpine_pages[] = {
+    {"Alpine", IDD_ALPINE_PREFERENCES_PAGE, alpine_tab_proc},
+    {"Bindings", IDD_ALPINE_BINDINGS_PAGE, bindings_page_proc},
+};
 
 } // namespace
 
@@ -562,13 +572,16 @@ void __fastcall preferences_remember_values_new(PreferencesDialog* self, int edx
 {
     preferences_remember_values_hook.call_target(self, edx);
     g_settings_before_dialog = g_editor_settings;
+    bindings_remember();
 
-    TVINSERTSTRUCTA insert{};
-    insert.hParent = TVI_ROOT;
-    insert.hInsertAfter = TVI_LAST;
-    insert.item.mask = TVIF_TEXT;
-    insert.item.pszText = const_cast<char*>(alpine_tab_name);
-    SendMessageA(self->tree._d.m_hWnd, TVM_INSERTITEMA, 0, reinterpret_cast<LPARAM>(&insert));
+    for (const AlpinePage& page : alpine_pages) {
+        TVINSERTSTRUCTA insert{};
+        insert.hParent = TVI_ROOT;
+        insert.hInsertAfter = TVI_LAST;
+        insert.item.mask = TVIF_TEXT;
+        insert.item.pszText = const_cast<char*>(page.name);
+        SendMessageA(self->tree._d.m_hWnd, TVM_INSERTITEMA, 0, reinterpret_cast<LPARAM>(&insert));
+    }
 }
 
 void __fastcall preferences_cancel_new(PreferencesDialog* self, int edx);
@@ -578,35 +591,43 @@ void __fastcall preferences_cancel_new(PreferencesDialog* self, int edx)
 {
     g_editor_settings = g_settings_before_dialog;
     apply_settings_side_effects();
+    bindings_restore();
     preferences_cancel_hook.call_target(self, edx);
 }
 
 // Shows the tab named by the clicked tree item. The stock switch destroys current_page and opens the next tab in its
-// place, so the Alpine tab only hides current_page and covers it.
+// place, so an Alpine tab only hides current_page and covers it.
 void __fastcall preferences_show_tab_new(PreferencesDialog* self, int edx, const VString* name);
 FunHook<decltype(preferences_show_tab_new)> preferences_show_tab_hook{0x0046AB30, preferences_show_tab_new};
 
 void __fastcall preferences_show_tab_new(PreferencesDialog* self, int edx, const VString* name)
 {
     const HWND dlg = GetParent(self->tree._d.m_hWnd);
-    const HWND alpine_tab = GetDlgItem(dlg, IDD_ALPINE_PREFERENCES_PAGE);
-    if (std::strcmp(name->c_str(), alpine_tab_name) != 0) {
-        if (alpine_tab) {
-            DestroyWindow(alpine_tab);
+    const AlpinePage* shown = nullptr;
+    for (const AlpinePage& page : alpine_pages) {
+        const HWND tab = GetDlgItem(dlg, page.dialog_id);
+        if (std::strcmp(name->c_str(), page.name) == 0) {
+            shown = &page;
+            if (tab) return;
         }
+        else if (tab) {
+            DestroyWindow(tab);
+        }
+    }
+    if (!shown) {
         preferences_show_tab_hook.call_target(self, edx, name);
         return;
     }
     const HWND current = self->current_page ? self->current_page->_d.m_hWnd : nullptr;
-    if (alpine_tab || !IsWindow(current)) return;
+    if (!IsWindow(current)) return;
 
     RECT rect;
     GetWindowRect(current, &rect);
     MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&rect), 2);
-    const HWND tab = CreateDialogParamA(reinterpret_cast<HINSTANCE>(&__ImageBase),
-                                        MAKEINTRESOURCEA(IDD_ALPINE_PREFERENCES_PAGE), dlg, alpine_tab_proc, 0);
+    const HWND tab = CreateDialogParamA(reinterpret_cast<HINSTANCE>(&__ImageBase), MAKEINTRESOURCEA(shown->dialog_id),
+                                        dlg, shown->proc, 0);
     if (!tab) return;
-    SetWindowLongPtrA(tab, GWLP_ID, IDD_ALPINE_PREFERENCES_PAGE);
+    SetWindowLongPtrA(tab, GWLP_ID, shown->dialog_id);
     ShowWindow(current, SW_HIDE);
     SetWindowPos(tab, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
                  SWP_NOZORDER | SWP_SHOWWINDOW);

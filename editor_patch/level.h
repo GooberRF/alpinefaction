@@ -2399,34 +2399,14 @@ inline bool ded_object_updaters_safe(const DedObject& obj)
 // DirectInput keyboard state buffer, non-zero value at [scancode] means the key is held
 static auto& g_dinput_keys = addr_as_ref<uint8_t[256]>(0x0147ce8c);
 
-// DirectInput scan codes for edit operation hold-keys
-constexpr uint8_t DIK_R = 0x13;     // rotate
-constexpr uint8_t DIK_E = 0x12;     // rotate about the first axis dragged
-constexpr uint8_t DIK_M = 0x32;     // move
-constexpr uint8_t DIK_N = 0x31;     // move along the first axis dragged
-constexpr uint8_t DIK_S = 0x1F;     // scale
-constexpr uint8_t DIK_P = 0x19;     // place at the clicked point
+// DirectInput scan codes
 constexpr uint8_t DIK_LSHIFT = 0x2A;
 constexpr uint8_t DIK_RSHIFT = 0x36;
 constexpr uint8_t DIK_LCONTROL = 0x1D;
 constexpr uint8_t DIK_RCONTROL = 0x9D;
 constexpr uint8_t DIK_LMENU = 0x38;
 constexpr uint8_t DIK_RMENU = 0xB8;
-constexpr uint8_t DIK_LBRACKET = 0x1A;
-constexpr uint8_t DIK_RBRACKET = 0x1B;
 constexpr uint8_t DIK_ESCAPE = 0x01;
-// The top row digits run on from DIK_1 (DIK_1 + 4 is 5)
-constexpr uint8_t DIK_1 = 0x02;
-
-// A key RED's viewport input (0x0047BA70) holds a transform or click action on: M/N move, R/E rotate, S scale or
-// drop, P place.
-inline bool editor_transform_key_held()
-{
-    for (uint8_t key : {DIK_M, DIK_N, DIK_R, DIK_E, DIK_S, DIK_P}) {
-        if (g_dinput_keys[key]) return true;
-    }
-    return false;
-}
 
 void recompute_room_bbox(GRoom* room);
 void unlink_room_faces(GRoom* room, const std::unordered_set<GFace*>& faces);

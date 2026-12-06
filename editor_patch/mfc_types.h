@@ -1443,8 +1443,12 @@ static auto& editor_file_default_matrix = *reinterpret_cast<Matrix3*>(0x01642060
 
 struct CFrameWnd : CWnd
 {
-    char padding_frame[0x80]; // 0xBC - 0x3C = 0x80
+    char padding_frame[0xC];
+    // m_hAccelTable: LoadAccelTable (0x005400AC) stores it, GetDefaultAccelerator (0x005400D2) reads it
+    HACCEL accel_table; // +0x48
+    char padding_frame_tail[0x70];
 };
+static_assert(offsetof(CFrameWnd, accel_table) == 0x48);
 static_assert(sizeof(CFrameWnd) == 0xBC);
 
 struct CMainFrame : CFrameWnd

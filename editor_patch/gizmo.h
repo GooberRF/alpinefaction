@@ -11,14 +11,20 @@ struct EditorViewport;
 struct UndoEntry;
 struct Vector3;
 
-// The viewport transform gizmo: the top bar's Select / Move / Rotate / Scale buttons, Snap and Scale step, hotkeys
-// 1-5, the handles drawn over every view at a constant screen size, and handle drags, each recorded as one stock
+// The viewport transform gizmo: the top bar's Select / Move / Rotate / Scale buttons, Snap and Scale step, their
+// hotkeys, the handles drawn over every view at a constant screen size, and handle drags, each recorded as one stock
 // undo step when the button comes up.
 
 void ApplyGizmoPatches();
 
 // Run from RED's idle loop: top bar state, hotkeys, the hovered handle and the drag in progress.
 void gizmo_idle();
+
+// A gizmo hotkey, from its binding: 0-3 pick the mode, 4 toggles Snap, 5 Texture Lock, 6 Textured Brush Preview,
+// 7 Vertex Snap.
+void gizmo_run_hotkey(int index);
+// The top bar's tips name the keys.
+void gizmo_bindings_changed();
 
 // From the shared view dispatcher. A press the gizmo keeps (true) never reaches stock, nor does the release of
 // that button, wherever it lands.
@@ -42,12 +48,16 @@ bool gizmo_holds_view_focus();
 bool gizmo_cancel_drag();
 
 bool gizmo_snapping();
-// The gizmo's pivot for these brushes and objects: the center of their bounds. False if there is nothing to bound.
-bool gizmo_selection_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot);
+// The top bar Pivot's point for a transform of these brushes and objects: their bounds center, the most recently
+// selected one's position (the last of them if it is not among them), the world origin or the custom pivot. With
+// `individual` (Individual Origins) each goes about its own position instead. False if there is nothing to bound.
+bool gizmo_transform_pivot(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, Vector3& pivot,
+                           bool& individual);
 void gizmo_commit_keyframe_path(CDedLevel& level, DedObject& keyframe, const mover_path::KeyframeData& before,
                                 const mover_path::KeyframeData& after);
 
-// The top bar's gizmo, Texture Lock and Textured Preview buttons and Scale step list, from CMainFrame::OnCmdMsg.
+// The top bar's gizmo, Snap, Texture Lock, Textured Preview, Vertex Snap and Pivot buttons, Play and its mode
+// dropdown, and the Scale step list, from CMainFrame::OnCmdMsg.
 void gizmo_button_clicked(UINT id);
 void gizmo_scale_step_changed();
 
@@ -56,3 +66,5 @@ void gizmo_scale_step_changed();
 void gizmo_undo_entry_applied(UndoEntry* entry, bool undone);
 // A level was loaded: no undo entry of the old one is left to apply a side record to.
 void gizmo_level_loaded();
+// The level is being emptied (File > New or Open, close): the pivot and selection belonged to the old one.
+void gizmo_level_reset();

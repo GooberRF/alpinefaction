@@ -8,7 +8,11 @@ Version 1.6.0 (TBD): Not yet released
 ### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
 - Turn the scope lens effect off by default (`r_scopeglass 0`)
-- Make the level editor `Mirror` tool mirror in place, across the center of the selection, with a new preferences option to mirror across the world axes instead
+- Add a `Pivot` button to the level editor top bar to rotate and scale about the bounds center, each item's origin, the active item, the world origin or a custom point (hold V to move it)
+- Make the level editor `Mirror` tool mirror about the pivot, in place by default
+- Add a `Vertex snap` toggle to the level editor top bar to snap Move and pivot drags to brush vertices (press 8 to toggle it)
+- Add a `Bindings` page to the level editor's Preferences to change its keyboard shortcuts
+- Combine the level editor top bar's play buttons into one `Play` button with a dropdown that remembers the selected mode, and show `Lighting`, `Save` and `Pack` as icons
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

@@ -53,6 +53,7 @@
 #include "face_list_cache.h"
 #include "memory_guard.h"
 #include "mover_path.h"
+#include "gizmo.h"
 
 // Forward declarations
 int get_level_rfl_version();
@@ -229,6 +230,7 @@ void __fastcall CDedLevel_DeleteContents_hooked(CDedLevel* level, void* edx_unus
     texture_mode_level_reset();
     brush_preview_level_reset();
     mover_path_level_reset();
+    gizmo_level_reset();
     // Also runs as the document closes at exit, when the views may be gone, so nothing is repainted.
     alpine_lm_reset_level_state();
 }

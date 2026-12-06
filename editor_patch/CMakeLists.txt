@@ -6,6 +6,8 @@ set(SRCS
     alpine_obj.h
     alpine_spinner.cpp
     alpine_spinner.h
+    bindings.cpp
+    bindings.h
     brush_import.cpp
     brush_import.h
     command_line.cpp

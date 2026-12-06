@@ -819,6 +819,8 @@ enum UvUnwrapDragMode : int
     UV_UNWRAP_DRAG_MOVE = 3,
     UV_UNWRAP_DRAG_ROTATE = 4,
     UV_UNWRAP_DRAG_SCALE = 5,
+    // Ctrl+S in Decal UVs mode (0x00474A61); S's key up ends it (0x00474D00)
+    UV_UNWRAP_DRAG_DECAL_SCALE_CTRL = 10,
 };
 static auto& uv_unwrap_vertices = addr_as_ref<VArray<UvUnwrapVertex*>>(0x006CA558);
 static auto& uv_unwrap_drag_mode = addr_as_ref<int>(0x006CA618); // UvUnwrapDragMode

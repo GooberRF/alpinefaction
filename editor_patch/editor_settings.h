@@ -18,11 +18,13 @@ struct EditorSettings
     bool background_throttle = true;
     bool force_lod0 = true;
     bool placement_follows_tree = true;
-    bool mirror_across_world_axes = false;
     // Level > Repair holes when building
     bool repair_build_holes = true;
     // Level > Rebuild with out-of-level areas
     bool rebuild_out_of_level = false;
+    // The top bar Play button's mode, as its dropdown last picked: 0 Play level, 1 from camera, 2 Play in multi,
+    // 3 from camera
+    int play_button_mode = 2;
 
     // View menu, Direct3D 11 only
     bool preview_level_fog = false;
