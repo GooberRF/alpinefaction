@@ -1458,6 +1458,9 @@ static_assert(sizeof(CFrameWnd) == 0xBC);
 
 // The Camera speed list in the top bar (IDD_MAIN_FRAME_TOP_BAR)
 constexpr int editor_camera_speed_combo = 1044;
+// The top bar's Grid list, and its hidden unit label
+constexpr int editor_grid_size_combo = 1042;
+constexpr int editor_grid_unit_label = 1380;
 
 struct CMainFrame : CFrameWnd
 {
@@ -1476,6 +1479,7 @@ struct CMainFrame : CFrameWnd
     int texture_grid_size_index;
     float camera_speed_allowed_values[6];
     int camera_speed_index;
+    // Steps down by 0.2 per press of its key, back to 1 past 0; the grid is not drawn below 0.2
     float grid_brightness;
     COLORREF custom_colors[16];
     int favorite_textures[8];
@@ -1528,6 +1532,10 @@ static_assert(offsetof(CMainFrame, doc) == 0xD0);
 static_assert(offsetof(CMainFrame, dialog_bar) == 0xDC);
 static_assert(offsetof(CMainFrame, status_bar) == 0x164);
 static_assert(offsetof(CMainFrame, custom_colors) == 0x4E8, "custom_colors offset mismatch!");
+static_assert(offsetof(CMainFrame, texture_grid_size_available_values) == 0x49C);
+static_assert(offsetof(CMainFrame, grid_size_index) == 0x4BC);
+static_assert(offsetof(CMainFrame, texture_grid_size_index) == 0x4C4);
+static_assert(offsetof(CMainFrame, grid_brightness) == 0x4E4);
 
 static auto& g_main_frame = addr_as_ref<CMainFrame*>(0x006F9E68);
 static auto& g_app_main_wnd = addr_as_ref<CWnd*>(0x006F9DBC); // the app's m_pMainWnd

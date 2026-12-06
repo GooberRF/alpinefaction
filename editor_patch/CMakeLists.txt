@@ -41,6 +41,8 @@ set(SRCS
     graphics/d3d11/engine/rf_gr.h
     graphics/d3d11/engine/rf_math.h
     graphics/d3d11/engine/rf_mesh.h
+    grid_units.cpp
+    grid_units.h
     headless_bake.cpp
     headless_bake.h
     mesh_export.cpp

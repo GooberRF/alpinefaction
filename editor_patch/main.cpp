@@ -50,6 +50,7 @@
 #include "alpine_obj.h"
 #include "geometry.h"
 #include "gizmo.h"
+#include "grid_units.h"
 #include "textures.h"
 #include "meshes.h"
 #include "sounds.h"
@@ -2548,6 +2549,7 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     ApplyViewportInputPatches();
     ApplyModernCameraPatches();
     ApplyGizmoPatches();
+    ApplyGridUnitsPatches();
     ApplyMoverPathPatches();
     ApplyLiquidEmissionPatches();
     ApplyTextureModePatches();

@@ -16,6 +16,7 @@
 #include "bindings.h"
 #include "event.h"
 #include "gizmo.h"
+#include "grid_units.h"
 #include "level.h"
 #include "modern_camera.h"
 #include "mover_path.h"
@@ -602,8 +603,8 @@ void update_handle_drag()
     if (gizmo_snapping()) {
         const float step = CDedLevel::Get()->grid_size;
         if (step > 1.0e-6f && std::isfinite(step)) {
-            offset = {std::round(offset.x / step) * step, std::round(offset.y / step) * step,
-                      std::round(offset.z / step) * step};
+            offset = {grid_units_round(offset.x, step), grid_units_round(offset.y, step),
+                      grid_units_round(offset.z, step)};
         }
     }
     apply_handle(d, offset);

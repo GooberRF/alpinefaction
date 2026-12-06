@@ -2,6 +2,7 @@
 #include <patch_common/CallHook.h>
 #include <patch_common/MemUtils.h>
 #include "gizmo.h"
+#include "grid_units.h"
 #include "modern_camera.h"
 #include "mover_path.h"
 #include "placement_panel.h"
@@ -202,13 +203,13 @@ void __fastcall view_mbutton_up(EditorViewport* view, void* /*edx*/, UINT flags,
 // RED's idle loop focuses whichever view's rect holds the cursor, even under another window such as the Terrain
 // Tools panel, which cancels that window's button clicks mid-press and closes its dropdowns. Stock behaviour while no
 // such panel is open. A drag out of the placement panel, a gizmo or handle drag, or the open preview dropdown leaves
-// the focus where it was until it ends.
+// the focus where it was until it ends, as does a size being typed in the Grid list until a click.
 void* __fastcall view_hover_focus(void* view, void* edx);
 CallHook<void* __fastcall(void*, void*)> view_hover_focus_hook{0x004834E1, view_hover_focus};
 void* __fastcall view_hover_focus(void* view, void* edx)
 {
     if (placement_panel_dragging() || gizmo_holds_view_focus() || mover_path_holds_view_focus() ||
-        modern_camera_active()) {
+        modern_camera_active() || grid_units_typing()) {
         return nullptr;
     }
     const HWND hwnd = editor_view_hwnd(view);

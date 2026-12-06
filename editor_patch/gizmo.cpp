@@ -22,6 +22,7 @@
 #include "editor_settings.h"
 #include "gizmo.h"
 #include "graphics/editor_gr.h"
+#include "grid_units.h"
 #include "level.h"
 #include "mfc_types.h"
 #include "modern_camera.h"
@@ -2163,7 +2164,7 @@ Vector3 snap_delta(const Drag& d, const Vector3& delta, float grid)
         for (int i : handle_axes(d)) {
             const Vector3& e = frame_axis(d.frame, i);
             const float c = dot(delta, e);
-            out = out + e * (std::round(c / grid) * grid - c);
+            out = out + e * (grid_units_round(c, grid) - c);
         }
         return out;
     }
@@ -2171,7 +2172,7 @@ Vector3 snap_delta(const Drag& d, const Vector3& delta, float grid)
     for (int i : handle_axes(d)) {
         const Vector3& e = frame_axis(d.frame, i);
         const float c = dot(p, e);
-        p = p + e * (std::round(c / grid) * grid - c);
+        p = p + e * (grid_units_round(c, grid) - c);
     }
     return p - d.snap_origin;
 }
@@ -2498,8 +2499,9 @@ void show_status(const Drag& d, bool snap, float step, bool on_vertex)
     }
     else {
         text += d.pivot_only ? "Move pivot" : "Move";
+        const int decimals = grid_units_decimals(d.level->grid_size);
         for (int i : handle_axes(d)) {
-            text += std::format(" {} {:+.2f}", axis_names[i], dot(d.delta, frame_axis(d.frame, i)));
+            text += std::format(" {} {:+.{}f}", axis_names[i], dot(d.delta, frame_axis(d.frame, i)), decimals);
         }
         text += " m";
         if (on_vertex) {

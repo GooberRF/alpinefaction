@@ -1866,7 +1866,7 @@ struct CDedLevel
     int transform_mode;                           // +0x104
     float grid_size;                              // +0x108 top bar Grid, metres (init 1.0f)
     float rotate_step;                            // +0x10C top bar Rotate, radians (init pi/12, 15 degrees)
-    int unk_110;                                  // +0x110 (init 16)
+    int texture_grid_size;                        // +0x110 top bar Grid in Texture mode, pixels (init 16)
     char unk_114;                                 // +0x114 (init 0)
     char unk_115;                                 // +0x115 (init 0)
     char _pad_116[0x118 - 0x116];                // +0x116
@@ -2265,6 +2265,7 @@ static_assert(offsetof(CDedLevel, edit_mode) == 0xF8);
 static_assert(offsetof(CDedLevel, coords_local) == 0x100);
 static_assert(offsetof(CDedLevel, transform_mode) == 0x104);
 static_assert(offsetof(CDedLevel, grid_size) == 0x108);
+static_assert(offsetof(CDedLevel, texture_grid_size) == 0x110);
 static_assert(offsetof(CDedLevel, rotate_step) == 0x10C);
 static_assert(offsetof(CDedLevel, brush_list) == 0x118);
 static_assert(offsetof(CDedLevel, transform_in_progress) == 0x230);

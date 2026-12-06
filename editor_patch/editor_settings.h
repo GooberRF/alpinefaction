@@ -1,6 +1,10 @@
 #pragma once
 
 #include <windows.h>
+#include <charconv>
+#include <optional>
+#include <string_view>
+#include <system_error>
 
 enum class EditorRendererKind
 {
@@ -24,6 +28,10 @@ struct EditorSettings
     // max_camera_look_sensitivity
     float camera_look_sensitivity = 0.15f;
     bool camera_invert_y = false;
+    // The top bar Grid list: 0 Classic (stock's powers of two), otherwise Metric (grid_units.h)
+    int grid_units = 0;
+    // Classic: the 2D and 3D grid lines at the grid size rather than stock's; Metric always draws them so
+    bool grid_at_grid_size = true;
     // Level > Repair holes when building
     bool repair_build_holes = true;
     // Level > Rebuild with out-of-level areas
@@ -56,6 +64,19 @@ struct EditorSettings
 };
 
 extern EditorSettings g_editor_settings;
+
+// The whole text as a number, nothing before or after it
+template<typename T>
+std::optional<T> parse_number(std::string_view text)
+{
+    T value{};
+    const char* end = text.data() + text.size();
+    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
+    if (ec != std::errc{} || ptr != end) {
+        return std::nullopt;
+    }
+    return value;
+}
 
 constexpr float min_camera_look_sensitivity = 0.01f;
 constexpr float max_camera_look_sensitivity = 1.0f;

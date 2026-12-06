@@ -14,6 +14,11 @@ Version 1.6.0 (TBD): Not yet released
 - Add a `Bindings` page to the level editor's Preferences to change its keyboard shortcuts
 - Combine the level editor top bar's play buttons into one `Play` button with a dropdown that remembers the selected mode, and show `Lighting`, `Save` and `Pack` as icons
 - Add a `Modern` camera scheme to the level editor (fly, pan, orbit, zoom to cursor and frame selection) and use it by default; `Classic` stays selectable in Alpine Preferences
+- Add 1/64 m and 1/128 m grid sizes to the level editor, and allow typing a grid size in the top bar's `Grid` list
+- Add a `Metric` option for `Grid units` in the level editor's Alpine Preferences, with decimal grid sizes
+- Draw the level editor's 2D grid at the grid size, thinning it out instead of hiding it when zoomed out
+- Make the level editor's 3D view grid follow the grid size and the camera
+- Keep a level editor view's `Show Grid` on when it switches to `Free Look`
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -22,6 +27,9 @@ Version 1.6.0 (TBD): Not yet released
 - Fix numpad Enter not running commands in the new console
 - Fix the new console falsely echoing a command when Enter is pressed with a modifier
 - Fix a level editor crash when placing an Alpine object type with Ctrl + middle click or by holding P and clicking
+- Fix face and brush outlines disappearing at some view angles in the level editor (Direct3D 11 renderer only)
+- Fix the level editor's `Snap selection to grid` snapping negative coordinates one grid line toward zero
+- Fix picking a size from the level editor's `Grid` list in Texture mode changing the world grid instead of the texture grid
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

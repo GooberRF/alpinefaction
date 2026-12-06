@@ -80,6 +80,7 @@ static constexpr float hit_reach = 50000.0f;
 static constexpr float wheel_dolly_fraction = 0.2f;
 static constexpr float min_wheel_dolly = 0.1f;
 static constexpr float max_wheel_dolly_fraction = 0.8f;
+static constexpr float min_wheel_dolly_standoff = 0.01f;
 static constexpr float wheel_zoom_factor = 1.25f;
 // 2D views: world units per pixel kept within these.
 static constexpr float min_units_per_px = 1e-4f;
@@ -159,8 +160,10 @@ static bool level_hit_distance(CDedLevel& level, const EditorRay& ray, float& di
     query.flags = SRQ_LEVEL_SOLID;
     SolidRayResult result;
     if (!level.solid->collide(query, result)) return false;
-    distance = result.t * hit_reach;
-    return std::isfinite(distance) && distance > 0.0f;
+    const float t = result.t * hit_reach;
+    if (!std::isfinite(t) || t < 0.0f) return false;
+    distance = t;
+    return true;
 }
 
 // The selected faces' corners (Face and Texture modes) or vertices (Vertex mode), else the selected brushes and
@@ -221,7 +224,7 @@ static Vector3 orbit_pivot(CDedLevel& level, EditorViewport& view, const EditorV
     view.setup_gr(0);
     const EditorRay ray = editor_screen_ray(static_cast<float>(press.x), static_cast<float>(press.y));
     float distance = 0.0f;
-    if (level_hit_distance(level, ray, distance)) return ray.o + ray.d * distance;
+    if (level_hit_distance(level, ray, distance) && distance > 0.0f) return ray.o + ray.d * distance;
     return cam.camera_pos + f * fallback_depth;
 }
 
@@ -581,7 +584,8 @@ static void wheel_dolly(CDedLevel& level, EditorViewport& view, POINT client, in
     float move = std::max(distance * wheel_dolly_fraction, min_wheel_dolly) * static_cast<float>(notches);
     // However many notches one message carries, the camera stops short of the surface.
     if (hit) {
-        move = std::min(move, distance * max_wheel_dolly_fraction);
+        move = std::min(
+            {move, distance * max_wheel_dolly_fraction, std::max(distance - min_wheel_dolly_standoff, 0.0f)});
     }
     const Vector3 pos = cam.camera_pos + ray.d * move;
     if (is_finite(pos)) {
@@ -590,24 +594,28 @@ static void wheel_dolly(CDedLevel& level, EditorViewport& view, POINT client, in
     }
 }
 
-// The level point under the cursor stays under it.
+// The level point under the cursor stays under it. Units per pixel scale with the zoom.
 static void wheel_zoom(EditorViewport& view, POINT client, int notches)
 {
     EditorViewData& cam = *view.view_data;
     const float x = static_cast<float>(client.x), y = static_cast<float>(client.y);
     view.setup_gr(0);
     const Vector3 before = editor_screen_ray(x, y).o;
-    const float old_zoom = view.zoom;
-    view.zoom = old_zoom * std::pow(wheel_zoom_factor, static_cast<float>(-notches));
-    view.setup_gr(0);
     Vector3 px_x, px_y, fwd;
     bool perspective = false;
-    const float units_per_px = gizmo_pixel_axes(px_x, px_y, fwd, perspective) ? length(px_x) : 0.0f;
-    if (!std::isfinite(view.zoom) || view.zoom <= 0.0f || !(units_per_px >= min_units_per_px) ||
-        !(units_per_px <= max_units_per_px)) {
-        view.zoom = old_zoom;
+    if (!gizmo_pixel_axes(px_x, px_y, fwd, perspective)) return;
+    const float upp = length(px_x);
+    if (!(upp > 0.0f) || !std::isfinite(upp)) return;
+    const float old_zoom = view.zoom;
+    const float wanted = old_zoom * std::pow(wheel_zoom_factor, static_cast<float>(-notches));
+    // A step past a limit stops at it; a view already past one is not pulled back.
+    const float zoom = std::clamp(wanted, old_zoom * (min_units_per_px / upp), old_zoom * (max_units_per_px / upp));
+    if (!std::isfinite(zoom) || zoom <= 0.0f || (notches > 0 ? zoom >= old_zoom : zoom <= old_zoom)
+        || std::abs(zoom - old_zoom) <= old_zoom * 1e-3f) {
         return;
     }
+    view.zoom = zoom;
+    view.setup_gr(0);
     const Vector3 pos = cam.camera_pos + (before - editor_screen_ray(x, y).o);
     if (is_finite(pos)) {
         cam.camera_pos = pos;
@@ -820,7 +828,10 @@ void modern_camera_frame_selection()
     if (!modern_scheme() || active()) return;
     try {
         CDedLevel* level = CDedLevel::Get();
-        EditorViewport* view = get_active_viewport();
+        EditorViewport* view = view_of_window(GetFocus());
+        if (!view) {
+            view = get_active_viewport();
+        }
         if (!level || !view || !editor_is_view(view) || !view->view_data) return;
         Vector3 lo, hi;
         if (!selection_bounds(*level, lo, hi)) {

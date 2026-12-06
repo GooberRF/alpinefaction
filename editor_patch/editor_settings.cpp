@@ -30,6 +30,7 @@
 #include "command_line.h"
 #include "dialog_tooltips.h"
 #include "editor_settings.h"
+#include "grid_units.h"
 #include "level.h"
 #include "mfc_types.h"
 #include "resources.h"
@@ -79,6 +80,8 @@ std::vector<std::string> g_orphaned_settings;
 // The ini is there but could not be read, so saving would replace it with defaults
 bool g_settings_unreadable = false;
 EditorSettings g_settings_before_dialog;
+// Switching Grid units changes the grid size, which Cancel puts back
+float g_grid_size_before_dialog = 0.0f;
 
 std::vector<Setting> settings_of(PreferencesDialog& dlg)
 {
@@ -146,6 +149,8 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "CameraScheme", "", SettingKind::int_value, &alpine.camera_scheme},
         {"Alpine", "CameraLookSensitivity", "", SettingKind::float_value, &alpine.camera_look_sensitivity},
         {"Alpine", "CameraInvertY", "", SettingKind::flag, &alpine.camera_invert_y},
+        {"Alpine", "GridUnits", "", SettingKind::int_value, &alpine.grid_units},
+        {"Alpine", "GridAtGridSize", "", SettingKind::flag, &alpine.grid_at_grid_size},
         {"TextureBrowser", "TextureBrowserDisplaySize", "", SettingKind::int_value,
          &alpine.texture_browser_display_size},
         {"TextureBrowser", "TextureBrowserMaximized", "", SettingKind::flag, &alpine.texture_browser_maximized},
@@ -155,18 +160,6 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
     });
     add_rect("TextureBrowser", "Texture Browser", false, alpine.texture_browser_rect);
     return settings;
-}
-
-template<typename T>
-std::optional<T> parse_number(std::string_view text)
-{
-    T value{};
-    const char* end = text.data() + text.size();
-    const auto [ptr, ec] = std::from_chars(text.data(), end, value);
-    if (ec != std::errc{} || ptr != end) {
-        return std::nullopt;
-    }
-    return value;
 }
 
 std::optional<EditorRendererKind> parse_renderer(std::string_view text)
@@ -507,9 +500,33 @@ void init_camera_controls(HWND hdlg)
          "Alt + left or middle drag: orbit (3D)\n"
          "Classic keeps the stock controls only."},
         {IDC_PREFS_LOOK_SENSITIVITY, "Degrees per pixel for mouse look and orbit"},
+        {IDC_PREFS_GRID_UNITS,
+         "The top bar Grid sizes, in meters:\n"
+         "Classic: halving and doubling, 1/128 to 64\n"
+         "Metric: 0.001, 0.005, 0.01 ... 50, 100"},
+        {IDC_PREFS_GRID_AT_GRID_SIZE,
+         "Grid lines at the grid size, thinned out as the view zooms out, in the 2D and 3D views.\n"
+         "Off: the original grid. Metric always draws them at the grid size."},
     };
     alpine_dlg_add_tooltips(hdlg, tips);
     update_camera_controls(hdlg);
+}
+
+// Metric always draws the grid at the grid size
+void update_grid_controls(HWND hdlg)
+{
+    const bool metric = g_editor_settings.grid_units != 0;
+    set_check(hdlg, IDC_PREFS_GRID_AT_GRID_SIZE, metric || g_editor_settings.grid_at_grid_size);
+    EnableWindow(GetDlgItem(hdlg, IDC_PREFS_GRID_AT_GRID_SIZE), !metric);
+}
+
+void init_grid_units_control(HWND hdlg)
+{
+    const HWND units = GetDlgItem(hdlg, IDC_PREFS_GRID_UNITS);
+    SendMessageA(units, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Classic"));
+    SendMessageA(units, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Metric"));
+    SendMessageA(units, CB_SETCURSEL, g_editor_settings.grid_units != 0 ? 1 : 0, 0);
+    update_grid_controls(hdlg);
 }
 
 // Edits apply at once, as on the stock tabs; Cancel restores what the dialog opened with.
@@ -526,6 +543,7 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         set_check(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE, g_editor_settings.placement_follows_tree);
         update_hover_color_controls(hdlg);
         init_camera_controls(hdlg);
+        init_grid_units_control(hdlg);
         return TRUE;
     }
     if (msg == WM_NOTIFY) {
@@ -535,6 +553,15 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         const LRESULT sel = SendMessageA(GetDlgItem(hdlg, IDC_PREFS_CAMERA_SCHEME), CB_GETCURSEL, 0, 0);
         g_editor_settings.camera_scheme = sel == 1 ? 1 : 0;
         update_camera_controls(hdlg);
+        return TRUE;
+    }
+    if (msg == WM_COMMAND && LOWORD(wp) == IDC_PREFS_GRID_UNITS && HIWORD(wp) == CBN_SELCHANGE) {
+        const int units = SendMessageA(GetDlgItem(hdlg, IDC_PREFS_GRID_UNITS), CB_GETCURSEL, 0, 0) == 1 ? 1 : 0;
+        if (units != g_editor_settings.grid_units) {
+            g_editor_settings.grid_units = units;
+            grid_units_changed();
+            update_grid_controls(hdlg);
+        }
         return TRUE;
     }
     // Typing (or the spinner) applies the value clamped, leaving the text alone mid-edit.
@@ -583,6 +610,9 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case IDC_PREFS_INVERT_Y:
         g_editor_settings.camera_invert_y = is_checked(hdlg, IDC_PREFS_INVERT_Y);
+        break;
+    case IDC_PREFS_GRID_AT_GRID_SIZE:
+        g_editor_settings.grid_at_grid_size = is_checked(hdlg, IDC_PREFS_GRID_AT_GRID_SIZE);
         break;
     default:
         return FALSE;
@@ -659,6 +689,8 @@ void __fastcall preferences_remember_values_new(PreferencesDialog* self, int edx
 {
     preferences_remember_values_hook.call_target(self, edx);
     g_settings_before_dialog = g_editor_settings;
+    const CDedLevel* level = CDedLevel::Get();
+    g_grid_size_before_dialog = level ? level->grid_size : 0.0f;
     bindings_remember();
 
     for (const AlpinePage& page : alpine_pages) {
@@ -676,7 +708,12 @@ FunHook<decltype(preferences_cancel_new)> preferences_cancel_hook{0x0046A940, pr
 
 void __fastcall preferences_cancel_new(PreferencesDialog* self, int edx)
 {
+    const int grid_units = g_editor_settings.grid_units;
     g_editor_settings = g_settings_before_dialog;
+    const CDedLevel* level = CDedLevel::Get();
+    if (g_editor_settings.grid_units != grid_units || (level && level->grid_size != g_grid_size_before_dialog)) {
+        grid_units_restore(g_grid_size_before_dialog);
+    }
     apply_settings_side_effects();
     bindings_restore();
     preferences_cancel_hook.call_target(self, edx);
