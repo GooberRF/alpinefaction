@@ -163,6 +163,30 @@ CodeInjection CDedLevel_construct_patch{
     },
 };
 
+// 0x004B74E0: two empty strings match, otherwise a case-insensitive compare.
+static bool red_vstring_iequals(const VString& a, const VString& b)
+{
+    if (a.max_len == 0 || b.max_len == 0) {
+        return a.max_len == 0 && b.max_len == 0;
+    }
+    return _stricmp(a.buf, b.buf) == 0;
+}
+
+bool level_has_object_class(const CDedLevel* level, const VString& class_name, std::optional<DedObjectType> type)
+{
+    const auto& classes = level->object_classes;
+    for (int i = 0; i < classes.size; ++i) {
+        const DedObjectClass* cls = classes.data_ptr[i];
+        if (type && (!cls->tmpl || cls->tmpl->type != *type)) {
+            continue;
+        }
+        if (red_vstring_iequals(class_name, cls->name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Runs before the CDedLevel constructor sorts the class list, so appended classes sort with the stock ones.
 void __fastcall CDedLevel_load_item_classes(CDedLevel* level);
 FunHook<decltype(CDedLevel_load_item_classes)> CDedLevel_load_item_classes_hook{
