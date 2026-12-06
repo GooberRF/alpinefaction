@@ -37,6 +37,7 @@ enum class Bind
     gizmo_texture_lock,
     gizmo_textured_preview,
     gizmo_vertex_snap,
+    draw_brush,
     terrain_radius_down,
     terrain_radius_up,
     uv_select_all,

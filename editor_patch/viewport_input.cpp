@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <patch_common/CallHook.h>
 #include <patch_common/MemUtils.h>
+#include "draw_brush.h"
 #include "gizmo.h"
 #include "grid_units.h"
 #include "modern_camera.h"
@@ -56,10 +57,11 @@ bool keep_press(Button button, EditorViewport* view, UINT flags, int x, int y, b
     switch (button) {
         case button_left:
             kept = terrain_paint_view_lbutton_down(view, flags) || mover_path_view_lbutton_down(view, flags, x, y)
-                || gizmo_view_lbutton_down(view, flags, x, y);
+                || draw_brush_view_lbutton_down(view, flags, x, y) || gizmo_view_lbutton_down(view, flags, x, y);
             break;
         case button_right:
-            kept = mover_path_view_rbutton_down() || gizmo_view_rbutton_down(view);
+            kept = mover_path_view_rbutton_down() || draw_brush_view_rbutton_down(flags, x, y)
+                || gizmo_view_rbutton_down(view);
             break;
         case button_middle:
             kept = mover_path_view_mbutton_down() || gizmo_view_mbutton_down(view);

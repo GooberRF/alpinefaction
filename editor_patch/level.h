@@ -812,6 +812,51 @@ struct GSolid
     {
         AddrCaller{0x00419ae0}.this_call(solid, 1);
     }
+
+    // FUN_004a4800, as the Brush panel's Box shape builds its cookie cutter (0x0043EDC2): a box `x` by `y` by `z` along
+    // the world axes, centered on its origin, cut into splits + 1 pieces along each. Its faces take the default
+    // textures by boolean_face_texture_mode.
+    static GSolid* create_box(float x, float y, float z, int x_splits, int y_splits, int z_splits)
+    {
+        return AddrCaller{0x004A4800}.c_call<GSolid*>(x, y, z, x_splits, y_splits, z_splits);
+    }
+
+    // The other Shape list solids, as their cookie cutter rebuilds call them. FUN_004a5020 Wedge (0x0043F132): the
+    // right triangle (0, 0), (x_leg, 0), (0, z_leg) of the XZ plane extruded `length` along Y, the splits unused.
+    // FUN_004a5460 Cylinder (0x0043EEC9) and FUN_004a5630 Cone (0x0043EE49): an n-gon of `radius` about the Y axis
+    // `height` high (the Cone's apex at +Y, its `splits` unused). FUN_004a58f0 Sphere (0x0043F080): `rings` n-gons
+    // between poles on the Y axis.
+    static GSolid* create_wedge(float length, float x_leg, float z_leg, int x_splits, int y_splits, int z_splits)
+    {
+        return AddrCaller{0x004A5020}.c_call<GSolid*>(length, x_leg, z_leg, x_splits, y_splits, z_splits);
+    }
+
+    static GSolid* create_cylinder(int sides, float radius, float height, int splits)
+    {
+        return AddrCaller{0x004A5460}.c_call<GSolid*>(sides, radius, height, splits);
+    }
+
+    static GSolid* create_cone(int sides, float radius, float height, int splits)
+    {
+        return AddrCaller{0x004A5630}.c_call<GSolid*>(sides, radius, height, splits);
+    }
+
+    static GSolid* create_sphere(int sides, float radius, int rings)
+    {
+        return AddrCaller{0x004A58F0}.c_call<GSolid*>(sides, radius, rings);
+    }
+
+    // FUN_00499640: textures the face by boolean_face_texture_mode, as the shape builders do each face after its plane
+    void texture_new_face(GFace* face)
+    {
+        AddrCaller{0x00499640}.this_call(this, face);
+    }
+
+    // FUN_00490a10: reverses every face, as Create Brush does to a Solid brush after its CSG (0x0043E978)
+    void flip_normals()
+    {
+        AddrCaller{0x00490A10}.this_call(this);
+    }
 };
 static_assert(offsetof(GSolid, face_list_head) == 0x70);
 static_assert(offsetof(GSolid, face_list_count) == 0x74);
@@ -1875,8 +1920,9 @@ struct CDedLevel
     BrushNode* brush_list;                        // +0x118 (head of brush linked list)
 
     // --- editor strings + containers ---
-    // Vector3+Matrix3 pos/orient pair: brush-mode cursor +0x11C/+0x128
-    char _pad_11C[0x14C - 0x11C];                // +0x11C
+    // The Brush mode cursor, where Create Brush puts a new brush (0x0043E90C)
+    Vector3 brush_cursor_pos;                     // +0x11C
+    Matrix3 brush_cursor_orient;                  // +0x128
     // Texture mode's map gizmo (Cylinder Map's axis is uvec), reset at level init, not saved
     Vector3 texture_map_pos;                      // +0x14C
     Matrix3 texture_map_orient;                   // +0x158
@@ -2015,6 +2061,19 @@ struct CDedLevel
         AddrCaller{0x0042C7B0}.this_call(this);
     }
 
+    // FUN_0042c740: unselects every brush and empties the object selection, as a click on nothing does (0x0042BDD8)
+    void deselect_brushes_and_objects()
+    {
+        AddrCaller{0x0042C740}.this_call(this);
+    }
+
+    // FUN_00426240: the top bar Mode and its keys; refused (false) when already in `mode` or a check stops it. The
+    // caller shows the mode in the top bar's Mode list, as the keys do (0x0047C794).
+    bool set_edit_mode(DedEditMode mode)
+    {
+        return AddrCaller{0x00426240}.this_call<bool>(this, static_cast<int>(mode));
+    }
+
     // FUN_0042c7f0: empties every brush's vertex selection
     void deselect_all_vertices()
     {
@@ -2115,16 +2174,27 @@ struct CDedLevel
     // list.
     //
     // register_undo opens a type 1 undo record (FUN_0043ccf0) and pushes the brush into its +0x10
-    // array. That path is complete but dead in stock RED: both call sites push 0 (the .rfl brush
-    // reader at 0x004308ff and 0x004381fa), and paste clones brushes without going through here.
-    // Traced anyway, because "unused" is not "broken": undo dispatch case 1 (FUN_0043d470) reads
-    // +0x10, unlinks each brush and saves its former prev in +0x1C; redo case 1 (FUN_0043d5a0)
-    // splices them back from those two arrays; and evicting a type 1 record past the 16 record cap
-    // frees only the record, never the brushes (FUN_0043ccf0 has no type 1 case and its tail loop
-    // walks +0x28, which stays empty).
+    // array. Create Brush passes 1 (0x0043E95E); the .rfl brush reader (0x004308ff, 0x004381fa) and
+    // paste (0x0041325C) pass 0. Undo dispatch case 1 (FUN_0043d470) reads +0x10,
+    // unlinks each brush and saves its former prev in +0x1C; redo case 1 (FUN_0043d5a0) splices
+    // them back from those two arrays; and evicting a type 1 record past the 16 record cap frees
+    // only the record, never the brushes (FUN_0043ccf0 has no type 1 case and its tail loop walks
+    // +0x28, which stays empty).
     void insert_brush(BrushNode* brush, bool register_undo)
     {
         AddrCaller{0x00414650}.this_call(this, brush, register_undo);
+    }
+
+    // FUN_00438720 / FUN_004387a0: the CSG (FUN_004a93d0) of an inserted Solid / Air brush into `solid`, as Create
+    // Brush runs them
+    void csg_solid_brush(BrushNode* brush)
+    {
+        AddrCaller{0x00438720}.this_call(this, brush);
+    }
+
+    void csg_air_brush(BrushNode* brush)
+    {
+        AddrCaller{0x004387A0}.this_call(this, brush);
     }
 
     // FUN_0042d6b0: check if any brush has face selection (face mode)
@@ -2268,6 +2338,8 @@ static_assert(offsetof(CDedLevel, grid_size) == 0x108);
 static_assert(offsetof(CDedLevel, rotate_step) == 0x10C);
 static_assert(offsetof(CDedLevel, texture_grid_size) == 0x110);
 static_assert(offsetof(CDedLevel, brush_list) == 0x118);
+static_assert(offsetof(CDedLevel, brush_cursor_pos) == 0x11C);
+static_assert(offsetof(CDedLevel, brush_cursor_orient) == 0x128);
 static_assert(offsetof(CDedLevel, transform_in_progress) == 0x230);
 static_assert(offsetof(CDedLevel, undo_stack) == 0x280);
 static_assert(offsetof(CDedLevel, selection) == 0x298);
@@ -2285,6 +2357,78 @@ static_assert(offsetof(CDedLevel, geo_regions) == 0x3A0);
 static_assert(offsetof(CDedLevel, dialog_panels) == 0x444);
 static_assert(offsetof(CDedLevel, dead_moving_groups) == 0x4C0);
 static_assert(offsetof(CDedLevel, object_classes) == 0x5CC);
+
+// The Brush panel's Shape list (its DLGINIT order), BrushModePanel::shape
+enum class BrushPanelShape : int
+{
+    box = 0,
+    cone = 1,
+    cylinder = 2,
+    face = 3,
+    mesh = 4,
+    sphere = 5,
+    wedge = 6,
+};
+
+// A shape's settings under the Brush panel's Shape list (dialogs 202, 206 and 188), partial: its spinners, a
+// DedFloatSpinner or DedIntSpinner by shape, read by the shape's cookie cutter rebuild (0x0043ED30 and on)
+struct BrushShapeDialog
+{
+    char _pad_00[0x60];
+    void* spinners[6]; // +0x60
+};
+static_assert(offsetof(BrushShapeDialog, spinners) == 0x60);
+
+// The Brush mode side panel (dialog 205), partial
+struct BrushModePanel : CWnd
+{
+    char _pad_3c[0x98 - sizeof(CWnd)];
+    // Undefined, Air, Solid: a BrushType. Create Brush makes any other choice Undefined and the brush Air (0x0043E8D3).
+    CComboBox type_combo;            // +0x98
+    CComboBox shape_combo;           // +0xD4
+    char _pad_110[0x1D0 - 0x110];
+    BrushShapeDialog* box_dialog;      // +0x1D0
+    BrushShapeDialog* wedge_dialog;    // +0x1D4
+    BrushShapeDialog* cylinder_dialog; // +0x1D8
+    BrushShapeDialog* cone_dialog;     // +0x1DC
+    BrushShapeDialog* sphere_dialog;   // +0x1E0
+    char _pad_1e4[0x1F4 - 0x1E4];
+    // Set from the Shape list by its handler (0x0043EB11), which shows that shape's settings (0x0043EB30)
+    BrushPanelShape shape;           // +0x1F4
+
+    // FUN_0043f430 (AF-hooked in main.cpp): shows the selected brushes, as stock runs it after a change in Brush mode
+    void refresh()
+    {
+        AddrCaller{0x0043F430}.this_call(this);
+    }
+};
+static_assert(offsetof(BrushModePanel, type_combo) == 0x98);
+static_assert(offsetof(BrushModePanel, shape_combo) == 0xD4);
+static_assert(offsetof(BrushModePanel, box_dialog) == 0x1D0);
+static_assert(offsetof(BrushModePanel, sphere_dialog) == 0x1E0);
+static_assert(offsetof(BrushModePanel, shape) == 0x1F4);
+
+// FUN_00483e30: the main frame's Brush mode panel
+inline BrushModePanel* brush_mode_panel()
+{
+    return editor_main_frame_alive() && g_main_frame ? AddrCaller{0x00483E30}.c_call<BrushModePanel*>() : nullptr;
+}
+
+// The boolean hands every face taken from the second solid to this texturer (FUN_00499640). Mode 4 stamps the
+// default textures with world-projected UVs; mode 1 leaves the face as it was. Stock switches to mode 1 only around
+// the geometry build's booleans (0x00439C00) and Create Brush's insert and CSG (0x0043E959); the setter is
+// FUN_00499620.
+static auto& boolean_face_texture_mode = addr_as_ref<int>(0x0057CACC);
+
+struct BooleanFaceTexturesKept
+{
+    int saved_mode = boolean_face_texture_mode;
+
+    BooleanFaceTexturesKept() { boolean_face_texture_mode = 1; }
+    ~BooleanFaceTexturesKept() { boolean_face_texture_mode = saved_mode; }
+    BooleanFaceTexturesKept(const BooleanFaceTexturesKept&) = delete;
+    BooleanFaceTexturesKept& operator=(const BooleanFaceTexturesKept&) = delete;
+};
 
 // "No shadow cast" is resolved back to a brush through the face ids CSG carried onto the compiled
 // geometry, so it can only mean anything for a brush whose geometry survives CSG as its own thing.
@@ -2498,6 +2642,10 @@ struct LevelRayHit
     GFace* face = nullptr;
 };
 bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, LevelRayHit& hit);
+// level_ray_hit along the unit ray from `o` up to `reach`, going on past the faces of hidden brushes (a few at most):
+// how far along it the face hit is. False for no hit.
+bool level_ray_hit_shown(CDedLevel& level, const Vector3& o, const Vector3& d, float reach, float& distance,
+                         GFace*& face);
 
 void recompute_room_bbox(GRoom* room);
 void unlink_room_faces(GRoom* room, const std::unordered_set<GFace*>& faces);

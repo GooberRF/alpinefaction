@@ -37,6 +37,19 @@ Where:
 
 Flying and orbiting keep the camera level (no roll), and the first move of either levels a rolled camera. While a gesture is on, no key reaches the editor, and keys pressed during it do nothing until they come up. `Look sensitivity` (degrees per pixel) and `Invert Y` set the mouse look.
 
+## Draw brush
+
+The Brush panel's `Draw` button (or the `Toggle draw brush` key) switches to Brush mode and draws brushes with the left mouse button. The button stays pressed while the tool is on.
+
+- **3D view**: click a base point on the built level geometry under the cursor (brushes added or moved since the last Build are not there yet: the click goes on to what is behind them), else on the ground (`Y = 0`), or with neither 10 m along the cursor's ray on a level plane; move and click to set the rectangle on that plane; move and click to set the height, out from the plane.
+- **2D view**: click a corner on the view's plane through the brush cursor, then move and click the opposite corner. The box sits on that plane (on the grid while `Snap` is on) and is one grid step deep toward you.
+
+A box belongs to the view it was begun in: the preview follows the cursor only there, and a click in another view drops it and begins a new one. Between clicks the mouse camera gestures keep working; the views' keys are ignored until the box is made or dropped.
+
+The panel's `Shape` fills the box: `Box`, `Wedge`, `Cylinder`, `Cone` or `Sphere`, with its settings but not its sizes (the button is grayed for `Face` and `Mesh`). A Box lines up with the world, its splits along the world axes as `Create Brush` makes them. The other shapes point their axis (a Cone its tip) out from the plane, or in a 2D view toward the viewer, with their sides, splits and rings. A Wedge is a ramp on the plane along the rectangle's longer side (its width when square), low at the first corner and high at the second; the preview shows its slope from the height stage in the 3D view, and throughout in a 2D view. Points snap to the grid, and the height to grid steps from the plane, while `Snap` is on (Ctrl inverts it), and both snap to brush vertices while `Vertex snap` is on. A box needs at least 1 mm along each side. The brush is made as `Create Brush` makes one (Air or Solid from the panel's `Type`) and selected, as one undo step. A Ctrl click selects as usual until the box is begun; Shift and Alt clicks, and Shift, Ctrl and Alt right clicks, keep their stock roles.
+
+The box being drawn is dropped by Esc, a plain right click, Undo or Redo, another window coming to the front, its view changing type, or a click in another view. The tool turns off on Esc with no box, leaving Brush mode, opening Terrain Tools, picking `Face` or `Mesh`, or the gizmo's Select, Move, Rotate or Scale, and after a brush is made, unless `Keep draw brush active after drawing` is on, on the `Alpine` page of `Preferences`.
+
 ## Settings file
 
 `alpine_editor.ini` lists the actions whose keys differ from the defaults in its `[Bindings]` section, as `Bind.<ini name>=<keys>`, with two keys separated by a comma and `none` for an unbound action. Keys are named by their place on a US keyboard (`A`, `LBracket`, `Grave`, `Num8`, `NumEnter`, `PgDn`, `Del`), so a binding stays on the same physical key whatever the keyboard layout; the editor shows the layout's own character. An action missing from the file keeps its default keys, and so does an action whose line the editor can't read, such as an empty one (the line is dropped). A line for an action the editor doesn't know is kept under `[OrphanedSettings]`. If the file gives one key to two actions, an action the file lists keeps it over one it doesn't (one left at its defaults), and of two listed actions the one the editor lists first keeps it.
@@ -215,6 +228,7 @@ Keys are shown for a US keyboard. On another layout, these defaults follow the l
 | Toggle texture lock | `6` | Everywhere | `gizmo.texture_lock` |
 | Toggle textured brush preview | `7` | Everywhere | `gizmo.textured_preview` |
 | Toggle vertex snap | `8` | Everywhere | `gizmo.vertex_snap` |
+| Toggle draw brush | (none) | Everywhere | `gizmo.draw_brush` |
 | Move pivot (hold) | `V` | Views: Brush, Object, Group | `gizmo.pivot_hold` |
 
 ### UV Unwrap

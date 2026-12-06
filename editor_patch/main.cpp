@@ -49,6 +49,7 @@
 #include "mesh.h"
 #include "alpine_obj.h"
 #include "geometry.h"
+#include "draw_brush.h"
 #include "gizmo.h"
 #include "grid_units.h"
 #include "textures.h"
@@ -727,6 +728,11 @@ CodeInjection CFormView_PostCreate_injection{
                 texture_mode_panel_created(hwnd, panel->map_type);
             }
         }
+        else if (lpszTemplateName == MAKEINTRESOURCE(IDD_BRUSH_MODE_PANEL)) {
+            if (HWND hwnd = WndToHandle(reinterpret_cast<CWnd*>(static_cast<uintptr_t>(regs.edi)))) {
+                draw_brush_panel_created(hwnd);
+            }
+        }
     },
 };
 
@@ -1206,6 +1212,10 @@ void __fastcall CMainFrame_OnEditUndo_new(CWnd* this_, void* edx_unused)
         mover_path_cancel_drag();
         return;
     }
+    if (draw_brush_drawing()) {
+        draw_brush_cancel();
+        return;
+    }
     // While Terrain Tools is open, Ctrl+Z / Edit > Undo undo paint strokes instead
     if (terrain_paint_active()) {
         terrain_paint_undo();
@@ -1227,6 +1237,10 @@ void __fastcall CMainFrame_OnEditRedo_new(CWnd* this_, void* edx_unused)
     }
     if (mover_path_dragging()) {
         mover_path_cancel_drag();
+        return;
+    }
+    if (draw_brush_drawing()) {
+        draw_brush_cancel();
         return;
     }
     if (terrain_paint_active()) {
@@ -1645,6 +1659,7 @@ int __fastcall CEditorApp_OnIdle_new(void* self, int edx, int count)
             modern_camera_idle();
             terrain_paint_idle();
             gizmo_idle();
+            draw_brush_idle();
             mover_path_idle();
             texture_mode_idle();
         }

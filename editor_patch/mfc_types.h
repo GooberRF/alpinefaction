@@ -75,6 +75,16 @@ struct CComboBox : public CWnd
     {
         return static_cast<int>(SendMessageA(this->_d.m_hWnd, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lpszString)));
     }
+
+    int GetCurSel()
+    {
+        return static_cast<int>(SendMessageA(this->_d.m_hWnd, CB_GETCURSEL, 0, 0));
+    }
+
+    void SetCurSel(int index)
+    {
+        SendMessageA(this->_d.m_hWnd, CB_SETCURSEL, index, 0);
+    }
 };
 
 struct CDataExchange
@@ -1485,6 +1495,8 @@ static_assert(sizeof(CFrameWnd) == 0xBC);
 
 // The Camera speed list in the top bar (IDD_MAIN_FRAME_TOP_BAR)
 constexpr int editor_camera_speed_combo = 1044;
+// The top bar's Mode list, whose items are the edit modes' names
+constexpr int editor_mode_combo = 1047;
 // The top bar's Grid list, and its hidden unit label
 constexpr int editor_grid_size_combo = 1042;
 constexpr int editor_grid_unit_label = 1380;
@@ -1573,6 +1585,9 @@ inline bool editor_main_frame_alive()
 {
     return g_app_main_wnd != nullptr;
 }
+
+// The status bar is ANSI: the code page's multiplication sign
+constexpr char status_times_sign = '\xD7';
 
 // Its pane 0 takes SetWindowText
 inline HWND editor_status_bar()

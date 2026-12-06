@@ -151,6 +151,8 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "CameraInvertY", "", SettingKind::flag, &alpine.camera_invert_y},
         {"Alpine", "GridUnits", "", SettingKind::int_value, &alpine.grid_units},
         {"Alpine", "GridAtGridSize", "", SettingKind::flag, &alpine.grid_at_grid_size},
+        {"Alpine", "DrawBrushStaysActive", "", SettingKind::flag, &alpine.draw_brush_stays_active},
+        {"Alpine", "TopBarTextButtons", "", SettingKind::flag, &alpine.top_bar_text_buttons},
         {"TextureBrowser", "TextureBrowserDisplaySize", "", SettingKind::int_value,
          &alpine.texture_browser_display_size},
         {"TextureBrowser", "TextureBrowserMaximized", "", SettingKind::flag, &alpine.texture_browser_maximized},
@@ -507,6 +509,7 @@ void init_camera_controls(HWND hdlg)
         {IDC_PREFS_GRID_AT_GRID_SIZE,
          "Grid lines at the grid size, thinned out as the view zooms out, in the 2D and 3D views.\n"
          "Off: the original grid. Metric always draws them at the grid size."},
+        {IDC_PREFS_TOP_BAR_TEXT_BUTTONS, "Lighting, Save, Pack and a Play button per mode as text instead of icons"},
     };
     alpine_dlg_add_tooltips(hdlg, tips);
     update_camera_controls(hdlg);
@@ -541,6 +544,8 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         set_check(hdlg, IDC_PREFS_BACKGROUND_THROTTLE, g_editor_settings.background_throttle);
         set_check(hdlg, IDC_PREFS_FORCE_LOD0, g_editor_settings.force_lod0);
         set_check(hdlg, IDC_PREFS_PLACEMENT_FOLLOWS_TREE, g_editor_settings.placement_follows_tree);
+        set_check(hdlg, IDC_PREFS_DRAW_BRUSH_STAYS_ACTIVE, g_editor_settings.draw_brush_stays_active);
+        set_check(hdlg, IDC_PREFS_TOP_BAR_TEXT_BUTTONS, g_editor_settings.top_bar_text_buttons);
         update_hover_color_controls(hdlg);
         init_camera_controls(hdlg);
         init_grid_units_control(hdlg);
@@ -613,6 +618,12 @@ INT_PTR CALLBACK alpine_tab_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case IDC_PREFS_GRID_AT_GRID_SIZE:
         g_editor_settings.grid_at_grid_size = is_checked(hdlg, IDC_PREFS_GRID_AT_GRID_SIZE);
+        break;
+    case IDC_PREFS_DRAW_BRUSH_STAYS_ACTIVE:
+        g_editor_settings.draw_brush_stays_active = is_checked(hdlg, IDC_PREFS_DRAW_BRUSH_STAYS_ACTIVE);
+        break;
+    case IDC_PREFS_TOP_BAR_TEXT_BUTTONS:
+        g_editor_settings.top_bar_text_buttons = is_checked(hdlg, IDC_PREFS_TOP_BAR_TEXT_BUTTONS);
         break;
     default:
         return FALSE;

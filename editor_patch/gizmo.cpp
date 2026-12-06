@@ -19,6 +19,7 @@
 #include "bindings.h"
 #include "dialog_tooltips.h"
 #include "dir_light.h"
+#include "draw_brush.h"
 #include "editor_settings.h"
 #include "gizmo.h"
 #include "graphics/editor_gr.h"
@@ -96,7 +97,6 @@ constexpr int default_scale_step = 2;
 constexpr float deg_per_rad = 57.2957795f;
 // The status bar is ANSI: the code page's degree sign.
 constexpr char degree_sign = '\xB0';
-constexpr char times_sign = '\xD7';
 
 constexpr const char* axis_names[3] = {"X", "Y", "Z"};
 
@@ -376,6 +376,10 @@ struct TopBarState
     HWND tips = nullptr;
     bool synced = false;
     Settings shown;
+    bool draw_brush_shown = false;
+    // Lighting, Save, Pack and Play as text buttons (Preferences), and where the template put the first three's icons
+    bool text_buttons = false;
+    std::array<RECT, 3> icon_rects{};
 };
 TopBarState g_top_bar;
 
@@ -430,11 +434,15 @@ HWND add_top_bar_tips(HWND bar)
         with_key("Textured brush preview", Bind::gizmo_textured_preview,
                  ": brushes changed since the last Build show a textured preview in the 3D view"),
         with_key("Vertex snap", Bind::gizmo_vertex_snap,
-                 ": Move and pivot drags snap to the brush vertex nearest the cursor"),
+                 ": Move and pivot drags and Draw brush points snap to the brush vertex nearest the cursor"),
         with_key(play_mode().name, play_mode().action),
         with_key("Calculate maps and light", Bind::maps_and_light),
         with_key("Save", Bind::save),
         with_key("Create level packfile", Bind::create_packfile),
+        with_key(play_modes[0].name, play_modes[0].action),
+        with_key(play_modes[1].name, play_modes[1].action),
+        with_key(play_modes[2].name, play_modes[2].action),
+        with_key(play_modes[3].name, play_modes[3].action),
     };
     const DialogTooltip tips[] = {
         {ID_GIZMO_SELECT, texts[0].c_str()},
@@ -449,11 +457,26 @@ HWND add_top_bar_tips(HWND bar)
         {ID_CALCULATE_MAPS_AND_LIGHT, texts[10].c_str()},
         {ID_FILE_SAVE, texts[11].c_str()},
         {ID_CREATE_LEVEL_PACKFILE, texts[12].c_str()},
+        {static_cast<int>(play_modes[0].cmd), texts[13].c_str()},
+        {static_cast<int>(play_modes[1].cmd), texts[14].c_str()},
+        {static_cast<int>(play_modes[2].cmd), texts[15].c_str()},
+        {static_cast<int>(play_modes[3].cmd), texts[16].c_str()},
         {ID_GIZMO_TEXLOCK, texts[6].c_str()},
         {ID_GIZMO_TEXPREVIEW, texts[7].c_str()},
         {IDC_GIZMO_SCALE_STEP, "Scale snap step"},
     };
-    return alpine_dlg_add_tooltips(bar, tips);
+    // The tips also cover the controls' places, so only the Play controls shown get one.
+    std::vector<DialogTooltip> shown;
+    for (const DialogTooltip& tip : tips) {
+        const bool play_icon = tip.control_id == ID_PLAY_BUTTON || tip.control_id == ID_PLAY_BUTTON_MENU;
+        const bool play_text = std::any_of(std::begin(play_modes), std::end(play_modes), [&](const PlayMode& mode) {
+            return static_cast<int>(mode.cmd) == tip.control_id;
+        });
+        if (g_top_bar.text_buttons ? !play_icon : !play_text) {
+            shown.push_back(tip);
+        }
+    }
+    return alpine_dlg_add_tooltips(bar, shown);
 }
 
 HWND top_bar_hwnd()
@@ -470,6 +493,7 @@ bool is_icon_button(UINT id)
            std::find(mode_button_ids.begin(), mode_button_ids.end(), id) != mode_button_ids.end();
 }
 
+// Draw Brush stands in for the mode while it is on.
 bool icon_button_on(UINT id)
 {
     if (id == ID_GIZMO_SNAP) return g_settings.snap;
@@ -478,7 +502,8 @@ bool icon_button_on(UINT id)
     if (id == ID_GIZMO_TEXLOCK) return g_settings.texture_lock;
     if (id == ID_GIZMO_TEXPREVIEW) return g_settings.textured_preview;
     const auto it = std::find(mode_button_ids.begin(), mode_button_ids.end(), id);
-    return it != mode_button_ids.end() && static_cast<int>(g_settings.mode) == it - mode_button_ids.begin();
+    return it != mode_button_ids.end() && !draw_brush_active() &&
+           static_cast<int>(g_settings.mode) == it - mode_button_ids.begin();
 }
 
 using GlyphPoints = std::vector<std::array<float, 2>>;
@@ -713,6 +738,45 @@ LRESULT CALLBACK top_bar_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return CallWindowProcA(base, hwnd, msg, wp, lp);
 }
 
+// Text buttons: Lighting, Save and Pack where they stood before the icons, in dialog units; the template places the
+// icons, and the four Play text buttons hidden.
+constexpr std::array<std::pair<UINT, RECT>, 3> text_button_rects{{
+    {ID_CALCULATE_MAPS_AND_LIGHT, {573, 4, 609, 18}},
+    {ID_FILE_SAVE, {612, 4, 638, 18}},
+    {ID_CREATE_LEVEL_PACKFILE, {641, 4, 667, 18}},
+}};
+
+// The same controls and commands either way: Lighting, Save and Pack change between icon and text, and Play's icon
+// and its menu give way to a button per mode.
+void show_text_buttons(HWND bar, bool text)
+{
+    for (std::size_t i = 0; i < text_button_rects.size(); i++) {
+        const HWND button = GetDlgItem(bar, static_cast<int>(text_button_rects[i].first));
+        if (!button) continue;
+        RECT r = g_top_bar.icon_rects[i];
+        if (text) {
+            r = text_button_rects[i].second;
+            MapDialogRect(bar, &r);
+        }
+        SendMessageA(button, BM_SETSTYLE, text ? BS_PUSHBUTTON : BS_OWNERDRAW, TRUE);
+        SetWindowPos(button, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    for (UINT id : {ID_PLAY_BUTTON, ID_PLAY_BUTTON_MENU}) {
+        ShowWindow(GetDlgItem(bar, static_cast<int>(id)), text ? SW_HIDE : SW_SHOW);
+    }
+    for (const PlayMode& mode : play_modes) {
+        ShowWindow(GetDlgItem(bar, static_cast<int>(mode.cmd)), text ? SW_SHOW : SW_HIDE);
+    }
+    InvalidateRect(bar, nullptr, TRUE);
+    g_top_bar.text_buttons = text;
+    // The tips hold the controls' places from when they were added.
+    if (g_top_bar.tips) {
+        DestroyWindow(g_top_bar.tips);
+    }
+    g_top_bar.tips = add_top_bar_tips(bar);
+}
+
 void sync_top_bar()
 {
     const HWND bar = top_bar_hwnd();
@@ -734,12 +798,23 @@ void sync_top_bar()
         InvalidateRect(GetDlgItem(bar, ID_CALCULATE_MAPS_AND_LIGHT), nullptr, FALSE);
         InvalidateRect(GetDlgItem(bar, ID_FILE_SAVE), nullptr, FALSE);
         InvalidateRect(GetDlgItem(bar, ID_CREATE_LEVEL_PACKFILE), nullptr, FALSE);
+        for (std::size_t i = 0; i < text_button_rects.size(); i++) {
+            const HWND button = GetDlgItem(bar, static_cast<int>(text_button_rects[i].first));
+            RECT& r = g_top_bar.icon_rects[i];
+            if (button && GetWindowRect(button, &r)) {
+                MapWindowPoints(nullptr, bar, reinterpret_cast<POINT*>(&r), 2);
+            }
+        }
+    }
+    // Follows the setting once the modal Preferences closes, Cancel included
+    if (g_top_bar.text_buttons != g_editor_settings.top_bar_text_buttons) {
+        show_text_buttons(bar, g_editor_settings.top_bar_text_buttons);
     }
     const Settings& shown = g_top_bar.shown;
     if (g_top_bar.synced && shown.mode == g_settings.mode && shown.snap == g_settings.snap &&
         shown.scale_step == g_settings.scale_step && shown.texture_lock == g_settings.texture_lock &&
         shown.textured_preview == g_settings.textured_preview && shown.pivot == g_settings.pivot &&
-        shown.vertex_snap == g_settings.vertex_snap) {
+        shown.vertex_snap == g_settings.vertex_snap && g_top_bar.draw_brush_shown == draw_brush_active()) {
         return;
     }
     for (UINT id : mode_button_ids) {
@@ -752,6 +827,7 @@ void sync_top_bar()
     InvalidateRect(GetDlgItem(bar, ID_GIZMO_TEXPREVIEW), nullptr, FALSE);
     SendDlgItemMessageA(bar, IDC_GIZMO_SCALE_STEP, CB_SETCURSEL, g_settings.scale_step, 0);
     g_top_bar.shown = g_settings;
+    g_top_bar.draw_brush_shown = draw_brush_active();
     g_top_bar.synced = true;
 }
 
@@ -1381,7 +1457,7 @@ bool scale_placement(const Targets& t, Placement& p)
 bool gizmo_shown(const CDedLevel& level, Targets& targets, Placement& placement)
 {
     const Mode mode = g_settings.mode;
-    if (mode == Mode::select || terrain_paint_panel_open() || brush_clip_dialog) return false;
+    if (mode == Mode::select || draw_brush_active() || terrain_paint_panel_open() || brush_clip_dialog) return false;
     if (!mode_has_objects(level.edit_mode) && !mode_has_brushes(level.edit_mode)) return false;
     targets = collect_targets(level, mode_cap(mode));
     if (targets.empty()) return false;
@@ -2173,7 +2249,24 @@ Vector3 snap_delta(const Drag& d, const Vector3& delta, float grid)
     return p - d.snap_origin;
 }
 
-// The world vertices of the pickable (not hidden) brushes the drag leaves in place.
+// The world vertices of the pickable (not hidden) brushes, but `skip`'s.
+std::vector<Vector3> snap_vertices(const CDedLevel& level, std::vector<const BrushNode*> skip)
+{
+    std::vector<Vector3> out;
+    std::sort(skip.begin(), skip.end());
+    level.for_each_brush([&](const BrushNode& brush) {
+        const auto* solid = static_cast<const GSolid*>(brush.geometry);
+        if (!solid || !brush.pickable() || std::binary_search(skip.begin(), skip.end(), &brush)) return;
+        for (int i = 0; i < solid->vertices.size; i++) {
+            if (const GVertex* v = solid->vertices.data_ptr[i]) {
+                out.push_back(brush.to_world(v->pos));
+            }
+        }
+    });
+    return out;
+}
+
+// The vertices the drag leaves in place.
 void gather_snap_vertices(Drag& d)
 {
     d.snap_vertices_ready = true;
@@ -2181,26 +2274,16 @@ void gather_snap_vertices(Drag& d)
     for (const BrushStart& b : d.brushes) {
         moved.push_back(b.brush);
     }
-    std::sort(moved.begin(), moved.end());
-    d.level->for_each_brush([&](const BrushNode& brush) {
-        const auto* solid = static_cast<const GSolid*>(brush.geometry);
-        if (!solid || !brush.pickable() || std::binary_search(moved.begin(), moved.end(), &brush)) return;
-        for (int i = 0; i < solid->vertices.size; i++) {
-            if (const GVertex* v = solid->vertices.data_ptr[i]) {
-                d.snap_vertices.push_back(brush.to_world(v->pos));
-            }
-        }
-    });
+    d.snap_vertices = snap_vertices(*d.level, std::move(moved));
 }
 
-// The move that puts the handle origin (the press pivot) on a snap vertex in the view last set up (the drag's): of the
-// on-screen ones within vertex_snap_px of the cursor and vertex_snap_tie_px of the nearest to it, the nearest to the
-// camera, then the nearest to the cursor. Along the handle's axes, and a view handle in an orthographic view leaves
-// depth alone. False with none within vertex_snap_px.
-bool vertex_snap_delta(const Drag& d, Pt cursor, Vector3& delta)
+// The vertex a snap at `cursor` lands on in the view last set up: of the on-screen ones within vertex_snap_px of the
+// cursor and vertex_snap_tie_px of the nearest to it, the nearest to the camera, then the nearest to the cursor. Null
+// with none within vertex_snap_px.
+const Vector3* snap_vertex(std::span<const Vector3> vertices, Pt cursor)
 {
     ViewProj vp;
-    if (!current_view_proj(vp)) return false;
+    if (!current_view_proj(vp)) return nullptr;
     const float w = gr_half_width * 2.0f, h = gr_half_height * 2.0f;
     // The squared pixel distance from the cursor of an on-screen vertex
     const auto cursor_sq = [&](const Vector3& p, float& sq) {
@@ -2215,20 +2298,20 @@ bool vertex_snap_delta(const Drag& d, Pt cursor, Vector3& delta)
     };
     float nearest_sq = vertex_snap_px * vertex_snap_px;
     bool any = false;
-    for (const Vector3& p : d.snap_vertices) {
+    for (const Vector3& p : vertices) {
         float sq = 0.0f;
         if (cursor_sq(p, sq) && sq <= nearest_sq) {
             nearest_sq = sq;
             any = true;
         }
     }
-    if (!any) return false;
+    if (!any) return nullptr;
     const float window = std::min(std::sqrt(nearest_sq) + vertex_snap_tie_px, vertex_snap_px);
     const float window_sq = window * window;
     const Vector3* best = nullptr;
     float best_sq = 0.0f;
     float best_depth = 0.0f;
-    for (const Vector3& p : d.snap_vertices) {
+    for (const Vector3& p : vertices) {
         float sq = 0.0f;
         if (!cursor_sq(p, sq) || sq > window_sq) continue;
         // Along the view direction, which orders depth in either projection
@@ -2239,6 +2322,14 @@ bool vertex_snap_delta(const Drag& d, Pt cursor, Vector3& delta)
             best_depth = depth;
         }
     }
+    return best;
+}
+
+// The move that puts the handle origin (the press pivot) on the snap vertex in the view last set up (the drag's).
+// Along the handle's axes, and a view handle in an orthographic view leaves depth alone.
+bool vertex_snap_delta(const Drag& d, Pt cursor, Vector3& delta)
+{
+    const Vector3* best = snap_vertex(d.snap_vertices, cursor);
     if (!best) return false;
     const Vector3 to = *best - d.pivot;
     Vector3 out;
@@ -2505,11 +2596,11 @@ void show_status(const Drag& d, bool snap, float step, bool on_vertex)
     else if (d.mode == Mode::scale) {
         text += "Scale";
         if (d.handle.kind == HandleKind::view) {
-            text += std::format(" {}{:.2f}", times_sign, d.factors[0]);
+            text += std::format(" {}{:.2f}", status_times_sign, d.factors[0]);
         }
         else {
             for (int i : handle_axes(d)) {
-                text += std::format(" {} {}{:.2f}", axis_names[i], times_sign, d.factors[i]);
+                text += std::format(" {} {}{:.2f}", axis_names[i], status_times_sign, d.factors[i]);
             }
         }
         if (snap) {
@@ -3276,9 +3367,16 @@ void refresh_gizmo()
     editor_views_mark_repaint_all();
 }
 
+// Picking a mode ends Draw Brush, even the mode it stood in for.
 void set_mode(Mode mode)
 {
-    if (g_drag.active || mode == g_settings.mode) return;
+    if (g_drag.active) return;
+    if (draw_brush_active()) {
+        draw_brush_turn_off();
+    }
+    else if (mode == g_settings.mode) {
+        return;
+    }
     g_settings.mode = mode;
     sync_top_bar();
     refresh_gizmo();
@@ -3518,6 +3616,9 @@ void run_hotkey(int index)
     else if (index == mode_count + 3) {
         toggle_vertex_snap();
     }
+    else if (index == mode_count + 4) {
+        draw_brush_request_toggle();
+    }
 }
 
 // The frame-wide keys (bindings.cpp), gizmo hotkeys among them, run in this GetMessage hook.
@@ -3548,10 +3649,13 @@ bool take_drag_cancel_key(const MSG& msg)
         if (down && (msg.lParam & (1 << 30))) return true;
         g_cancel_key = 0;
     }
-    if (!down || !(g_drag.active || mover_path_dragging()) || !undo_redo_accelerator(msg)) return false;
+    // A box being drawn holds no capture: the keys go to a focused field.
+    const bool drawing = draw_brush_drawing() && bindings_focus_on_views();
+    if (!down || !(g_drag.active || mover_path_dragging() || drawing) || !undo_redo_accelerator(msg)) return false;
     g_cancel_key = msg.wParam;
     gizmo_cancel_drag();
     mover_path_cancel_drag();
+    draw_brush_cancel();
     return true;
 }
 
@@ -3613,6 +3717,12 @@ CallHook<void()> view_paint_flip_hook{
             report("render", e);
         }
         try {
+            draw_brush_render_view();
+        }
+        catch (const std::exception& e) {
+            xlog::error("[DrawBrush] render: {}", e.what());
+        }
+        try {
             texture_mode_render_view();
         }
         catch (const std::exception& e) {
@@ -3630,7 +3740,9 @@ CallHook<int()> view_input_key_hook{
     0x0047BD5C,
     []() {
         const int key = view_input_key_hook.call_target();
-        return g_drag.active || mover_path_dragging() || modern_camera_active() ? 0 : bindings_view_key(key);
+        return g_drag.active || mover_path_dragging() || draw_brush_drawing() || modern_camera_active()
+                   ? 0
+                   : bindings_view_key(key);
     },
 };
 
@@ -3694,6 +3806,11 @@ bool gizmo_selection_bounds(Vector3& lo, Vector3& hi)
 void gizmo_run_hotkey(int index)
 {
     run_hotkey(index);
+}
+
+void gizmo_select_tool()
+{
+    set_mode(Mode::select);
 }
 
 void gizmo_bindings_changed()
@@ -3796,6 +3913,36 @@ bool gizmo_view_mbutton_down(EditorViewport* /*view*/)
 bool gizmo_snapping()
 {
     return snapping();
+}
+
+bool gizmo_vertex_snap()
+{
+    return g_settings.vertex_snap;
+}
+
+std::vector<Vector3> gizmo_snap_vertices(const CDedLevel& level)
+{
+    return snap_vertices(level, {});
+}
+
+const Vector3* gizmo_snap_vertex(std::span<const Vector3> vertices, float x, float y)
+{
+    return snap_vertex(vertices, {x, y});
+}
+
+bool gizmo_ray_plane(const EditorRay& ray, const Vector3& p, const Vector3& n, bool perspective, Vector3& hit)
+{
+    return ray_plane(ray, p, n, perspective, hit);
+}
+
+bool gizmo_closest_on_axis(const Vector3& p, const Vector3& axis, const EditorRay& ray, bool perspective, float& s)
+{
+    return closest_on_axis(p, axis, ray, perspective, s);
+}
+
+void gizmo_refresh_solid(GSolid& solid)
+{
+    refresh_solid(solid);
 }
 
 void gizmo_commit_keyframe_path(CDedLevel& level, DedObject& keyframe, const mover_path::KeyframeData& before,

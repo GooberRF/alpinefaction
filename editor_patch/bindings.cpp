@@ -19,6 +19,7 @@
 #include <patch_common/Traits.h>
 #include <xlog/xlog.h>
 #include "bindings.h"
+#include "draw_brush.h"
 #include "gizmo.h"
 #include "level.h"
 #include "mfc_types.h"
@@ -374,6 +375,7 @@ static const Action actions[] = {
      ID_GIZMO_TEXPREVIEW, {sc(DIK_7)}, ext(Bind::gizmo_textured_preview)},
     {"gizmo.vertex_snap", "Toggle vertex snap", Cat::gizmo, Mech::gizmo, m_all, 7, 0, {sc(DIK_8)},
      ext(Bind::gizmo_vertex_snap)},
+    {"gizmo.draw_brush", "Toggle draw brush", Cat::gizmo, Mech::gizmo, m_all, 8, 0, {}, ext(Bind::draw_brush)},
     {"gizmo.pivot_hold", "Move pivot (hold)", Cat::gizmo, Mech::pivot_hold, m_brush | m_object | m_group, 0, 0,
      {vk('V')}, ext(Bind::pivot_hold)},
 
@@ -968,6 +970,7 @@ static void apply_now()
     }
     gizmo_bindings_changed();
     texture_mode_bindings_changed();
+    draw_brush_bindings_changed();
 }
 
 static void bindings_changed()

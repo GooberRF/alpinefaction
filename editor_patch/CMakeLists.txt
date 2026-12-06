@@ -14,6 +14,8 @@ set(SRCS
     command_line.h
     dialog_tooltips.cpp
     dialog_tooltips.h
+    draw_brush.cpp
+    draw_brush.h
     editor_settings.cpp
     editor_settings.h
     event.cpp

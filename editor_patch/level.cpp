@@ -53,6 +53,7 @@
 #include "face_list_cache.h"
 #include "memory_guard.h"
 #include "mover_path.h"
+#include "draw_brush.h"
 #include "gizmo.h"
 #include "modern_camera.h"
 
@@ -256,6 +257,7 @@ void __fastcall CDedLevel_DeleteContents_hooked(CDedLevel* level, void* edx_unus
     brush_preview_level_reset();
     mover_path_level_reset();
     gizmo_level_reset();
+    draw_brush_level_reset();
     modern_camera_level_reset();
     // Also runs as the document closes at exit, when the views may be gone, so nothing is repainted.
     alpine_lm_reset_level_state();
@@ -764,6 +766,28 @@ bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, Leve
         }
     }
     return true;
+}
+
+bool level_ray_hit_shown(CDedLevel& level, const Vector3& o, const Vector3& d, float reach, float& distance,
+                         GFace*& face)
+{
+    constexpr int max_hidden_faces = 8;
+    constexpr float past_hidden_face = 1e-3f;
+    float start = 0.0f;
+    for (int i = 0; i <= max_hidden_faces && start < reach; i++) {
+        const float left = reach - start;
+        LevelRayHit hit;
+        if (!level_ray_hit(level, o + d * start, d * left, hit)) return false;
+        const float t = start + hit.t * left;
+        if (!std::isfinite(t) || t < start) return false;
+        if (hit.face) {
+            distance = t;
+            face = hit.face;
+            return true;
+        }
+        start = t + past_hidden_face;
+    }
+    return false;
 }
 
 // Split any rooms that contain faces from multiple isolated brushes (geoable or

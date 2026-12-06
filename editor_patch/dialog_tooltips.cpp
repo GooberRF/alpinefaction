@@ -2,12 +2,36 @@
 #include <commctrl.h>
 #include "dialog_tooltips.h"
 
+// A popup is owned by the top-level window, so a child dialog's tooltip would outlive it: it goes with the dialog.
+static LRESULT CALLBACK tooltip_dialog_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR subclass_id,
+                                            DWORD_PTR tooltip)
+{
+    if (msg == WM_NCDESTROY) {
+        RemoveWindowSubclass(hwnd, tooltip_dialog_proc, subclass_id);
+        DestroyWindow(reinterpret_cast<HWND>(tooltip));
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
+// A tooltip destroyed first (by its caller, or with its owner) lets go of its dialog.
+static LRESULT CALLBACK tooltip_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR subclass_id, DWORD_PTR hdlg)
+{
+    if (msg == WM_NCDESTROY) {
+        RemoveWindowSubclass(reinterpret_cast<HWND>(hdlg), tooltip_dialog_proc, reinterpret_cast<UINT_PTR>(hwnd));
+        RemoveWindowSubclass(hwnd, tooltip_proc, subclass_id);
+    }
+    return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
 HWND alpine_dlg_add_tooltips(HWND hdlg, std::span<const DialogTooltip> tips)
 {
     HWND tooltip =
         CreateWindowExA(WS_EX_TOPMOST, TOOLTIPS_CLASSA, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT,
                         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hdlg, nullptr, nullptr, nullptr);
     if (!tooltip) return nullptr;
+    SetWindowSubclass(hdlg, tooltip_dialog_proc, reinterpret_cast<UINT_PTR>(tooltip),
+                      reinterpret_cast<DWORD_PTR>(tooltip));
+    SetWindowSubclass(tooltip, tooltip_proc, 1, reinterpret_cast<DWORD_PTR>(hdlg));
 
     RECT wrap{0, 0, 180, 0};
     MapDialogRect(hdlg, &wrap);

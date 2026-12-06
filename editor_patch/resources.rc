@@ -39,12 +39,18 @@ FONT 8, "MS Sans Serif"
     CONTROL     "", ID_GIZMO_TEXPREVIEW, "Button", BS_OWNERDRAW | WS_TABSTOP, 525, 4, 14, 14
     CONTROL     "", ID_GIZMO_VERTEX_SNAP, "Button", BS_OWNERDRAW | WS_TABSTOP, 539, 4, 14, 14
     CONTROL     "", ID_GIZMO_PIVOT, "Button", BS_OWNERDRAW | WS_TABSTOP, 556, 4, 14, 14
-    CONTROL     "", ID_CALCULATE_MAPS_AND_LIGHT, "Button", BS_OWNERDRAW | WS_TABSTOP, 573, 4, 14, 14
-    CONTROL     "", ID_FILE_SAVE, "Button", BS_OWNERDRAW | WS_TABSTOP, 587, 4, 14, 14
-    CONTROL     "", ID_CREATE_LEVEL_PACKFILE, "Button", BS_OWNERDRAW | WS_TABSTOP, 601, 4, 14, 14
+    // Icons; plain buttons showing this text with Preferences' text buttons (gizmo.cpp)
+    CONTROL     "Lighting", ID_CALCULATE_MAPS_AND_LIGHT, "Button", BS_OWNERDRAW | WS_TABSTOP, 573, 4, 14, 14
+    CONTROL     "Save", ID_FILE_SAVE, "Button", BS_OWNERDRAW | WS_TABSTOP, 587, 4, 14, 14
+    CONTROL     "Pack", ID_CREATE_LEVEL_PACKFILE, "Button", BS_OWNERDRAW | WS_TABSTOP, 601, 4, 14, 14
     // Play: the icon shows the mode (gizmo.cpp), the arrow picks it
     CONTROL     "", ID_PLAY_BUTTON, "Button", BS_OWNERDRAW | WS_TABSTOP, 618, 4, 14, 14
     CONTROL     "", ID_PLAY_BUTTON_MENU, "Button", BS_OWNERDRAW | WS_TABSTOP, 632, 4, 7, 14
+    // With the text buttons, in Play's place: one per mode, as before the icons
+    CONTROL     "Play", ID_PLAY_LEVEL, "Button", BS_PUSHBUTTON | WS_TABSTOP | NOT WS_VISIBLE, 670, 4, 24, 14
+    CONTROL     "Play (camera)", ID_PLAY_LEVEL_FROM_CAMERA, "Button", BS_PUSHBUTTON | WS_TABSTOP | NOT WS_VISIBLE, 697, 4, 49, 14
+    CONTROL     "Play in multi", ID_PLAY_MULTI, "Button", BS_PUSHBUTTON | WS_TABSTOP | NOT WS_VISIBLE, 749, 4, 47, 14
+    CONTROL     "Play in multi (camera)", ID_PLAY_MULTI_CAMERA, "Button", BS_PUSHBUTTON | WS_TABSTOP | NOT WS_VISIBLE, 799, 4, 74, 14
 }
 
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
@@ -745,9 +751,11 @@ EXSTYLE WS_EX_CLIENTEDGE | WS_EX_CONTROLPARENT
 FONT 8, "MS Sans Serif"
 {
     LTEXT           "Shape:", -1, 10, 16, 24, 8
-    COMBOBOX        1313, 35, 14, 84, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        1313, 35, 14, 56, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT           "Type:", -1, 13, 33, 19, 8
-    COMBOBOX        1314, 35, 32, 84, 72, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        1314, 35, 32, 56, 72, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    // Draw Brush, a toggle that shows the tool on (draw_brush.cpp)
+    CONTROL         "Draw", IDC_BRUSH_DRAW, "Button", BS_CHECKBOX | BS_PUSHLIKE | WS_TABSTOP, 94, 13, 26, 32
     CONTROL         "", 1322, "Static", SS_LEFT | WS_CHILD | WS_VISIBLE | WS_GROUP, 8, 50, 114, 56, WS_EX_CLIENTEDGE
     PUSHBUTTON      "Create Brush", 1305, 21, 117, 82, 14
     GROUPBOX        "Brush Properties", -1, 4, 4, 121, 107
@@ -2272,6 +2280,8 @@ FONT 8, "MS Sans Serif"
     LTEXT           "Grid units:", -1, 11, 172, 112, 8
     COMBOBOX        IDC_PREFS_GRID_UNITS, 124, 170, 98, 48, WS_TABSTOP | CBS_DROPDOWNLIST
     AUTOCHECKBOX    "Draw grid at grid size", IDC_PREFS_GRID_AT_GRID_SIZE, 21, 188, 200, 10
+    AUTOCHECKBOX    "Keep draw brush active after drawing", IDC_PREFS_DRAW_BRUSH_STAYS_ACTIVE, 11, 204, 218, 10
+    AUTOCHECKBOX    "Text buttons on the top bar", IDC_PREFS_TOP_BAR_TEXT_BUTTONS, 11, 216, 218, 10
 }
 
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT

@@ -1098,6 +1098,9 @@ static_assert(offsetof(EditorViewport, zoom) == 0x80);
 static_assert(offsetof(EditorViewport, show_grid) == 0x84);
 
 constexpr int editor_view_type_perspective = 0;
+// The stock view-type menu's label in a view's corner (0x0047D303), which a right press there opens
+constexpr int editor_view_label_width = 80;
+constexpr int editor_view_label_height = 12;
 
 // RED's key system, fed by the views' key messages (0x004B5C70): `sc` is the message's scancode (0x80 set for an
 // extended key), `age_ms` how long ago the message was posted.

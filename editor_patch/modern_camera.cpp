@@ -87,9 +87,6 @@ static constexpr float max_units_per_px = 1e4f;
 // Framing: the selection's radius is at least this, and the view gets this much room around it.
 static constexpr float min_frame_radius = 2.0f;
 static constexpr float frame_margin = 1.2f;
-// The stock view-type menu's label in a view's corner (0x0047D303)
-static constexpr int view_label_width = 80;
-static constexpr int view_label_height = 12;
 
 static bool modern_scheme()
 {
@@ -146,26 +143,11 @@ static float look_radians_per_px()
 
 // ─── Picking ────────────────────────────────────────────────────────────────
 
-// How far along the ray the built level geometry is hit. The cast goes on past the faces of hidden brushes, a few of
-// them at most.
+// How far along the ray the built level geometry is hit, past the faces of hidden brushes.
 static bool level_hit_distance(CDedLevel& level, const EditorRay& ray, float& distance)
 {
-    constexpr int max_hidden_faces = 8;
-    constexpr float past_hidden_face = 1e-3f;
-    float start = 0.0f;
-    for (int i = 0; i <= max_hidden_faces && start < hit_reach; i++) {
-        const float reach = hit_reach - start;
-        LevelRayHit hit;
-        if (!level_ray_hit(level, ray.o + ray.d * start, ray.d * reach, hit)) return false;
-        const float t = start + hit.t * reach;
-        if (!std::isfinite(t) || t < start) return false;
-        if (hit.face) {
-            distance = t;
-            return true;
-        }
-        start = t + past_hidden_face;
-    }
-    return false;
+    GFace* face = nullptr;
+    return level_ray_hit_shown(level, ray.o, ray.d, hit_reach, distance, face);
 }
 
 // The selected faces' corners (Face and Texture modes) or vertices (Vertex mode), else the selected brushes and
@@ -496,7 +478,7 @@ static Nav drag_of(ViewButton button, const EditorViewport& view, UINT flags, in
             // Shift + right stays stock's mouse look or pan, Ctrl + right its move-the-camera-here; the label keeps
             // the view-type menu.
             if ((flags & (MK_SHIFT | MK_CONTROL | MK_LBUTTON | MK_MBUTTON)) || alt) return Nav::none;
-            if (x < view_label_width && y < view_label_height) return Nav::none;
+            if (x < editor_view_label_width && y < editor_view_label_height) return Nav::none;
             return is_3d(view) ? Nav::fly : Nav::pan;
         case ViewButton::middle:
             // Shift + middle stays stock's roll, Ctrl + middle its place-object.

@@ -32,6 +32,10 @@ struct EditorSettings
     int grid_units = 0;
     // Classic: the 2D and 3D grid lines at the grid size rather than stock's; Metric always draws them so
     bool grid_at_grid_size = true;
+    // Draw Brush stays on after a box is made, rather than going back to Select
+    bool draw_brush_stays_active = false;
+    // The top bar's Lighting, Save, Pack and Play as text buttons, as before its icons
+    bool top_bar_text_buttons = false;
     // Level > Repair holes when building
     bool repair_build_holes = true;
     // Level > Rebuild with out-of-level areas

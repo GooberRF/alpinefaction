@@ -1320,21 +1320,6 @@ static UndoEntry* fuse_linked_snapshot(UndoEntry* entry)
     return reinterpret_cast<UndoEntry*>(undo_link_value(*entry, 0, fuse_undo_link_magic));
 }
 
-// The boolean hands every face taken from the second solid to this texturer. Mode 4 stamps the
-// level's geomod textures with world-projected UVs; mode 1 leaves the face as it was. The geometry
-// build switches to mode 1 around its own booleans (0x00439C00), Fuse and Carve never did.
-static auto& boolean_face_texture_mode = addr_as_ref<int>(0x0057CACC);
-
-struct BooleanFaceTexturesKept
-{
-    int saved_mode = boolean_face_texture_mode;
-
-    BooleanFaceTexturesKept() { boolean_face_texture_mode = 1; }
-    ~BooleanFaceTexturesKept() { boolean_face_texture_mode = saved_mode; }
-    BooleanFaceTexturesKept(const BooleanFaceTexturesKept&) = delete;
-    BooleanFaceTexturesKept& operator=(const BooleanFaceTexturesKept&) = delete;
-};
-
 void __fastcall brush_fuse_hooked(CDedLevel* level, void* edx_unused);
 FunHook<decltype(brush_fuse_hooked)> brush_fuse_hook{0x0043B770, brush_fuse_hooked};
 void __fastcall brush_fuse_hooked(CDedLevel* level, void* edx_unused)
