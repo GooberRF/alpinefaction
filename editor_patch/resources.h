@@ -3,7 +3,16 @@
 #define IDD_MAIN_FRAME_TOP_BAR 136
 #define IDD_TRIGGER_PROPERTIES 148
 #define IDD_LEVEL_PROPERTIES 135
+#define IDD_LIGHT_PROPERTIES 152
 #define IDD_UV_UNWRAP 233
+
+// Light Properties stock control IDs
+#define IDC_LIGHT_FADE 1475
+#define IDC_LIGHT_ON_TIME 1090
+#define IDC_LIGHT_ON_TIME_VARIANCE 1091
+#define IDC_LIGHT_OFF_INTENSITY 1094
+#define IDC_LIGHT_OFF_TIME 1095
+#define IDC_LIGHT_OFF_TIME_VARIANCE 1096
 
 #define IDR_MAIN_FRAME 128
 
@@ -140,6 +149,8 @@
 // The top bar's Play button and its mode dropdown
 #define ID_PLAY_BUTTON             0x9022
 #define ID_PLAY_BUTTON_MENU        0x9023
+#define ID_SELECT_ALL              0x9024
+#define ID_SELECT_NONE             0x9025
 
 #define ID_CREATE_LEVEL_PACKFILE    0x8083
 // Stock File > Play Level and Play Level from Camera

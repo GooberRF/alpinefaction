@@ -1157,7 +1157,8 @@ struct CCmdUI
 // into `value` only on EN_KILLFOCUS (0x0044B060, message map 0x005569A8), clearing `valid` when it does not parse.
 struct DedFloatSpinner
 {
-    char _pad_00[0xAC];
+    CWnd wnd;           // CDialog base (template 209, ctor 0x0044AD00)
+    char _pad_3C[0xAC - 0x3C];
     CWnd edit;          // +0xAC
     bool modified;      // +0xE8
     bool valid;         // +0xE9 (FUN_0044AE00)
@@ -1174,6 +1175,16 @@ struct DedFloatSpinner
     void set(float v)
     {
         AddrCaller{0x0044B180}.this_call(this, v);
+    }
+
+    // RED has no enable routine for it; disabling the children too makes it look disabled
+    void enable(bool on)
+    {
+        HWND hwnd = wnd._d.m_hWnd;
+        EnableWindow(hwnd, on);
+        for (HWND child = GetWindow(hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+            EnableWindow(child, on);
+        }
     }
 };
 static_assert(offsetof(DedFloatSpinner, edit) == 0xAC);
@@ -1212,6 +1223,36 @@ struct CLevelDialog : CDialog
 };
 static_assert(offsetof(CLevelDialog, fog_near_spinner) == 0x264);
 static_assert(offsetof(CLevelDialog, fog_far_spinner) == 0x268);
+
+// Light Properties (ctor FUN_004684e0, template 152; OnInitDialog 0x00468C30)
+struct CLightDialog : CDialog
+{
+    char _pad_5C[0x390 - 0x5C];
+    int initial_state;                          // +0x390, combo 1082's selection (0x00469440)
+    char _pad_394[0x3B8 - 0x394];
+    DedFloatSpinner* on_intensity_spinner;      // +0x3B8
+    DedFloatSpinner* on_time_spinner;           // +0x3BC
+    DedFloatSpinner* on_time_variance_spinner;  // +0x3C0
+    DedFloatSpinner* off_intensity_spinner;     // +0x3C4
+    DedFloatSpinner* off_time_spinner;          // +0x3C8
+    DedFloatSpinner* off_time_variance_spinner; // +0x3CC
+
+    CWnd* get_dlg_item(int id)
+    {
+        return AddrCaller{0x00532FEC}.this_call<CWnd*>(this, id);
+    }
+
+    // FUN_00483ba0 on CWnd::GetDlgItem(id): destroys that placeholder and creates spinner in its place, after
+    // insert_after in the tab order; returns spinner
+    void* replace_placeholder(int id, DedFloatSpinner* spinner, void* insert_after)
+    {
+        return AddrCaller{0x00483BA0}.c_call<void*>(this, get_dlg_item(id), spinner, insert_after);
+    }
+};
+static_assert(offsetof(CLightDialog, initial_state) == 0x390);
+static_assert(offsetof(CLightDialog, on_intensity_spinner) == 0x3B8);
+static_assert(offsetof(CLightDialog, on_time_spinner) == 0x3BC);
+static_assert(offsetof(CLightDialog, off_time_variance_spinner) == 0x3CC);
 
 // Entity Properties (0x00403510 runs it modally; OnInitDialog 0x0045D870 looks up the class)
 struct CEntityDialog : CDialog

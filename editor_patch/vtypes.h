@@ -1357,6 +1357,32 @@ static auto& light_create_point =
     addr_as_ref<int __cdecl(const Vector3* pos, float radius, float intensity, float r, float g, float b,
                             int is_dynamic, int shadow_condition, int atten_algo)>(0x00487AE0);
 static auto& light_free = addr_as_ref<void __cdecl(int light_handle, int unk)>(0x00487D40);
+// Sets the scene light's color to intensity times r, g, b.
+static auto& light_set_color =
+    addr_as_ref<void __cdecl(int light_handle, float intensity, float r, float g, float b)>(0x00487FE0);
+
+// A DedLight's level light (DedLight +0xD8), partial; the game's rf::LevelLight.
+struct GameLevelLight
+{
+    char _pad_00[0x3C];
+    int state; // +0x3C  0..4; 3 Off Alternating and 4 On Alternating cycle on idle (FUN_0047f420)
+    char _pad_40[0x44 - 0x40];
+    float hue_r; // +0x44
+    float hue_g; // +0x48
+    float hue_b; // +0x4C
+    char _pad_50[0x6C - 0x50];
+    float on_intensity; // +0x6C
+    char _pad_70[0x86 - 0x70];
+    bool dynamic; // +0x86
+    char _pad_87[0x94 - 0x87];
+    int gr_light_handle; // +0x94
+};
+static_assert(sizeof(GameLevelLight) == 0x98);
+static_assert(offsetof(GameLevelLight, state) == 0x3C);
+static_assert(offsetof(GameLevelLight, hue_r) == 0x44);
+static_assert(offsetof(GameLevelLight, on_intensity) == 0x6C);
+static_assert(offsetof(GameLevelLight, dynamic) == 0x86);
+static_assert(offsetof(GameLevelLight, gr_light_handle) == 0x94);
 // Stock per-lumel accumulator: adds every scene light's contribution to the already seeded r/g/b.
 static auto& light_accum_at_texel =
     addr_as_ref<void __cdecl(float* r, float* g, float* b, const Vector3* pos, const Vector3* normal,
