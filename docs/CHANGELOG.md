@@ -21,6 +21,7 @@ Version 1.6.0 (TBD): Not yet released
 - Keep a level editor view's `Show Grid` on when it switches to `Free Look`
 - Add a `Draw` button to the level editor's Brush panel to draw new brushes in the views (`Keep draw brush active after drawing` on the `Alpine` page of the level editor `Preferences` window keeps it on)
 - Add a `Text buttons on the top bar` option to the `Alpine` page of the level editor `Preferences` window to show `Lighting`, `Save`, `Pack` and the play buttons as text
+- Add `Stairs`, `Arch` and `Pyramid` brush shapes to the level editor
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -36,6 +37,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix picking a size from the level editor's `Grid` list in Texture mode changing the world grid instead of the texture grid
 - Fix `[` and `]` also changing the level editor's grid size while Terrain Tools is open
 - Fix the level editor leaking a hidden window each time Texture mode was entered
+- Fix Esc in a level editor Brush panel field disabling the panel
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

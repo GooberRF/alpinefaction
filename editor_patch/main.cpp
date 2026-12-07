@@ -67,6 +67,7 @@
 #include "texture_lock.h"
 #include "texture_mode.h"
 #include "brush_preview.h"
+#include "brush_primitives.h"
 #include "mesh_browser.h"
 #include "placement_panel.h"
 #include "mover_path.h"
@@ -857,6 +858,23 @@ void __fastcall brush_mode_handle_selection_new(void* self)
     }
 }
 FunHook<brush_mode_handle_selection_type> brush_mode_handle_selection_hook{0x0043F430, brush_mode_handle_selection_new};
+
+// Esc in a field of the Brush panel or of a shape's settings under it reaches their OnCancel through IsDialogMessage:
+// CDialog's (0x0052F72B), whose EndDialog hides the modeless dialog until the next mode switch. Esc gives the keyboard
+// back to the views instead.
+static void __fastcall brush_panel_cancel(void*)
+{
+    if (EditorViewport* view = get_active_viewport()) {
+        SetFocus(editor_view_hwnd(view));
+    }
+}
+
+// The OnCancel slot (+0xC8) of the vtables of the panel (0x00554B18) and of the settings of Box and Wedge
+// (0x00554878), Cylinder and Cone (0x00554C10), Face (0x00554D00), Mesh (0x00555258) and Sphere (0x00555558), each
+// set only by its constructor, all called by the panel's (0x0043E3C0)
+static constexpr unsigned brush_panel_cancel_slots[] = {
+    0x00554BE0, 0x00554940, 0x00554CD8, 0x00554DC8, 0x00555320, 0x00555620,
+};
 
 // Texture mode's Select Faces button: one log line per brush it adds faces on
 using select_faces_by_texture_type = void __fastcall(void* self);
@@ -2548,6 +2566,9 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     // Optimize object selection logging
     log_append_wnd_set_text_hook.install();
     brush_mode_handle_selection_hook.install();
+    for (const unsigned slot : brush_panel_cancel_slots) {
+        write_mem_ptr(slot, &brush_panel_cancel);
+    }
     group_mode_handle_selection_hook.install();
     select_faces_by_texture_hook.install();
 
@@ -2590,6 +2611,7 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     ApplyLiquidEmissionPatches();
     ApplyTextureModePatches();
     ApplyBrushPreviewPatches();
+    ApplyBrushPrimitivesPatches();
     ApplyTextureLockPatches();
     ApplyMeshPreviewPatches();
     ApplyPlacementPanelPatches();
