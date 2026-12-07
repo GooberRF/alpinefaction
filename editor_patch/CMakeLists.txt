@@ -10,6 +10,8 @@ set(SRCS
     bindings.h
     brush_import.cpp
     brush_import.h
+    brush_primitives.cpp
+    brush_primitives.h
     command_line.cpp
     command_line.h
     dialog_tooltips.cpp

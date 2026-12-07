@@ -25,6 +25,11 @@ struct BrushSolidFace
 GSolid* build_brush_solid(const std::vector<Vector3>& positions, const std::vector<BrushSolidFace>& faces,
                           int& dropped);
 
+// The same for a shape RED's way: each face a convex planar loop of indices into the position list,
+// wound as the stock shape builders wind theirs (Newell's normal into the brush), and given the
+// default textures by the stock texturer as theirs are. nullptr when a face cannot be planed, too.
+GSolid* build_textured_brush_solid(const std::vector<Vector3>& positions, const std::vector<std::vector<int>>& faces);
+
 // Wraps `solid` in a solid detail brush at pos/orient and links it into the level without an undo
 // record. Takes ownership of `solid` either way.
 BrushNode* insert_detail_solid_brush(CDedLevel* level, GSolid* solid, const Vector3& pos, const Matrix3& orient);
