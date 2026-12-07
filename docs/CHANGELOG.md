@@ -40,6 +40,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix picking a size from the level editor's `Grid` list in Texture mode changing the world grid instead of the texture grid
 - Fix `[` and `]` also changing the level editor's grid size while Terrain Tools is open
 - Fix the level editor leaking a hidden window each time Texture mode was entered
+- Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
