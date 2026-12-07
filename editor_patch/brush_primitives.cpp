@@ -602,6 +602,7 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
             if (HIWORD(wp) != BN_CLICKED) break;
             Settings& s = g_settings;
             if (id == IDC_PRIM_STEPS_MODE || id == IDC_PRIM_RISE_MODE) {
+                if ((id == IDC_PRIM_RISE_MODE) == s.rise_mode) return TRUE;
                 // The mode now set takes the exact steps or rise the other one made (not the rounded value shown),
                 // so the stairs stay as they are
                 const Vector3 size = settings_size(BrushPanelShape::stairs);
