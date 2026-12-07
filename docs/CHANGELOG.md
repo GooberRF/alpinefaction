@@ -22,6 +22,10 @@ Version 1.6.0 (TBD): Not yet released
 - Add a `Draw` button to the level editor's Brush panel to draw new brushes in the views (`Keep draw brush active after drawing` on the `Alpine` page of the level editor `Preferences` window keeps it on)
 - Add a `Text buttons on the top bar` option to the `Alpine` page of the level editor `Preferences` window to show `Lighting`, `Save`, `Pack` and the play buttons as text
 - Add `Stairs`, `Arch` and `Pyramid` brush shapes to the level editor
+- Make `Anchor_Marker_Orient` rotate linked spotlights, and make both anchor events move linked tube lights as a whole (RFL v307+)
+- Restore level editor `Light Properties` controls such as initial light state and light on/off times
+- Make static lights with an alternating initial state bake at their on intensity in the level editor
+- Add `Select All` and `Select None` to the level editor `Tools` menu
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

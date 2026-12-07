@@ -2080,6 +2080,30 @@ struct CDedLevel
         AddrCaller{0x0042C7F0}.this_call(this);
     }
 
+    // FUN_0042c770: deselects every selected brush (Brush mode's deselect on a mode switch)
+    void deselect_all_brushes()
+    {
+        AddrCaller{0x0042C770}.this_call(this);
+    }
+
+    // FUN_0042c740: deselects every brush and empties the object selection (Group mode's)
+    void deselect_all_brushes_and_objects()
+    {
+        AddrCaller{0x0042C740}.this_call(this);
+    }
+
+    // FUN_0042c4e0: selects the faces with face_id in every brush and the level solid, as texture mode does
+    void select_faces_by_id(int face_id)
+    {
+        AddrCaller{0x0042C4E0}.this_call<bool>(this, face_id);
+    }
+
+    // FUN_0042e890: Invert Selection in the current edit mode
+    void invert_selection()
+    {
+        AddrCaller{0x0042E890}.this_call(this);
+    }
+
     void clear_selection()
     {
         AddrCaller{0x00419EB0}.this_call(&selection);

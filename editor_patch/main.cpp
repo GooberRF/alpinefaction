@@ -749,6 +749,7 @@ CodeInjection CDialog_DoModal_injection{
         if (lpszTemplateName == MAKEINTRESOURCE(IDD_TRIGGER_PROPERTIES) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_ROOM_EFFECT_PROPERTIES) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_LEVEL_PROPERTIES) ||
+            lpszTemplateName == MAKEINTRESOURCE(IDD_LIGHT_PROPERTIES) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_UV_UNWRAP) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_BRUSH_PROPERTIES) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_FACE_SPLIT) ||
@@ -900,6 +901,73 @@ void __fastcall DedLight_UpdateLevelLight_new(void *this_)
     auto& level_light_is_enabled = struct_field_ref<bool>(level_light, 0x91);
     level_light_is_enabled = this_is_enabled;
     DedLight_UpdateLevelLight_hook.call_target(this_);
+}
+
+// Lightmaps bake each light at its current color, so a static alternating light is held at its on color rather than
+// whatever phase the editor's idle animation has reached
+static bool level_light_bakes_on(const GameLevelLight& light)
+{
+    return !light.dynamic && (light.state == 3 || light.state == 4);
+}
+
+void __fastcall level_light_init(GameLevelLight* light);
+FunHook<decltype(level_light_init)> level_light_init_hook{0x0047F130, level_light_init};
+void __fastcall level_light_init(GameLevelLight* light)
+{
+    level_light_init_hook.call_target(light);
+    if (level_light_bakes_on(*light) && light->gr_light_handle > -1) {
+        light_set_color(light->gr_light_handle, light->on_intensity, light->hue_r, light->hue_g, light->hue_b);
+    }
+}
+
+void __fastcall level_light_update(GameLevelLight* light, int edx, float frame_time);
+FunHook<decltype(level_light_update)> level_light_update_hook{0x0047F420, level_light_update};
+void __fastcall level_light_update(GameLevelLight* light, int edx, float frame_time)
+{
+    if (!level_light_bakes_on(*light)) {
+        level_light_update_hook.call_target(light, edx, frame_time);
+    }
+}
+
+// Grays out what the initial state ignores: Off (1) and On (2) hold one intensity, only the alternating states
+// blink. Undefined (0), which a mixed selection shows, keeps everything.
+static void light_properties_update_state_controls(CLightDialog& dlg)
+{
+    const int state = dlg.initial_state;
+    const bool blinks = state != 1 && state != 2;
+    dlg.on_intensity_spinner->enable(state != 1);
+    dlg.off_intensity_spinner->enable(state != 2);
+    for (DedFloatSpinner* spinner : {dlg.on_time_spinner, dlg.on_time_variance_spinner, dlg.off_time_spinner,
+                                     dlg.off_time_variance_spinner}) {
+        spinner->enable(blinks);
+    }
+    EnableWindow(dlg.get_dlg_item(IDC_LIGHT_FADE)->_d.m_hWnd, blinks);
+}
+
+CodeInjection light_properties_init_dialog_injection{
+    0x00468E21,
+    [](auto& regs) {
+        auto* dlg = reinterpret_cast<CLightDialog*>(static_cast<uintptr_t>(regs.esi));
+        // The last stock replace_placeholder's result, to chain the tab order on as RED 1.0 did
+        void* prev = reinterpret_cast<void*>(static_cast<uintptr_t>(regs.eax));
+        prev = dlg->replace_placeholder(IDC_LIGHT_ON_TIME, dlg->on_time_spinner, prev);
+        prev = dlg->replace_placeholder(IDC_LIGHT_ON_TIME_VARIANCE, dlg->on_time_variance_spinner, prev);
+        prev = dlg->replace_placeholder(IDC_LIGHT_OFF_INTENSITY, dlg->off_intensity_spinner, prev);
+        prev = dlg->replace_placeholder(IDC_LIGHT_OFF_TIME, dlg->off_time_spinner, prev);
+        dlg->replace_placeholder(IDC_LIGHT_OFF_TIME_VARIANCE, dlg->off_time_variance_spinner, prev);
+        light_properties_update_state_controls(*dlg);
+    },
+};
+
+void __fastcall CLightDialog_OnInitialStateChange(CLightDialog* this_);
+FunHook<decltype(CLightDialog_OnInitialStateChange)> CLightDialog_OnInitialStateChange_hook{
+    0x00469440,
+    CLightDialog_OnInitialStateChange,
+};
+void __fastcall CLightDialog_OnInitialStateChange(CLightDialog* this_)
+{
+    CLightDialog_OnInitialStateChange_hook.call_target(this_);
+    light_properties_update_state_controls(*this_);
 }
 
 struct CTextureBrowserDialog;
@@ -1155,7 +1223,86 @@ void CMainFrame_SelectObjectByUid(CWnd* this_)
 
 void CMainFrame_InvertSelection(CWnd* this_)
 {
-    AddrCaller{0x0042E890}.this_call(GetLevelFromMainFrame(this_));
+    static_cast<CDedLevel*>(GetLevelFromMainFrame(this_))->invert_selection();
+    RedrawEditorAfterModification();
+}
+
+// Each mode's deselect, as switching edit mode runs it (0x00426265)
+static void deselect_all_in_edit_mode(CDedLevel& level)
+{
+    switch (level.edit_mode) {
+        case DedEditMode::Brush:
+            level.deselect_all_brushes();
+            break;
+        case DedEditMode::Face:
+        case DedEditMode::Texture:
+            level.deselect_all_faces();
+            break;
+        case DedEditMode::Vertex:
+            level.deselect_all_vertices();
+            break;
+        case DedEditMode::Object:
+            level.deselect_all();
+            break;
+        case DedEditMode::Group:
+            level.deselect_all_brushes_and_objects();
+            break;
+    }
+}
+
+void CMainFrame_SelectAll(CWnd* this_)
+{
+    auto& level = *static_cast<CDedLevel*>(GetLevelFromMainFrame(this_));
+    switch (level.edit_mode) {
+        case DedEditMode::Brush:
+        case DedEditMode::Object:
+        case DedEditMode::Group:
+            // Invert toggles every brush or object it can pick, so from none it selects all of them
+            deselect_all_in_edit_mode(level);
+            level.invert_selection();
+            break;
+        case DedEditMode::Face:
+        case DedEditMode::Vertex:
+        case DedEditMode::Texture:
+            // Invert only works in the brushes that already have a selection in this mode, so fill those
+            level.for_each_brush([&](BrushNode& brush) {
+                auto* solid = static_cast<GSolid*>(brush.geometry);
+                if (!solid) {
+                    return;
+                }
+                if (level.edit_mode == DedEditMode::Vertex) {
+                    if (solid->vertex_selection.size > 0) {
+                        for (int i = 0; i < solid->vertices.size; ++i) {
+                            solid->vertex_selection.add(solid->vertices.data_ptr[i]);
+                        }
+                    }
+                    return;
+                }
+                auto& selection = solid->face_selection;
+                if (selection.size == 0) {
+                    return;
+                }
+                solid->for_each_face([&](GFace& face) {
+                    if (level.edit_mode == DedEditMode::Face) {
+                        selection.add(&face);
+                        return false;
+                    }
+                    // Texture mode selects by face id, so the level solid's copies follow
+                    const auto end = selection.data_ptr + selection.size;
+                    if (std::find(selection.data_ptr, end, &face) == end) {
+                        level.select_faces_by_id(face.face_id);
+                    }
+                    return false;
+                });
+            });
+            break;
+    }
+    RedrawEditorAfterModification();
+}
+
+void CMainFrame_SelectNone(CWnd* this_)
+{
+    deselect_all_in_edit_mode(*static_cast<CDedLevel*>(GetLevelFromMainFrame(this_)));
     RedrawEditorAfterModification();
 }
 
@@ -2021,6 +2168,12 @@ BOOL __fastcall CMainFrame_OnCmdMsg(CWnd* this_, int, UINT nID, int nCode, void*
             case ID_INVERT_SELECTION:
                 handler = std::bind(CMainFrame_InvertSelection, this_);
                 break;
+            case ID_SELECT_ALL:
+                handler = std::bind(CMainFrame_SelectAll, this_);
+                break;
+            case ID_SELECT_NONE:
+                handler = std::bind(CMainFrame_SelectNone, this_);
+                break;
             case ID_PLAY_MULTI:
                 handler = std::bind(CMainFrame_PlayMulti, this_);
                 break;
@@ -2642,6 +2795,12 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
 
     // Fix lights sometimes not working
     DedLight_UpdateLevelLight_hook.install();
+
+    // Restore the Light Properties controls RED 1.20 hid, and bake static alternating lights at their on color
+    light_properties_init_dialog_injection.install();
+    CLightDialog_OnInitialStateChange_hook.install();
+    level_light_init_hook.install();
+    level_light_update_hook.install();
 
     // Fix crash when selecting decal texture from 'All' folder
     CTextureBrowserDialog_GetFolderName_hook.install();

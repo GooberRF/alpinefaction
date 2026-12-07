@@ -185,6 +185,66 @@ FONT 8, "MS Sans Serif", 0, 0, 1
     CONTROL         "Cancel", 2, "Button", 0x50010000, 220, 25, 50, 14, 0x00000000
 }
 
+// Stock dialog rearranged to show the controls RED 1.20 hid. Runtime Shadows stays hidden.
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+IDD_LIGHT_PROPERTIES DIALOGEX 0, 0, 263, 278
+STYLE DS_MODALFRAME | DS_SETFONT | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU
+CAPTION "Light Properties"
+FONT 8, "MS Sans Serif", 0, 0, 1
+{
+    CONTROL         "Script File Name:", -1, "Static", 0x50020000, 6, 9, 54, 8, 0x00000000
+    CONTROL         "", 1042, "Edit", 0x50810080, 73, 7, 96, 14, 0x00000000
+    CONTROL         "Light Type:", -1, "Static", 0x50020000, 6, 27, 36, 8, 0x00000000
+    CONTROL         "", 1084, "ComboBox", 0x50210003, 73, 24, 96, 56, 0x00000000
+    CONTROL         "Current Color:", -1, "Static", 0x50020000, 6, 42, 47, 8, 0x00000000
+    CONTROL         "List1", 1088, "SysListView32", 0x50812000, 13, 56, 40, 14, 0x00020000
+    CONTROL         "Change Color", 1086, "Button", 0x50010000, 58, 56, 50, 14, 0x00000000
+    CONTROL         "", 1652, "Edit", 0x50810080, 116, 56, 57, 14, 0x00000000
+    CONTROL         "Light Size", -1, "Button", 0x50000007, 6, 81, 117, 46, 0x00000000
+    CONTROL         "Range:", -1, "Static", 0x50020000, 16, 94, 24, 8, 0x00000000
+    CONTROL         "Static", 1204, "Static", 0x50020000, 65, 92, 37, 14, 0x00000200
+    CONTROL         "Dropoff:", -1, "Static", 0x50020000, 16, 111, 28, 8, 0x00000000
+    CONTROL         "", 1087, "ComboBox", 0x50210003, 65, 109, 48, 56, 0x00000000
+    CONTROL         "Spotlight Field Of View (FOV)", -1, "Button", 0x50000007, 6, 131, 117, 69, 0x00000000
+    CONTROL         "FOV:", -1, "Static", 0x50020000, 41, 146, 17, 8, 0x00000000
+    CONTROL         "Static", 1092, "Static", 0x50020000, 65, 143, 37, 14, 0x00000200
+    CONTROL         "FOV Dropoff:", -1, "Static", 0x50020000, 16, 164, 42, 8, 0x00000000
+    CONTROL         "Static", 1093, "Static", 0x50020000, 65, 161, 37, 14, 0x00000200
+    CONTROL         "Intensity at Max Range:", -1, "Static", 0x50020000, 16, 177, 41, 17, 0x00000000
+    CONTROL         "Static", 1098, "Static", 0x50020000, 65, 179, 37, 14, 0x00000200
+    CONTROL         "Light Flags", -1, "Button", 0x50000007, 139, 81, 117, 83, 0x00000000
+    CONTROL         "Dynamic", 1214, "Button", 0x50010003, 149, 94, 45, 10, 0x00000000
+    CONTROL         "Shadow Casting", 1089, "Button", 0x50010006, 149, 106, 66, 10, 0x00000000
+    CONTROL         "Is Enabled", 1215, "Button", 0x50010006, 149, 118, 49, 10, 0x00000000
+    CONTROL         "Always Show Range", 1128, "Button", 0x50010006, 149, 130, 81, 10, 0x00000000
+    CONTROL         "Editor only", 1669, "Button", 0x50010003, 149, 142, 49, 10, 0x00000000
+    CONTROL         "Runtime Shadows", 1097, "Button", 0x40010006 | NOT WS_VISIBLE, 149, 152, 66, 10, 0x00000000
+    CONTROL         "Tube Light Size", -1, "Button", 0x50000007, 139, 168, 117, 32, 0x00000000
+    CONTROL         "Width:", -1, "Static", 0x50020000, 149, 181, 22, 8, 0x00000000
+    CONTROL         "Static", 1526, "Static", 0x50020000, 175, 179, 37, 14, 0x00000200
+    CONTROL         "Light State", -1, "Button", 0x50000007, 6, 204, 250, 67, 0x00000000
+    CONTROL         "Initial State:", -1, "Static", 0x50020000, 16, 219, 45, 8, 0x00000000
+    CONTROL         "", 1082, "ComboBox", 0x50210003, 65, 216, 96, 56, 0x00000000
+    CONTROL         "Fade", 1475, "Button", 0x50010006, 175, 218, 31, 10, 0x00000000
+    CONTROL         "On Intensity:", -1, "Static", 0x50020000, 16, 237, 45, 8, 0x00000000
+    CONTROL         "Static", 1085, "Static", 0x50020000, 65, 234, 37, 14, 0x00000200
+    CONTROL         "Time:", -1, "Static", 0x50020000, 108, 237, 18, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_ON_TIME, "Static", 0x50020000, 129, 234, 37, 14, 0x00000200
+    CONTROL         "+/-", -1, "Static", 0x50020000, 171, 237, 10, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_ON_TIME_VARIANCE, "Static", 0x50020000, 184, 234, 37, 14, 0x00000200
+    CONTROL         "Seconds", -1, "Static", 0x50020000, 225, 237, 29, 8, 0x00000000
+    CONTROL         "Off Intensity:", -1, "Static", 0x50020000, 16, 254, 45, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_OFF_INTENSITY, "Static", 0x50020000, 65, 251, 37, 14, 0x00000200
+    CONTROL         "Time:", -1, "Static", 0x50020000, 108, 254, 18, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_OFF_TIME, "Static", 0x50020000, 129, 251, 37, 14, 0x00000200
+    CONTROL         "+/-", -1, "Static", 0x50020000, 171, 254, 10, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_OFF_TIME_VARIANCE, "Static", 0x50020000, 184, 251, 37, 14, 0x00000200
+    CONTROL         "Seconds", -1, "Static", 0x50020000, 225, 254, 29, 8, 0x00000000
+    CONTROL         "OK", 1, "Button", 0x50010001, 206, 7, 50, 14, 0x00000000
+    CONTROL         "Cancel", 2, "Button", 0x50010000, 206, 22, 50, 14, 0x00000000
+    CONTROL         "Propagate Properties", 1689, "Button", 0x50010000, 182, 39, 74, 14, 0x00000000
+}
+
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 IDD_LEVEL_PROPERTIES DIALOGEX 0, 0, 298, 339
 STYLE DS_MODALFRAME | DS_SETFONT | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU
@@ -527,6 +587,8 @@ IDR_MAIN_FRAME MENU
         MENUITEM SEPARATOR
         MENUITEM "&Select Objects...", 0x801D
         MENUITEM "Select Object by UID\tU", ID_SELECT_OBJECT_BY_UID
+        MENUITEM "Select All", ID_SELECT_ALL
+        MENUITEM "Select None", ID_SELECT_NONE
         MENUITEM "Invert Selection\tI", ID_INVERT_SELECTION
         MENUITEM SEPARATOR
         MENUITEM "&Hide Objects...", 0x8022
