@@ -1,3 +1,4 @@
+#Events
 //
 // event.tbl - updated by Alpine Faction
 //
@@ -6,10 +7,6 @@
 // $Event Name     - The name of the event
 // $RFE Level1:    - The name of the sub-directory where this item will appear in the events tree
 //
-// ------------------------------------------------
-
-#Events
-
 // ------------------------------------------------
 // Trigger
 // ------------------------------------------------
