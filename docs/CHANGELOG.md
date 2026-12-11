@@ -134,6 +134,9 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Fix some animations showing collapsed limbs when previewed on a mesh in the level editor
 - Fix outlines seen through walls drawing over the first-person weapon and the HUD (Direct3D 11 renderer only)
 
+[@is-this-c](https://github.com/is-this-c)
+- Reinitialize DirectSound, if our default audio output device changes
+
 Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------
 ### Major features
