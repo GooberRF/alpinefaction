@@ -4,6 +4,40 @@
 Version 1.6.0 (TBD): Not yet released
 --------------------------------
 ### Major features
+[@AL2009man](https://github.com/AL2009man) & [@nickalreadyinuse](https://github.com/nickalreadyinuse)
+
+> [!WARNING]
+> When using Steam Input: change the controller configuration to one of the many `Gamepad` templates to enable controller support.
+>
+> Steam Hardware support (Steam Deck, Steam Controller 2026, Steam Controller 2015) is partially supported without launching Alpine Faction through Steam Client.
+
+- Controller Support
+  - Full controller support via SDL3 Gamepad API
+  - Glyph support for Xbox, PlayStation, Nintendo, and Steam Hardware (Steam Controller 2015, Steam Deck, Steam Controller 2026)
+  - Dual-Analogue support for movement and camera controls
+  - Cursor Menu navigation support for either Gyro (press `Stick Click`, to toggle Gyro Cursor, off by default), Touchpad and Joystick Inputs
+  - Initial Rumble support
+    - only covers all Weapon Fire and select Environmental effects
+    - Trigger Rumble/Impulse Triggers are also supported 
+      - Xbox Controllers on Windows requires GameInput v4.x redistributable 
+    - Vibration Filtering system to reduce low-frequency rumble.
+      - Enabled by default whenever Gyro Aiming is active. 
+  - Motion Sensor / Gyro Aiming support
+    - Natural Sensitivity Scale / Real World Sensitivity support 
+    - Gyro Space support
+      - Yaw, Roll, Local Space, Player Space, World Space
+    - Gyro Autocalibration system 
+    - Gyro Ratcheting support
+      - most modes requires `Gyro Ratcheting` action to be bound
+  - Flick Stick support
+    - Best paired with Gyro Aiming or Mixed Input
+  - Simultaneous Controller+Keyboard/Mouse / Mixed Input support
+    - if using SteamInput's supported Input Camera styles: We recommend selecting `ms_scale`'s Modern (`2`) and change the mouse sensitivity to `2.50`. If it's set to ``6545px`` (default slider on SteamInput): this will skip "[Input] Angles/Degrees to Mouse Pixels" slider.
+  - Partial controller menu navigation support (Cursor and Scrollbar are handled by Joystick. If supported: Gyro and Touchpad Cursors are included)
+
+### Minor features, changes, and enhancements
+[@AL2009man](https://github.com/AL2009man) 
+- Added `Reset Camera View` action, which resets the camera position to horizontal. 
 
 ### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
@@ -41,6 +75,10 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `[` and `]` also changing the level editor's grid size while Terrain Tools is open
 - Fix the level editor leaking a hidden window each time Texture mode was entered
 - Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
+
+### Imported libraries
+- [SDL 3.4.20](https://github.com/libsdl-org/SDL) by Sam Lantinga and many Contributors
+- [GamepadMotionHelpers Version 10](https://github.com/JibbSmart/GamepadMotionHelpers) by Jibb Smart
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
