@@ -13,9 +13,12 @@
 #include <common/rfl_chunk_reader.h>
 #include <xlog/xlog.h>
 #include "alpine_obj.h"
+#include "bindings.h"
 #include "event.h"
 #include "gizmo.h"
+#include "grid_units.h"
 #include "level.h"
+#include "modern_camera.h"
 #include "mover_path.h"
 #include "resources.h"
 #include "vtypes.h"
@@ -546,7 +549,8 @@ void hover_tick()
     HandleRef handle;
     POINT client = cursor;
     if (view && level && main && IsWindowEnabled(main) && GetForegroundWindow() == main && !view->lbutton_held
-        && !view->rbutton_held && !view->mbutton_held && !editor_transform_key_held() && level->transform_mode == 0
+        && !view->rbutton_held && !view->mbutton_held && !modern_camera_active() && !editor_transform_key_held()
+        && level->transform_mode == 0
         && ScreenToClient(editor_view_hwnd(view), &client)) {
         find_handle(*level, view, client.x, client.y, handle);
     }
@@ -599,8 +603,8 @@ void update_handle_drag()
     if (gizmo_snapping()) {
         const float step = CDedLevel::Get()->grid_size;
         if (step > 1.0e-6f && std::isfinite(step)) {
-            offset = {std::round(offset.x / step) * step, std::round(offset.y / step) * step,
-                      std::round(offset.z / step) * step};
+            offset = {grid_units_round(offset.x, step), grid_units_round(offset.y, step),
+                      grid_units_round(offset.z, step)};
         }
     }
     apply_handle(d, offset);

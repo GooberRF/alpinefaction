@@ -297,6 +297,8 @@ add_packfile(alpinefaction.vpp
     images/Icon_AFTerrain.tga
     images/Icon_AFDirLight.tga
     images/Icon_AFAmbience.tga
+    images/Icon_AFMissingClass.tga
+    images/Icon_AFMissingMesh.tga
     images/af_gbrsnowfl01.tga
     images/radar_dish.tga
     images/score_aflogo.tga

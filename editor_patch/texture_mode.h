@@ -17,6 +17,9 @@ void ApplyTextureModePatches();
 // The Texture mode side panel was just created from its template, with the panel's map type.
 void texture_mode_panel_created(HWND hwnd, TextureMapType map_type);
 
+// The bindings changed: the panel's Paste tip names Paste's key.
+void texture_mode_bindings_changed();
+
 // UV Unwrap is about to open as a modal dialog.
 void uv_unwrap_dialog_opening();
 

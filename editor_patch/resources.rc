@@ -6,7 +6,7 @@ IDR_MAIN_FRAME ICON "resources/icon.ico"
 
 // Main frame top bar
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
-IDD_MAIN_FRAME_TOP_BAR DIALOG 0, 0, 840, 21
+IDD_MAIN_FRAME_TOP_BAR DIALOG 0, 0, 646, 21
 STYLE DS_SETFONT | WS_CHILDWINDOW
 FONT 8, "MS Sans Serif"
 {
@@ -15,34 +15,42 @@ FONT 8, "MS Sans Serif"
     CONTROL     "Coords:", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 78, 4, 27, 12
     COMBOBOX    1041, 106, 4, 40, 56, WS_TABSTOP | CBS_DROPDOWNLIST
     CONTROL     "Grid:", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 152, 4, 18, 12
-    COMBOBOX    1042, 171, 4, 43, 112, WS_TABSTOP | CBS_DROPDOWNLIST
-    CONTROL     "m", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 216, 4, 8, 12
+    // Editable for a typed size (grid_units.cpp); wide enough for "0.0078125"
+    COMBOBOX    1042, 171, 4, 52, 140, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN | CBS_AUTOHSCROLL
+    CONTROL     "m", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 225, 4, 8, 12
         // HACKFIX: application crash if "meters" label removed, so hide it under the viewport instead
-    CONTROL     "meters", 1380, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 216, 64, 23, 12
-    CONTROL     "Rotate:", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 230, 4, 26, 12
-    COMBOBOX    1043, 257, 4, 29, 112, WS_TABSTOP | CBS_DROPDOWNLIST
-    CONTROL     "deg", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 288, 4, 14, 12
-    CONTROL     "Camera:", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 308, 4, 28, 12
-    COMBOBOX    1044, 337, 4, 35, 112, WS_TABSTOP | CBS_DROPDOWNLIST
-    CONTROL     "m/s", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 374, 4, 15, 12
+    CONTROL     "meters", 1380, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 225, 64, 23, 12
+    CONTROL     "Rotate:", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 239, 4, 26, 12
+    COMBOBOX    1043, 266, 4, 29, 112, WS_TABSTOP | CBS_DROPDOWNLIST
+    CONTROL     "deg", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 297, 4, 14, 12
+    CONTROL     "Camera:", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 317, 4, 28, 12
+    COMBOBOX    1044, 346, 4, 35, 112, WS_TABSTOP | CBS_DROPDOWNLIST
+    CONTROL     "m/s", 65535, WC_STATIC, SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 383, 4, 15, 12
     // CONTROL     "To Move:  Hold ""M""", 65535, WC_STATIC, SS_LEFTNOWORDWRAP, 559, 4, 67, 12
     // CONTROL     "To Rotate:  Hold ""R""", 65535, WC_STATIC, SS_LEFTNOWORDWRAP, 643, 4, 67, 12
     // Transform gizmo: icon buttons drawn by gizmo.cpp, which also names them in tooltips
-    COMBOBOX    IDC_GIZMO_SCALE_STEP, 395, 4, 28, 90, WS_TABSTOP | CBS_DROPDOWNLIST
-    CONTROL     "", ID_GIZMO_SELECT, "Button", BS_OWNERDRAW | WS_TABSTOP, 429, 4, 14, 14
-    CONTROL     "", ID_GIZMO_MOVE, "Button", BS_OWNERDRAW | WS_TABSTOP, 443, 4, 14, 14
-    CONTROL     "", ID_GIZMO_ROTATE, "Button", BS_OWNERDRAW | WS_TABSTOP, 457, 4, 14, 14
-    CONTROL     "", ID_GIZMO_SCALE, "Button", BS_OWNERDRAW | WS_TABSTOP, 471, 4, 14, 14
-    CONTROL     "", ID_GIZMO_SNAP, "Button", BS_OWNERDRAW | WS_TABSTOP, 488, 4, 14, 14
-    CONTROL     "", ID_GIZMO_TEXLOCK, "Button", BS_OWNERDRAW | WS_TABSTOP, 502, 4, 14, 14
-    CONTROL     "", ID_GIZMO_TEXPREVIEW, "Button", BS_OWNERDRAW | WS_TABSTOP, 516, 4, 14, 14
-    PUSHBUTTON  "Lighting", ID_CALCULATE_MAPS_AND_LIGHT, 533, 4, 36, 14
-    PUSHBUTTON  "Save", ID_FILE_SAVE, 572, 4, 26, 14
-    PUSHBUTTON  "Pack", ID_CREATE_LEVEL_PACKFILE, 601, 4, 26, 14
-    PUSHBUTTON  "Play", 0x800B, 630, 4, 24, 14
-    PUSHBUTTON  "Play (camera)", 0x8078, 657, 4, 49, 14
-    PUSHBUTTON  "Play in multi", ID_PLAY_MULTI, 709, 4, 47, 14
-    PUSHBUTTON  "Play in multi (camera)", ID_PLAY_MULTI_CAMERA, 759, 4, 74, 14
+    COMBOBOX    IDC_GIZMO_SCALE_STEP, 404, 4, 28, 90, WS_TABSTOP | CBS_DROPDOWNLIST
+    CONTROL     "", ID_GIZMO_SELECT, "Button", BS_OWNERDRAW | WS_TABSTOP, 438, 4, 14, 14
+    CONTROL     "", ID_GIZMO_MOVE, "Button", BS_OWNERDRAW | WS_TABSTOP, 452, 4, 14, 14
+    CONTROL     "", ID_GIZMO_ROTATE, "Button", BS_OWNERDRAW | WS_TABSTOP, 466, 4, 14, 14
+    CONTROL     "", ID_GIZMO_SCALE, "Button", BS_OWNERDRAW | WS_TABSTOP, 480, 4, 14, 14
+    CONTROL     "", ID_GIZMO_SNAP, "Button", BS_OWNERDRAW | WS_TABSTOP, 497, 4, 14, 14
+    CONTROL     "", ID_GIZMO_TEXLOCK, "Button", BS_OWNERDRAW | WS_TABSTOP, 511, 4, 14, 14
+    CONTROL     "", ID_GIZMO_TEXPREVIEW, "Button", BS_OWNERDRAW | WS_TABSTOP, 525, 4, 14, 14
+    CONTROL     "", ID_GIZMO_VERTEX_SNAP, "Button", BS_OWNERDRAW | WS_TABSTOP, 539, 4, 14, 14
+    CONTROL     "", ID_GIZMO_PIVOT, "Button", BS_OWNERDRAW | WS_TABSTOP, 556, 4, 14, 14
+    // Icons; plain buttons showing this text with Preferences' text buttons (gizmo.cpp)
+    CONTROL     "Lighting", ID_CALCULATE_MAPS_AND_LIGHT, "Button", BS_OWNERDRAW | WS_TABSTOP, 573, 4, 14, 14
+    CONTROL     "Save", ID_FILE_SAVE, "Button", BS_OWNERDRAW | WS_TABSTOP, 587, 4, 14, 14
+    CONTROL     "Pack", ID_CREATE_LEVEL_PACKFILE, "Button", BS_OWNERDRAW | WS_TABSTOP, 601, 4, 14, 14
+    // Play: the icon shows the mode (gizmo.cpp), the arrow picks it
+    CONTROL     "", ID_PLAY_BUTTON, "Button", BS_OWNERDRAW | WS_TABSTOP, 618, 4, 14, 14
+    CONTROL     "", ID_PLAY_BUTTON_MENU, "Button", BS_OWNERDRAW | WS_TABSTOP, 632, 4, 7, 14
+    // With the text buttons, in Play's place: one per mode, as before the icons
+    CONTROL     "Play", ID_PLAY_LEVEL, "Button", BS_PUSHBUTTON | WS_TABSTOP | NOT WS_VISIBLE, 670, 4, 24, 14
+    CONTROL     "Play (camera)", ID_PLAY_LEVEL_FROM_CAMERA, "Button", BS_PUSHBUTTON | WS_TABSTOP | NOT WS_VISIBLE, 697, 4, 49, 14
+    CONTROL     "Play in multi", ID_PLAY_MULTI, "Button", BS_PUSHBUTTON | WS_TABSTOP | NOT WS_VISIBLE, 749, 4, 47, 14
+    CONTROL     "Play in multi (camera)", ID_PLAY_MULTI_CAMERA, "Button", BS_PUSHBUTTON | WS_TABSTOP | NOT WS_VISIBLE, 799, 4, 74, 14
 }
 
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
@@ -175,6 +183,66 @@ FONT 8, "MS Sans Serif", 0, 0, 1
     CONTROL         "Room Is Air Lock", 1216, "Button", 0x50010006, 147, 389, 70, 10, 0x00000000
     CONTROL         "OK", 1, "Button", 0x50010001, 220, 7, 50, 14, 0x00000000
     CONTROL         "Cancel", 2, "Button", 0x50010000, 220, 25, 50, 14, 0x00000000
+}
+
+// Stock dialog rearranged to show the controls RED 1.20 hid. Runtime Shadows stays hidden.
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+IDD_LIGHT_PROPERTIES DIALOGEX 0, 0, 263, 278
+STYLE DS_MODALFRAME | DS_SETFONT | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU
+CAPTION "Light Properties"
+FONT 8, "MS Sans Serif", 0, 0, 1
+{
+    CONTROL         "Script File Name:", -1, "Static", 0x50020000, 6, 9, 54, 8, 0x00000000
+    CONTROL         "", 1042, "Edit", 0x50810080, 73, 7, 96, 14, 0x00000000
+    CONTROL         "Light Type:", -1, "Static", 0x50020000, 6, 27, 36, 8, 0x00000000
+    CONTROL         "", 1084, "ComboBox", 0x50210003, 73, 24, 96, 56, 0x00000000
+    CONTROL         "Current Color:", -1, "Static", 0x50020000, 6, 42, 47, 8, 0x00000000
+    CONTROL         "List1", 1088, "SysListView32", 0x50812000, 13, 56, 40, 14, 0x00020000
+    CONTROL         "Change Color", 1086, "Button", 0x50010000, 58, 56, 50, 14, 0x00000000
+    CONTROL         "", 1652, "Edit", 0x50810080, 116, 56, 57, 14, 0x00000000
+    CONTROL         "Light Size", -1, "Button", 0x50000007, 6, 81, 117, 46, 0x00000000
+    CONTROL         "Range:", -1, "Static", 0x50020000, 16, 94, 24, 8, 0x00000000
+    CONTROL         "Static", 1204, "Static", 0x50020000, 65, 92, 37, 14, 0x00000200
+    CONTROL         "Dropoff:", -1, "Static", 0x50020000, 16, 111, 28, 8, 0x00000000
+    CONTROL         "", 1087, "ComboBox", 0x50210003, 65, 109, 48, 56, 0x00000000
+    CONTROL         "Spotlight Field Of View (FOV)", -1, "Button", 0x50000007, 6, 131, 117, 69, 0x00000000
+    CONTROL         "FOV:", -1, "Static", 0x50020000, 41, 146, 17, 8, 0x00000000
+    CONTROL         "Static", 1092, "Static", 0x50020000, 65, 143, 37, 14, 0x00000200
+    CONTROL         "FOV Dropoff:", -1, "Static", 0x50020000, 16, 164, 42, 8, 0x00000000
+    CONTROL         "Static", 1093, "Static", 0x50020000, 65, 161, 37, 14, 0x00000200
+    CONTROL         "Intensity at Max Range:", -1, "Static", 0x50020000, 16, 177, 41, 17, 0x00000000
+    CONTROL         "Static", 1098, "Static", 0x50020000, 65, 179, 37, 14, 0x00000200
+    CONTROL         "Light Flags", -1, "Button", 0x50000007, 139, 81, 117, 83, 0x00000000
+    CONTROL         "Dynamic", 1214, "Button", 0x50010003, 149, 94, 45, 10, 0x00000000
+    CONTROL         "Shadow Casting", 1089, "Button", 0x50010006, 149, 106, 66, 10, 0x00000000
+    CONTROL         "Is Enabled", 1215, "Button", 0x50010006, 149, 118, 49, 10, 0x00000000
+    CONTROL         "Always Show Range", 1128, "Button", 0x50010006, 149, 130, 81, 10, 0x00000000
+    CONTROL         "Editor only", 1669, "Button", 0x50010003, 149, 142, 49, 10, 0x00000000
+    CONTROL         "Runtime Shadows", 1097, "Button", 0x40010006 | NOT WS_VISIBLE, 149, 152, 66, 10, 0x00000000
+    CONTROL         "Tube Light Size", -1, "Button", 0x50000007, 139, 168, 117, 32, 0x00000000
+    CONTROL         "Width:", -1, "Static", 0x50020000, 149, 181, 22, 8, 0x00000000
+    CONTROL         "Static", 1526, "Static", 0x50020000, 175, 179, 37, 14, 0x00000200
+    CONTROL         "Light State", -1, "Button", 0x50000007, 6, 204, 250, 67, 0x00000000
+    CONTROL         "Initial State:", -1, "Static", 0x50020000, 16, 219, 45, 8, 0x00000000
+    CONTROL         "", 1082, "ComboBox", 0x50210003, 65, 216, 96, 56, 0x00000000
+    CONTROL         "Fade", 1475, "Button", 0x50010006, 175, 218, 31, 10, 0x00000000
+    CONTROL         "On Intensity:", -1, "Static", 0x50020000, 16, 237, 45, 8, 0x00000000
+    CONTROL         "Static", 1085, "Static", 0x50020000, 65, 234, 37, 14, 0x00000200
+    CONTROL         "Time:", -1, "Static", 0x50020000, 108, 237, 18, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_ON_TIME, "Static", 0x50020000, 129, 234, 37, 14, 0x00000200
+    CONTROL         "+/-", -1, "Static", 0x50020000, 171, 237, 10, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_ON_TIME_VARIANCE, "Static", 0x50020000, 184, 234, 37, 14, 0x00000200
+    CONTROL         "Seconds", -1, "Static", 0x50020000, 225, 237, 29, 8, 0x00000000
+    CONTROL         "Off Intensity:", -1, "Static", 0x50020000, 16, 254, 45, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_OFF_INTENSITY, "Static", 0x50020000, 65, 251, 37, 14, 0x00000200
+    CONTROL         "Time:", -1, "Static", 0x50020000, 108, 254, 18, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_OFF_TIME, "Static", 0x50020000, 129, 251, 37, 14, 0x00000200
+    CONTROL         "+/-", -1, "Static", 0x50020000, 171, 254, 10, 8, 0x00000000
+    CONTROL         "Static", IDC_LIGHT_OFF_TIME_VARIANCE, "Static", 0x50020000, 184, 251, 37, 14, 0x00000200
+    CONTROL         "Seconds", -1, "Static", 0x50020000, 225, 254, 29, 8, 0x00000000
+    CONTROL         "OK", 1, "Button", 0x50010001, 206, 7, 50, 14, 0x00000000
+    CONTROL         "Cancel", 2, "Button", 0x50010000, 206, 22, 50, 14, 0x00000000
+    CONTROL         "Propagate Properties", 1689, "Button", 0x50010000, 182, 39, 74, 14, 0x00000000
 }
 
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
@@ -438,7 +506,7 @@ IDR_MAIN_FRAME MENU
         MENUITEM "A&utosave", 0x804D, CHECKED
         MENUITEM "&Play Level\tF7", 0x800B
         MENUITEM "Play Level from &Camera\tF8", 32888
-        MENUITEM "Open &Dialogue Text\tF9", 32892
+        MENUITEM "Open &Dialogue Text", 32892
         MENUITEM SEPARATOR
         MENUITEM "Export as &VRML", 32893
         MENUITEM "Create &Level Packfile\tCtrl+Shift+S", ID_CREATE_LEVEL_PACKFILE
@@ -519,6 +587,8 @@ IDR_MAIN_FRAME MENU
         MENUITEM SEPARATOR
         MENUITEM "&Select Objects...", 0x801D
         MENUITEM "Select Object by UID\tU", ID_SELECT_OBJECT_BY_UID
+        MENUITEM "Select All", ID_SELECT_ALL
+        MENUITEM "Select None", ID_SELECT_NONE
         MENUITEM "Invert Selection\tI", ID_INVERT_SELECTION
         MENUITEM SEPARATOR
         MENUITEM "&Hide Objects...", 0x8022
@@ -555,7 +625,6 @@ IDR_MAIN_FRAME ACCELERATORS
     "O",        ID_FILE_OPEN, VIRTKEY, CONTROL
     "P",        0x8019, VIRTKEY, CONTROL
     "S",        ID_FILE_SAVE, VIRTKEY, CONTROL
-    "U",        0x8028, VIRTKEY, CONTROL
     "V",        ID_EDIT_PASTE, VIRTKEY, CONTROL
     VK_BACK,    ID_EDIT_UNDO, VIRTKEY, ALT
     VK_DELETE,  ID_EDIT_CUT, VIRTKEY, SHIFT
@@ -744,9 +813,11 @@ EXSTYLE WS_EX_CLIENTEDGE | WS_EX_CONTROLPARENT
 FONT 8, "MS Sans Serif"
 {
     LTEXT           "Shape:", -1, 10, 16, 24, 8
-    COMBOBOX        1313, 35, 14, 84, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        1313, 35, 14, 56, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT           "Type:", -1, 13, 33, 19, 8
-    COMBOBOX        1314, 35, 32, 84, 72, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX        1314, 35, 32, 56, 72, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    // Draw Brush, a toggle that shows the tool on (draw_brush.cpp)
+    CONTROL         "Draw", IDC_BRUSH_DRAW, "Button", BS_CHECKBOX | BS_PUSHLIKE | WS_TABSTOP, 94, 13, 26, 32
     CONTROL         "", 1322, "Static", SS_LEFT | WS_CHILD | WS_VISIBLE | WS_GROUP, 8, 50, 114, 56, WS_EX_CLIENTEDGE
     PUSHBUTTON      "Create Brush", 1305, 21, 117, 82, 14
     GROUPBOX        "Brush Properties", -1, 4, 4, 121, 107
@@ -2262,6 +2333,45 @@ FONT 8, "MS Sans Serif"
     LTEXT           "Renderer (when RED next starts):", -1, 11, 82, 112, 8
     COMBOBOX        IDC_PREFS_RENDERER, 124, 80, 98, 48, WS_TABSTOP | CBS_DROPDOWNLIST
     AUTOCHECKBOX    "Placement panel follows the object tree selection", IDC_PREFS_PLACEMENT_FOLLOWS_TREE, 11, 98, 218, 10
+    LTEXT           "Camera scheme:", -1, 11, 118, 112, 8
+    COMBOBOX        IDC_PREFS_CAMERA_SCHEME, 124, 116, 98, 48, WS_TABSTOP | CBS_DROPDOWNLIST
+    LTEXT           "Look sensitivity:", -1, 21, 136, 100, 8
+    EDITTEXT        IDC_PREFS_LOOK_SENSITIVITY, 124, 134, 40, 13, ES_AUTOHSCROLL
+    CONTROL         "Spin1", IDC_PREFS_LOOK_SENSITIVITY_SPIN, UPDOWN_CLASS, UDS_ARROWKEYS, 164, 134, 11, 13
+    AUTOCHECKBOX    "Invert Y", IDC_PREFS_INVERT_Y, 21, 152, 100, 10
+    LTEXT           "Grid units:", -1, 11, 172, 112, 8
+    COMBOBOX        IDC_PREFS_GRID_UNITS, 124, 170, 98, 48, WS_TABSTOP | CBS_DROPDOWNLIST
+    AUTOCHECKBOX    "Draw grid at grid size", IDC_PREFS_GRID_AT_GRID_SIZE, 21, 188, 200, 10
+    AUTOCHECKBOX    "Keep draw brush active after drawing", IDC_PREFS_DRAW_BRUSH_STAYS_ACTIVE, 11, 204, 218, 10
+    AUTOCHECKBOX    "Text buttons on the top bar", IDC_PREFS_TOP_BAR_TEXT_BUTTONS, 11, 216, 218, 10
+}
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+IDD_ALPINE_BINDINGS_PAGE DIALOGEX 0, 0, 248, 292
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+{
+    GROUPBOX        "Key Bindings", -1, 1, 0, 245, 292
+    LTEXT           "Search:", -1, 8, 15, 26, 8
+    EDITTEXT        IDC_BIND_SEARCH, 36, 12, 94, 13, ES_AUTOHSCROLL
+    COMBOBOX        IDC_BIND_CATEGORY, 136, 12, 102, 160, WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST
+    CONTROL         "", IDC_BIND_LIST, WC_LISTVIEW, WS_BORDER | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, 8, 30, 230, 216
+    PUSHBUTTON      "Set Key...", IDC_BIND_SET1, 8, 251, 50, 14
+    PUSHBUTTON      "Set Key 2...", IDC_BIND_SET2, 62, 251, 50, 14
+    PUSHBUTTON      "Clear", IDC_BIND_CLEAR, 116, 251, 34, 14
+    PUSHBUTTON      "Reset", IDC_BIND_RESET, 154, 251, 34, 14
+    PUSHBUTTON      "Reset All", IDC_BIND_RESET_ALL, 192, 251, 46, 14
+    LTEXT           "Changes apply now; Cancel undoes them. * marks a changed action.", -1, 8, 271, 230, 16
+}
+
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+IDD_ALPINE_BIND_CAPTURE DIALOGEX 0, 0, 180, 58
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Set Key"
+FONT 8, "MS Sans Serif"
+{
+    CONTROL         "", IDC_BIND_CAPTURE_KEY, "Static", SS_NOTIFY | WS_TABSTOP, 7, 7, 166, 24
+    PUSHBUTTON      "Cancel", IDCANCEL, 123, 37, 50, 14
 }
 
 // VERSIONINFO

@@ -80,7 +80,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `r_picmip` | `[divisor]` | Sets the global texture resolution divisor (1-256, 1 = full resolution). D3D11 only. Default: 1. |
 | `r_pixellightoverbright` | `[0.0-3.0]` | Sets the overbright range for pixel lighting. A level's `_info.tbl` can override it. D3D11 only. Default: 0.5. |
 | `r_precache_rooms` | | Toggles room precaching (longer level loads, fewer hitches during play). D3D11 only. Default: on. |
-| `r_scopeglass` | `[0-2]` | Scope lens distortion, chromatic aberration and vignetting: `0` off, `1` light, `2` heavy. D3D11 only. Default: 2. |
+| `r_scopeglass` | `[0-2]` | Scope lens distortion, chromatic aberration and vignetting: `0` off, `1` light, `2` heavy. D3D11 only. Default: 0. |
 | `r_shadowcorpses` | | Toggles corpse shadows. Default: on. |
 | `r_shadowdistance` | `[0-5]` | Sets the shadow distance preset: Lowest, Low, Medium, High, Very High, Maximum. Default: 3 (High). |
 | `r_shadowitems` | | Toggles item shadows. Default: on. |
