@@ -219,6 +219,18 @@ struct AlpineGameSettings
         master_volume = std::clamp(scale, min_master_volume, max_master_volume);
     }
 
+    float gamepad_scope_touchpad_sensitivity_modifier = 0.25f;
+    void set_gamepad_scope_touchpad_sens_mod(float mod)
+    {
+        gamepad_scope_touchpad_sensitivity_modifier = std::clamp(mod, min_sens_mod, max_sens_mod);
+    }
+
+    float gamepad_scanner_touchpad_sensitivity_modifier = 0.25f;
+    void set_gamepad_scanner_touchpad_sens_mod(float mod)
+    {
+        gamepad_scanner_touchpad_sensitivity_modifier = std::clamp(mod, min_sens_mod, max_sens_mod);
+    }
+
     static constexpr float min_level_sound_volume = 0.0f;
     static constexpr float max_level_sound_volume = 1.0f;
     float level_sound_volume = 1.0f;
@@ -592,12 +604,19 @@ struct AlpineGameSettings
     bool gamepad_gyro_vehicle_camera = false;
     int gamepad_gyro_autocalibration_mode = 1; // 0=Off, 1=OnlyInMenu, 2=Always
     int gamepad_gyro_space = 3; // GyroSpace: Yaw=0  Roll=1  Local=2  Player=3  World=4
-    int gamepad_gyro_ratcheting = 0; // 0=Always, 1=HoldOff, 2=HoldOn, 3=Toggle, 4=TouchOn, 5=TouchOff
+    int gamepad_gyro_ratcheting = 0; // 0=Always, 1=HoldOff, 2=HoldOn, 3=Toggle, 4=TouchOn, 5=TouchOff, 6=GripOn, 7=GripOff
+    int gamepad_gyro_gripsense = 0;
     bool gamepad_gyro_invert_x = false;
     bool gamepad_gyro_invert_y = false;
     float gamepad_gyro_tightening = 8.0f;
     float gamepad_gyro_smoothing = 7.0f;
     int gamepad_gyro_vh_mixer = 0;  // -100 = reduce vertical, 0 = 1:1, +100 = reduce horizontal
+    float gamepad_touchpad_sensitivity = 180.0f; // degrees of camera turn per full swipe
+    float gamepad_touchpad_smoothing = 8.0f;     // 0-100
+    bool gamepad_touchpad_invert_y = false;
+    bool gamepad_swap_touchpads = false;         // dual-touchpad only: swap which pad is camera vs scroll
+    bool gamepad_single_touchpad_camera = false;
+    int gamepad_touchpad_filter = 0; // 0=Auto, 1=On, 2=Off
     bool gamepad_joy_camera = false;
     bool gamepad_flickstick_allow_scoped = true;
     float gamepad_flickstick_sweep = 1.0f;    

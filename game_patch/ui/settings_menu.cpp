@@ -1374,11 +1374,27 @@ void nest_sub_options(std::vector<Entry>& entries)
     }
 }
 
+bool row_hidden_without_dual_touchpads(const SettingRow& row)
+{
+    if (row.category != SettingCategory::Input || !row.subcategory
+        || std::string_view{row.subcategory} != "Controller - Touchpad") {
+        return false;
+    }
+    const std::string_view id{row.id};
+    if (id == "gamepad_single_touchpad_camera") {
+        return !gamepad_is_touchpad_supported() || gamepad_has_dual_touchpads();
+    }
+    if (id == "gamepad_swap_touchpads") {
+        return !gamepad_has_dual_touchpads();
+    }
+    return !gamepad_touchpad_camera_available();
+}
+
 std::vector<Entry> build_category_entries(SettingCategory category)
 {
     std::vector<const SettingRow*> rows;
     for (const SettingRow* row : settings_in_category(category)) {
-        if (!setting_hidden_in_menu(*row)) {
+        if (!setting_hidden_in_menu(*row) && !row_hidden_without_dual_touchpads(*row)) {
             rows.push_back(row);
         }
     }
@@ -1450,7 +1466,7 @@ std::vector<Entry> build_search_entries(std::string_view query, std::vector<std:
     for (const SettingCategory category : category_order) {
         bool captioned = false;
         for (const SettingRow* row : settings_in_category(category)) {
-            if ((row->flags & SF_HIDDEN) || !row_matches(*row, query)) {
+            if ((row->flags & SF_HIDDEN) || row_hidden_without_dual_touchpads(*row) || !row_matches(*row, query)) {
                 continue;
             }
             if (!captioned) {
@@ -1533,7 +1549,7 @@ int panel_slider_readout_w(const UiContext& ctx, const std::vector<Entry>& entri
     }
     else {
         for (const SettingRow* row : settings_in_category(*category)) {
-            if (!(row->flags & SF_HIDDEN)) {
+            if (!(row->flags & SF_HIDDEN) && !row_hidden_without_dual_touchpads(*row)) {
                 out = std::max(out, row_slider_readout_w(ctx, *row, font));
             }
         }
@@ -4142,10 +4158,13 @@ void settings_menu_input()
     g_ui.begin_frame(x, y, capturing ? 0 : wheel, !capturing && rf::mouse_button_is_down(0),
         !capturing && rf::mouse_was_button_pressed(0) != 0,
         !capturing && rf::mouse_was_button_pressed(1) != 0);
+    const float touchpad_scroll_steps = gamepad_consume_touchpad_menu_scroll_steps();
     if (!capturing && !g_ui.lmb_down && !rf::console::console_is_visible()) {
         constexpr float scroll_speed = 880.0f;
-        g_ui.analog_scroll = gamepad_consume_menu_scroll() * scroll_speed * menu_screen_scale()
-            * std::max(0.0f, rf::frametime);
+        const float scale = menu_screen_scale();
+        g_ui.analog_scroll = gamepad_consume_menu_scroll() * scroll_speed * scale
+                * std::max(0.0f, rf::frametime)
+            + touchpad_scroll_steps * skin::row_h * 3.0f * scale;
     }
     g_ui.begin_pass(UiPass::HitTest);
     settings_menu_build(g_ui);
@@ -4257,6 +4276,8 @@ void settings_menu_do_frame(bool paused)
     // paused = 1 means a stock popup owns input this frame; it renders after us and on top.
     if (!paused && !g_closing) {
         settings_menu_input();
+    } else {
+        gamepad_consume_touchpad_menu_scroll_steps();
     }
 
     // Before any of the frame's 2D: the preview switches the render target.

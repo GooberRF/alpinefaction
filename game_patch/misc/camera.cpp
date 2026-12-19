@@ -516,7 +516,8 @@ CodeInjection linear_pitch_patch{
         }
 
         // Consumes accumulated raw gamepad deltas
-        if (!is_freelook_camera()) {
+        if (!is_freelook_camera()
+            && (rf::is_multi || !lpe || !rf::entity_is_jeep_gunner(lpe) || entity == lpe)) {
             float gamepad_pitch = 0.0f, gamepad_yaw = 0.0f;
             consume_raw_gamepad_deltas(gamepad_pitch, gamepad_yaw);
             pitch_delta += gamepad_pitch;

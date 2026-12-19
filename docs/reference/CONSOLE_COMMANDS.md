@@ -176,6 +176,14 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `joy_camera_deadzone` | `[0.0-0.9]` | Sets the camera stick deadzone. Default: 0.33. |
 | `joy_camera_invert_x` | `[0\|1]` | Inverts the camera stick X-axis. Default: off. |
 | `joy_camera_invert_y` | `[0\|1]` | Inverts the camera stick Y-axis. Default: off. |
+| `touchpad_sens` | `[value]` | Sets camera turn per full swipe (0-720 degrees). Default: 180. |
+| `touchpad_scope_sens` | `[value]` | Sets the touchpad scope sensitivity modifier (0.01-10). Default: 0.25. |
+| `touchpad_scanner_sens` | `[value]` | Sets the touchpad scanner sensitivity modifier (0.01-10). Default: 0.25. |
+| `touchpad_smoothing` | `[0-100]` | Sets gameplay touchpad smoothing. Default: 8. |
+| `touchpad_invert_y` | `[0\|1]` | Toggles or sets touchpad camera Y-axis inversion. Default: off. |
+| `swap_touchpads` | `[0\|1]` | Toggles or swaps camera and menu scrolling touchpads on dual-touchpad controllers. Default: off. |
+| `touchpad_single_camera` | `[0\|1]` | Toggles or sets camera control on single-touchpad controllers. Default: off. |
+| `touchpad_filter` | `[0\|1\|2]` | Sets gameplay touchpad filter. Default: `0` (only applies to dual-touchpad controllers) |
 | `gyro_camera` | `[0\|1]` | Enables gyro camera control. Default: off. |
 | `gyro_sens` | `[value]` | Sets gyro sensitivity (minimum 0). Default: 2.5. |
 | `gyro_acceleration` | `[0-10]` | Increases gyro camera's sensitivity based on movement speed. Default: 0. |
@@ -183,7 +191,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `gyro_scope_sens` | `[value]` | Sets the gyro scope sensitivity modifier (0.01-10). Default: 0.25. |
 | `gyro_invert_x` | `[0\|1]` | Inverts the gyro camera X-axis. Default: off. |
 | `gyro_invert_y` | `[0\|1]` | Inverts the gyro camera Y-axis. Default: off. |
-| `gyro_ratcheting` | `[0-5]` | Sets gyro ratcheting. Default: `0`. |
+| `gyro_ratcheting` | `[0-7]` | Sets gyro ratcheting. Default: `0`. |
 | `gyro_smoothing` | `[0-100]` | Sets gyro smoothing. Default: 7. |
 | `gyro_space` | `[0-4]` | Sets gyro axis orientation / gyro space. Default: 3. |
 | `gyro_tightening` | `[0-100]` | Sets gyro tightening. Default: 8. |

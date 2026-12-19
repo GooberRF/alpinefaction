@@ -44,6 +44,7 @@ static bool g_rumble_supported         = false;
 static bool g_trigger_rumble_supported = false;
 static bool g_led_supported            = false;
 static bool g_touchpad_supported        = false;
+static bool g_has_dual_touchpads        = false; // 2+ touchpads (Steam Controller, Steam Deck): one steers the camera, the other scrolls menus
 
 static float g_camera_gamepad_dx = 0.0f;
 static float g_camera_gamepad_dy = 0.0f;
@@ -54,6 +55,9 @@ static float g_gamepad_scope_gyro_sensitivity_value = 0.25f;
 static float g_gamepad_scanner_gyro_sensitivity_value = 0.25f;
 static float g_gamepad_scope_applied_dynamic_sensitivity_value = 1.0f;
 static float g_gamepad_scope_gyro_applied_dynamic_sensitivity_value = 1.0f;
+static float g_gamepad_scope_touchpad_sensitivity_value = 0.25f;
+static float g_gamepad_scanner_touchpad_sensitivity_value = 0.25f;
+static float g_gamepad_scope_touchpad_applied_dynamic_sensitivity_value = 1.0f;
 
 static int g_button_map[SDL_GAMEPAD_BUTTON_COUNT];
 static int g_trigger_action[2] = {rf::CC_ACTION_CROUCH, rf::CC_ACTION_SECONDARY_ATTACK}; // [0] = LT, [1] = RT
@@ -97,6 +101,10 @@ static UiContext g_gyro_cursor_toasts;
 struct MenuNavState {
     int   deferred_btn_down  = -1;   // SDL button queued from poll for button-down
     int   deferred_btn_up    = -1;   // SDL button queued from poll for button-up
+    SDL_JoystickID deferred_btn_down_device = 0;
+    SDL_JoystickID deferred_btn_up_device = 0;
+    int   camera_click_btn = -1;
+    SDL_JoystickID camera_click_device = 0;
     int   repeat_btn         = -1;   // D-pad button held for auto-repeat, -1 = none
     float repeat_timer       = 0.0f; // seconds until next repeat tick
     float scroll_timer       = 0.0f; // cooldown between stick scroll ticks
@@ -105,13 +113,124 @@ struct MenuNavState {
 };
 static MenuNavState g_menu_nav;
 
+// 1€ Filter
+// https://github.com/casiez/OneEuroFilter - https://gery.casiez.net/1euro/
+struct OneEuroFilter {
+    static constexpr float default_mincutoff = 1.5f;
+    static constexpr float default_beta = 15.0f;
+    float mincutoff = default_mincutoff;
+    float beta      = default_beta;
+    float dcutoff   = 1.0f;
+
+    void reset() { first_time = true; }
+
+    float filter(float x, float rate)
+    {
+        float dx;
+        if (first_time) {
+            first_time = false;
+            x_hat  = x;
+            dx_hat = 0.0f;
+            x_prev = x;
+            return x;
+        }
+        dx     = (x - x_prev) * rate;
+        float a_d  = alpha(rate, dcutoff);
+        dx_hat = a_d * dx + (1.0f - a_d) * dx_hat;
+        float a    = alpha(rate, mincutoff + beta * std::abs(dx_hat));
+        x_hat  = a * x + (1.0f - a) * x_hat;
+        x_prev = x;
+        return x_hat;
+    }
+
+private:
+    bool  first_time = true;
+    float x_hat  = 0.0f;
+    float dx_hat = 0.0f;
+    float x_prev = 0.0f;
+
+    static float alpha(float rate, float cutoff)
+    {
+        float tau = 1.0f / (6.2831853f * cutoff);
+        float te  = 1.0f / rate;
+        return 1.0f / (1.0f + tau / te);
+    }
+};
+
 struct TouchpadState {
-    bool  active = false;
+    bool  active            = false;
+    bool  skip_first_motion = false;
+    SDL_JoystickID which = 0;
+    int pad = -1;
     float last_x = 0.0f;
     float last_y = 0.0f;
+
+    bool compute_delta(float new_x, float new_y, float& out_dx, float& out_dy)
+    {
+        if (skip_first_motion) {
+            skip_first_motion = false;
+            last_x = new_x;
+            last_y = new_y;
+            out_dx = out_dy = 0.0f;
+            return false;
+        }
+        out_dx = new_x - last_x;
+        out_dy = new_y - last_y;
+        last_x = new_x;
+        last_y = new_y;
+        return true;
+    }
 };
-static TouchpadState g_touchpad;
+
+static TouchpadState g_touchpad;       // camera pad (dual-touchpad) or the only pad (single-touchpad)
+static TouchpadState g_touchpad_camera_filtered;
+static TouchpadState g_touchpad_left;  // scroll pad, dual-touchpad devices only
+static float g_touchpad_left_scroll_accum = 0.0f;
+static float g_touchpad_menu_scroll_steps = 0.0f;
+static constexpr float k_touchpad_scroll_step = 0.05f;
+static float g_touchpad_cam_dx = 0.0f;
+static float g_touchpad_cam_dy = 0.0f;
+static OneEuroFilter g_touchpad_filter_x;
+static OneEuroFilter g_touchpad_filter_y;
+static OneEuroFilter g_touchpad_scroll_filter;
+static bool g_touchpad_filter_active = false;
+static Uint64        g_touchpad_cam_last_ts = 0;
+static Uint64        g_touchpad_scroll_last_ts = 0;
+static float         g_touchpad_scroll_last_y = 0.0f;
 static bool is_gamepad_controls_rebind_active();
+
+// Physical touchpad index for camera (1) vs scroll (0), flipped by gamepad_swap_touchpads.
+static int  dual_cam_pad_idx()    { return g_alpine_game_config.gamepad_swap_touchpads ? 0 : 1; }
+static int  dual_scroll_pad_idx() { return g_alpine_game_config.gamepad_swap_touchpads ? 1 : 0; }
+// True if an SDL button press is the click of the camera touchpad. On dual-touchpad hardware the
+// first pad's click is SDL_GAMEPAD_BUTTON_TOUCHPAD and the second pad's is SDL_GAMEPAD_BUTTON_MISC2.
+static bool is_cam_pad_button(int btn, SDL_JoystickID which)
+{
+    auto* gp = SDL_GetGamepadFromID(which);
+    const bool dual = gp && SDL_GetNumGamepadTouchpads(gp) >= 2;
+    return (btn == SDL_GAMEPAD_BUTTON_TOUCHPAD && (!dual || dual_cam_pad_idx() == 0))
+        || (btn == SDL_GAMEPAD_BUTTON_MISC2 && dual && dual_cam_pad_idx() == 1);
+}
+
+static bool dual_camera_touch_active()
+{
+    auto* gp = g_touchpad.active ? SDL_GetGamepadFromID(g_touchpad.which) : nullptr;
+    return gp && SDL_GetNumGamepadTouchpads(gp) >= 2;
+}
+
+static void reset_touchpad_camera_delta()
+{
+    g_touchpad_cam_dx = 0.0f;
+    g_touchpad_cam_dy = 0.0f;
+}
+
+// Capacitive sense state (stick touch / grip touch, e.g. Steam Controller 2, Steam Deck)
+static bool g_capsense_left_stick  = false;
+static bool g_capsense_right_stick = false;
+static bool g_capsense_left_grip   = false;
+static bool g_capsense_right_grip  = false;
+static bool g_capsense_grip_supported  = false; // true if any connected controller has grip capsense
+static bool g_capsense_stick_supported = false; // true if any connected controller has stick capsense
 
 static float g_move_lx = 0.0f, g_move_ly = 0.0f;
 static float g_move_mag = 0.0f;
@@ -261,6 +380,15 @@ static void try_open_gamepad(SDL_JoystickID id)
     if (!g_touchpad_supported)
         try_enable_gamepad_touchpad(gp, g_touchpad_supported);
     try_enable_gamepad_sensors(gp);
+    int num_touchpads = SDL_GetNumGamepadTouchpads(gp);
+    g_has_dual_touchpads |= (num_touchpads >= 2);
+    xlog::info("Gamepad touchpad count: {}", num_touchpads);
+    g_capsense_grip_supported  |= SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_GRIP)
+                               || SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP);
+    g_capsense_stick_supported |= SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_STICK)
+                               || SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK);
+    xlog::info("Gamepad capsense grip supported: {}", g_capsense_grip_supported);
+    xlog::info("Gamepad capsense stick supported: {}", g_capsense_stick_supported);
 }
 
 void gamepad_rumble(uint16_t low_freq, uint16_t high_freq, uint32_t duration_ms, bool ignore_filter)
@@ -365,6 +493,10 @@ static void update_gamepad_scoped_sensitivities()
         (1.0f / (4.0f * g_alpine_game_config.gamepad_scope_sensitivity_modifier)) * rf::scope_sensitivity_constant;
     g_gamepad_scope_gyro_applied_dynamic_sensitivity_value =
         (1.0f / (4.0f * g_alpine_game_config.gamepad_scope_gyro_sensitivity_modifier)) * rf::scope_sensitivity_constant;
+    g_gamepad_scope_touchpad_sensitivity_value = g_alpine_game_config.gamepad_scope_touchpad_sensitivity_modifier;
+    g_gamepad_scanner_touchpad_sensitivity_value = g_alpine_game_config.gamepad_scanner_touchpad_sensitivity_modifier;
+    g_gamepad_scope_touchpad_applied_dynamic_sensitivity_value =
+        (1.0f / (4.0f * g_alpine_game_config.gamepad_scope_touchpad_sensitivity_modifier)) * rf::scope_sensitivity_constant;
 }
 
 static bool is_menu_only_action(int action_idx)
@@ -449,6 +581,7 @@ static void reset_gamepad_camera_state()
 static void reset_gamepad_input_state()
 {
     reset_gamepad_camera_state();
+    reset_touchpad_camera_delta();
     memset(g_action_curr, 0, sizeof(g_action_curr));
     g_move_lx = g_move_ly = 0.0f;
     g_move_mag = 0.0f;
@@ -599,6 +732,8 @@ static void menu_nav_handle_cancel()
 
 static void menu_nav_release_click()
 {
+    g_menu_nav.camera_click_btn = -1;
+    g_menu_nav.camera_click_device = 0;
     if (!g_menu_nav.lclick_held) return;
     POINT pt;
     GetCursorPos(&pt);
@@ -740,7 +875,7 @@ static SDL_GamepadButton get_menu_cancel_button()
     return SDL_GAMEPAD_BUTTON_EAST;
 }
 
-static bool menu_nav_on_button_down(int btn)
+static bool menu_nav_on_button_down(int btn, SDL_JoystickID which)
 {
     const SDL_GamepadButton confirm_btn      = get_menu_confirm_button();
     const SDL_GamepadButton cancel_btn       = get_menu_cancel_button();
@@ -771,7 +906,18 @@ static bool menu_nav_on_button_down(int btn)
     }
     switch (btn) {
     case SDL_GAMEPAD_BUTTON_TOUCHPAD:
+        if (!is_cam_pad_button(SDL_GAMEPAD_BUTTON_TOUCHPAD, which)) return true;
+        g_menu_nav.last_nav_was_dpad = false;
         menu_nav_handle_confirm();
+        g_menu_nav.camera_click_btn = btn;
+        g_menu_nav.camera_click_device = which;
+        return true;
+    case SDL_GAMEPAD_BUTTON_MISC2:
+        if (!is_cam_pad_button(SDL_GAMEPAD_BUTTON_MISC2, which)) return false;
+        g_menu_nav.last_nav_was_dpad = false;
+        menu_nav_handle_confirm();
+        g_menu_nav.camera_click_btn = btn;
+        g_menu_nav.camera_click_device = which;
         return true;
     case SDL_GAMEPAD_BUTTON_DPAD_UP:
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
@@ -789,11 +935,12 @@ static bool menu_nav_on_button_down(int btn)
     }
 }
 
-static void menu_nav_on_button_up(int btn)
+static void menu_nav_on_button_up(int btn, SDL_JoystickID which)
 {
     if (btn == g_menu_nav.repeat_btn)
         g_menu_nav.repeat_btn = -1;
-    if (btn == static_cast<int>(get_menu_confirm_button()) || btn == SDL_GAMEPAD_BUTTON_TOUCHPAD)
+    if (btn == static_cast<int>(get_menu_confirm_button())
+        || (btn == g_menu_nav.camera_click_btn && which == g_menu_nav.camera_click_device))
         menu_nav_release_click();
 }
 
@@ -918,6 +1065,21 @@ static void release_all_gamepad_inputs()
     g_trigger_action_on_press[0] = g_trigger_action_on_press[1] = -1;
     menu_nav_release_click();
     g_touchpad = {};
+    g_touchpad_camera_filtered = {};
+    g_touchpad_left = {};
+    g_touchpad_left_scroll_accum = 0.0f;
+    g_touchpad_menu_scroll_steps = 0.0f;
+    reset_touchpad_camera_delta();
+    g_touchpad_filter_x.reset();
+    g_touchpad_filter_y.reset();
+    g_touchpad_filter_active = false;
+    g_touchpad_scroll_filter.reset();
+    g_touchpad_cam_last_ts = 0;
+    g_touchpad_scroll_last_ts = 0;
+    g_capsense_left_stick  = false;
+    g_capsense_right_stick = false;
+    g_capsense_left_grip   = false;
+    g_capsense_right_grip  = false;
     g_sensor_last_gyro_ts  = 0;
     g_sensor_last_accel_ts = 0;
     memset(g_sensor_accel, 0, sizeof(g_sensor_accel));
@@ -932,6 +1094,9 @@ static void reset_gamepad_capability_flags()
     g_trigger_rumble_supported = false;
     g_led_supported            = false;
     g_touchpad_supported       = false;
+    g_has_dual_touchpads       = false;
+    g_capsense_grip_supported  = false;
+    g_capsense_stick_supported = false;
 }
 
 static void disconnect_all_gamepads()
@@ -965,22 +1130,25 @@ static void handle_gamepad_removed(const SDL_GamepadDeviceEvent& ev)
     }
 
     // Clear sensor flag if no remaining controller has sensors enabled
-    bool any_sensor = false;
-    for (auto* gp : g_gamepads)
-        if (gp && SDL_GamepadSensorEnabled(gp, SDL_SENSOR_GYRO)) { any_sensor = true; break; }
-    if (!any_sensor)
-        g_motion_sensors_supported = false;
+    bool any_sensor = false, any_capsense_grip = false, any_capsense_stick = false;
+    bool any_touchpad = false, any_dual_touchpad = false;
+    for (auto* gp : g_gamepads) {
+        if (!gp) continue;
+        const int touchpads = SDL_GetNumGamepadTouchpads(gp);
+        if (touchpads >= 1) any_touchpad = true;
+        if (touchpads >= 2) any_dual_touchpad = true;
+        if (SDL_GamepadSensorEnabled(gp, SDL_SENSOR_GYRO)) any_sensor = true;
+        if (SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_GRIP)
+         || SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP))   any_capsense_grip = true;
+        if (SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_STICK)
+         || SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK))  any_capsense_stick = true;
+    }
+    if (!any_sensor)         g_motion_sensors_supported = false;
+    if (!any_capsense_grip)  g_capsense_grip_supported  = false;
+    if (!any_capsense_stick) g_capsense_stick_supported = false;
+    if (!any_touchpad)       g_touchpad_supported        = false;
+    if (!any_dual_touchpad)  g_has_dual_touchpads       = false;
     xlog::info("Remaining gamepad: '{}'", SDL_GetGamepadName(gamepad_get_primary()));
-}
-
-// Blocks MISC3-MISC6 (capsense/gripsense) from rebinding on hardware that fires them as buttons.
-// TODO: remove this workaround when SDL 3.6.0 comes out, it'll have proper capsense/gripsense support.
-static bool is_capsense_binding_block(SDL_Gamepad* ctrl, int button)
-{
-    if (button < SDL_GAMEPAD_BUTTON_MISC3 || button > SDL_GAMEPAD_BUTTON_MISC6 || !ctrl)
-        return false;
-    SDL_GamepadType type = SDL_GetGamepadType(ctrl);
-    return type == SDL_GAMEPAD_TYPE_STEAM;
 }
 
 static void handle_gamepad_button_down(const SDL_GamepadButtonEvent& ev)
@@ -994,8 +1162,6 @@ static void handle_gamepad_button_down(const SDL_GamepadButtonEvent& ev)
         if (ev.button == SDL_GAMEPAD_BUTTON_START || ev.button == SDL_GAMEPAD_BUTTON_GUIDE) {
             menu_nav_inject_key(rf::KEY_ESC);
         } else {
-            if (is_capsense_binding_block(SDL_GetGamepadFromID(ev.which), ev.button))
-                return;
             gamepad_capture_bind_input(static_cast<int16_t>(CTRL_GAMEPAD_SCAN_BASE + ev.button));
         }
         return;
@@ -1009,13 +1175,16 @@ static void handle_gamepad_button_down(const SDL_GamepadButtonEvent& ev)
 
     bool in_menu_nav_state = is_gamepad_menu_navigation_state();
     bool in_spectate_state = multi_spectate_is_spectating();
-    if (in_menu_nav_state)
+    if (in_menu_nav_state) {
         g_menu_nav.deferred_btn_down = ev.button;
+        g_menu_nav.deferred_btn_down_device = ev.which;
+    }
 
     bool is_menu_nav_button = in_menu_nav_state && !in_spectate_state
         && (ev.button == static_cast<int>(get_menu_confirm_button())
             || ev.button == static_cast<int>(get_menu_cancel_button())
-            || ev.button == SDL_GAMEPAD_BUTTON_TOUCHPAD);
+            || ev.button == SDL_GAMEPAD_BUTTON_TOUCHPAD
+            || is_cam_pad_button(ev.button, ev.which));
 
     if (!is_menu_nav_button && ev.button < SDL_GAMEPAD_BUTTON_COUNT) {
         int mapped = rf::is_multi && g_multiplayer_button_map[ev.button] >= 0
@@ -1038,8 +1207,10 @@ static void handle_gamepad_button_up(const SDL_GamepadButtonEvent& ev)
 {
     if (!is_gamepad_input_active() || !is_open_gamepad_id(ev.which)) return;
 
-    if (is_gamepad_menu_navigation_state())
+    if (is_gamepad_menu_navigation_state()) {
         g_menu_nav.deferred_btn_up = ev.button;
+        g_menu_nav.deferred_btn_up_device = ev.which;
+    }
 
     if (ev.button < SDL_GAMEPAD_BUTTON_COUNT) {
         int mapped = g_button_action_on_press[ev.button];
@@ -1089,18 +1260,78 @@ static bool touchpad_input_blocked()
 {
     if (!is_gamepad_controls_rebind_active()) return false;
     g_touchpad.active = false;
+    g_touchpad_left.active = false;
+    reset_touchpad_camera_delta();
+    g_touchpad_menu_scroll_steps = 0.0f;
     return true;
+}
+
+// Vertical swipe on the scroll pad scrolls menus (dual-touchpad devices only).
+static void handle_touchpad_left_scroll(const SDL_GamepadTouchpadEvent& ev)
+{
+    if (g_message_log_close_cooldown > 0.0f) return;
+    if (!is_gamepad_menu_navigation_state()) return;
+    if (rf::gameseq_get_state() == rf::GS_OPTIONS_MENU && !legacy_menus_enabled()) {
+        float rate = 125.0f;
+        if (g_touchpad_scroll_last_ts > 0 && ev.timestamp > g_touchpad_scroll_last_ts) {
+            float dt = static_cast<float>(ev.timestamp - g_touchpad_scroll_last_ts) * 1e-9f;
+            if (dt > 0.001f && dt < 0.1f)
+                rate = 1.0f / dt;
+        }
+        g_touchpad_scroll_last_ts = ev.timestamp;
+        float filtered_y = g_touchpad_scroll_filter.filter(ev.y, rate);
+        float dy = filtered_y - g_touchpad_scroll_last_y;
+        g_touchpad_scroll_last_y = filtered_y;
+        g_touchpad_menu_scroll_steps += dy / k_touchpad_scroll_step;
+        return;
+    }
+    float dy = ev.y - g_touchpad_left.last_y;
+    g_touchpad_left.last_y = ev.y;
+    g_touchpad_left_scroll_accum += dy;
+    if (g_touchpad_left_scroll_accum >= k_touchpad_scroll_step) {
+        g_touchpad_left_scroll_accum -= k_touchpad_scroll_step;
+        rf::mouse_dz = -1;
+        if (rf::gameseq_get_state() == rf::GS_MESSAGE_LOG)
+            rf::ui::message_log_down_on_click(-1, -1);
+    } else if (g_touchpad_left_scroll_accum <= -k_touchpad_scroll_step) {
+        g_touchpad_left_scroll_accum += k_touchpad_scroll_step;
+        rf::mouse_dz = 1;
+        if (rf::gameseq_get_state() == rf::GS_MESSAGE_LOG)
+            rf::ui::message_log_up_on_click(-1, -1);
+    }
 }
 
 static void handle_gamepad_touchpad_down(const SDL_GamepadTouchpadEvent& ev)
 {
     if (!is_gamepad_input_active() || !is_open_gamepad_id(ev.which)) return;
-    if (ev.touchpad != 0 || ev.finger != 0) return;
+    if (ev.finger != 0) return;
     if (touchpad_input_blocked()) return;
+    auto* gp = SDL_GetGamepadFromID(ev.which);
+    const bool dual = gp && SDL_GetNumGamepadTouchpads(gp) >= 2;
+    if (dual && ev.touchpad == dual_scroll_pad_idx()) {
+        g_touchpad_left.active = true;
+        g_touchpad_left.which = ev.which;
+        g_touchpad_left.pad = ev.touchpad;
+        g_touchpad_left.last_y = ev.y;
+        g_touchpad_left_scroll_accum = 0.0f;
+        g_touchpad_scroll_filter.reset();
+        g_touchpad_scroll_last_ts = ev.timestamp;
+        g_touchpad_scroll_last_y = g_touchpad_scroll_filter.filter(ev.y, 125.0f);
+        input_record_activity(InputDevice::Gamepad, ev.which);
+        return;
+    }
+    if (ev.touchpad != (dual ? dual_cam_pad_idx() : 0)) return;
     if (g_message_log_close_cooldown > 0.0f) return;
-    g_touchpad.active = true;
-    g_touchpad.last_x = ev.x;
-    g_touchpad.last_y = ev.y;
+    g_touchpad.active            = true;
+    g_touchpad.which             = ev.which;
+    g_touchpad.pad               = ev.touchpad;
+    g_touchpad.last_x            = ev.x;
+    g_touchpad.last_y            = ev.y;
+    g_touchpad_camera_filtered.skip_first_motion = true;
+    g_touchpad_filter_x.reset();
+    g_touchpad_filter_y.reset();
+    g_touchpad_filter_active = false;
+    g_touchpad_cam_last_ts = ev.timestamp;
     g_menu_cursor_accum_x = 0.0f;
     g_menu_cursor_accum_y = 0.0f;
     input_record_activity(InputDevice::Gamepad, ev.which);
@@ -1109,32 +1340,120 @@ static void handle_gamepad_touchpad_down(const SDL_GamepadTouchpadEvent& ev)
 static void handle_gamepad_touchpad_motion(const SDL_GamepadTouchpadEvent& ev)
 {
     if (!is_gamepad_input_active() || !is_open_gamepad_id(ev.which)) return;
-    if (ev.touchpad != 0 || ev.finger != 0) return;
+    if (ev.finger != 0) return;
     if (touchpad_input_blocked()) return;
-    if (!g_touchpad.active) return;
+
+    auto* gp = SDL_GetGamepadFromID(ev.which);
+    const bool dual = gp && SDL_GetNumGamepadTouchpads(gp) >= 2;
+
+    // Scroll pad (dual-touchpad devices): scroll only.
+    if (g_touchpad_left.active && ev.which == g_touchpad_left.which && ev.touchpad == g_touchpad_left.pad) {
+        if (!dual || ev.touchpad != dual_scroll_pad_idx()) {
+            g_touchpad_left.active = false;
+            return;
+        }
+        handle_touchpad_left_scroll(ev);
+        return;
+    }
+
+    // Camera pad (dual-touchpad) or only pad (single-touchpad): menu cursor or camera.
+    if (!g_touchpad.active || ev.which != g_touchpad.which || ev.touchpad != g_touchpad.pad) return;
+    if (ev.touchpad != (dual ? dual_cam_pad_idx() : 0)) {
+        g_touchpad.active = false;
+        reset_touchpad_camera_delta();
+        return;
+    }
+
     float dx = ev.x - g_touchpad.last_x;
     float dy = ev.y - g_touchpad.last_y;
     g_touchpad.last_x = ev.x;
     g_touchpad.last_y = ev.y;
+    const bool in_menu = is_gamepad_menu_navigation_state();
+    const int filter_mode = g_alpine_game_config.gamepad_touchpad_filter;
+    const bool use_filter = in_menu ? dual : (filter_mode == 1 || (filter_mode == 0 && dual));
+    if (use_filter != g_touchpad_filter_active) {
+        g_touchpad_filter_x.reset();
+        g_touchpad_filter_y.reset();
+        g_touchpad_camera_filtered.skip_first_motion = true;
+        g_touchpad_filter_active = use_filter;
+    }
+    if (use_filter) {
+        float rate = 125.0f;
+        if (g_touchpad_cam_last_ts > 0 && ev.timestamp > g_touchpad_cam_last_ts) {
+            float dt = static_cast<float>(ev.timestamp - g_touchpad_cam_last_ts) * 1e-9f;
+            if (dt > 0.001f && dt < 0.1f)
+                rate = 1.0f / dt;
+        }
+        g_touchpad_cam_last_ts = ev.timestamp;
+        float smooth = in_menu ? 0.0f : g_alpine_game_config.gamepad_touchpad_smoothing / 100.0f;
+        // Exponential scaling: effect is perceptible across the full 0 to 1 range
+        g_touchpad_filter_x.mincutoff = g_touchpad_filter_y.mincutoff = OneEuroFilter::default_mincutoff * std::pow(0.013f, smooth); // 0: 1.5 Hz, 0.5: 0.17 Hz, 1: 0.02 Hz
+        g_touchpad_filter_x.beta      = g_touchpad_filter_y.beta      = OneEuroFilter::default_beta * std::pow(0.067f, smooth); // 0: 15,     0.5: 3.9,     1: 1
+        float fx = g_touchpad_filter_x.filter(ev.x, rate);
+        float fy = g_touchpad_filter_y.filter(ev.y, rate);
+        if (!g_touchpad_camera_filtered.compute_delta(fx, fy, dx, dy)) return;
+    }
+
     if (g_message_log_close_cooldown > 0.0f) return;
-    if (!is_gamepad_menu_navigation_state()) return;
-    float sensitivity = g_alpine_game_config.gamepad_touchpad_menu_cursor_sensitivity;
-    float fdx = dx * static_cast<float>(rf::gr::screen_width()) * sensitivity;
-    float fdy = dy * static_cast<float>(rf::gr::screen_height()) * sensitivity;
-    menu_nav_apply_cursor_delta(fdx, fdy);
+    if (in_menu) {
+        float sensitivity = g_alpine_game_config.gamepad_touchpad_menu_cursor_sensitivity;
+        float fdx = dx * static_cast<float>(rf::gr::screen_width()) * sensitivity;
+        float fdy = dy * static_cast<float>(rf::gr::screen_height()) * sensitivity;
+        menu_nav_apply_cursor_delta(fdx, fdy);
+    } else if (dual || g_alpine_game_config.gamepad_single_touchpad_camera) {
+        g_touchpad_cam_dx += dx;
+        g_touchpad_cam_dy += dy;
+    }
 }
 
 static void handle_gamepad_touchpad_up(const SDL_GamepadTouchpadEvent& ev)
 {
     if (!is_gamepad_input_active() || !is_open_gamepad_id(ev.which)) return;
-    if (ev.touchpad != 0 || ev.finger != 0) return;
+    if (ev.finger != 0) return;
     if (touchpad_input_blocked()) return;
-    g_touchpad.active = false;
+    if (g_touchpad_left.active && ev.which == g_touchpad_left.which && ev.touchpad == g_touchpad_left.pad) {
+        g_touchpad_left.active = false;
+        g_touchpad_left_scroll_accum = 0.0f;
+        g_touchpad_scroll_filter.reset();
+        g_touchpad_scroll_last_ts = 0;
+        return;
+    }
+    if (g_touchpad.active && ev.which == g_touchpad.which && ev.touchpad == g_touchpad.pad)
+        g_touchpad.active = false;
+}
+
+static void handle_gamepad_capsense(const SDL_GamepadCapSenseEvent& ev)
+{
+    if (!is_gamepad_input_active() || !is_open_gamepad_id(ev.which)) return;
+    g_capsense_left_stick = g_capsense_right_stick = false;
+    g_capsense_left_grip = g_capsense_right_grip = false;
+    for (auto* gp : g_gamepads) {
+        if (!gp) continue;
+        g_capsense_left_stick |= SDL_GetGamepadCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_STICK);
+        g_capsense_right_stick |= SDL_GetGamepadCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK);
+        g_capsense_left_grip |= SDL_GetGamepadCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_GRIP);
+        g_capsense_right_grip |= SDL_GetGamepadCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP);
+    }
+}
+
+bool gamepad_is_grip_held()
+{
+    switch (g_alpine_game_config.gamepad_gyro_gripsense) {
+    case 1: return g_capsense_left_grip || g_capsense_right_grip; // Any
+    case 2: return g_capsense_left_grip && g_capsense_right_grip; // Both
+    case 3: return g_capsense_left_grip;                          // Left
+    case 4: return g_capsense_right_grip;                         // Right
+    default: return false;                                        // Off
+    }
 }
 
 bool gamepad_is_touchpad_touched()
 {
-    return g_touchpad.active;
+    // Camera stick is the right stick unless sticks are swapped
+    bool cam_stick_capsense = g_alpine_game_config.gamepad_swap_sticks
+        ? g_capsense_left_stick
+        : g_capsense_right_stick;
+    return g_touchpad.active || cam_stick_capsense || gamepad_is_grip_held();
 }
 
 static void handle_gamepad_sensor_update(const SDL_GamepadSensorEvent& ev)
@@ -1204,6 +1523,10 @@ void process_gamepad_event(const SDL_Event& ev)
     case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
         handle_gamepad_sensor_update(ev.gsensor);
         break;
+    case SDL_EVENT_GAMEPAD_CAPSENSE_TOUCH:
+    case SDL_EVENT_GAMEPAD_CAPSENSE_RELEASE:
+        handle_gamepad_capsense(ev.gcapsense);
+        break;
     default:
         break;
     }
@@ -1228,6 +1551,7 @@ static void menu_nav_handle_gyro_cursor_frame()
 
 static void menu_nav_handle_cursor_frame()
 {
+    if (g_touchpad_left.active || dual_camera_touch_active()) return;
     constexpr float k_menu_stick_deadzone = 0.24f;
     constexpr float k_base_speed          = 1000.0f;
     SDL_GamepadAxis stick_x, stick_y;
@@ -1264,6 +1588,7 @@ static float menu_nav_scroll_axis()
 
 static void menu_nav_tick_scroll()
 {
+    if (dual_camera_touch_active()) return;
     if (rf::gameseq_get_state() == rf::GS_OPTIONS_MENU && !legacy_menus_enabled()) {
         g_menu_nav.scroll_timer = 0.0f;
         return;
@@ -1291,7 +1616,19 @@ float gamepad_consume_menu_scroll()
         || !is_gamepad_menu_navigation_state()) {
         return 0.0f;
     }
+    if (dual_camera_touch_active()) return 0.0f;
     return std::clamp(menu_nav_scroll_axis(), -1.0f, 1.0f);
+}
+
+float gamepad_consume_touchpad_menu_scroll_steps()
+{
+    const float scroll_steps = g_touchpad_menu_scroll_steps;
+    g_touchpad_menu_scroll_steps = 0.0f;
+    if (g_message_log_close_cooldown > 0.0f || !is_gamepad_input_active()
+        || rf::gameseq_get_state() != rf::GS_OPTIONS_MENU || legacy_menus_enabled()) {
+        return 0.0f;
+    }
+    return scroll_steps;
 }
 
 void gamepad_draw_menu_toasts()
@@ -1315,12 +1652,12 @@ void gamepad_draw_menu_toasts()
 static void gamepad_do_menu_frame()
 {
     if (g_menu_nav.deferred_btn_down != -1) {
-        if (menu_nav_on_button_down(g_menu_nav.deferred_btn_down))
+        if (menu_nav_on_button_down(g_menu_nav.deferred_btn_down, g_menu_nav.deferred_btn_down_device))
             input_record_activity(InputDevice::Gamepad);
         g_menu_nav.deferred_btn_down = -1;
     }
     if (g_menu_nav.deferred_btn_up != -1) {
-        menu_nav_on_button_up(g_menu_nav.deferred_btn_up);
+        menu_nav_on_button_up(g_menu_nav.deferred_btn_up, g_menu_nav.deferred_btn_up_device);
         g_menu_nav.deferred_btn_up = -1;
     }
 
@@ -1547,6 +1884,23 @@ static void gamepad_apply_gyro(bool has_player_entity, float& yaw_delta, float& 
     pitch_delta += out_pitch;
 }
 
+// Camera pad swipe, scaled like the other look inputs while zoomed.
+static void gamepad_apply_touchpad(bool has_player_entity, float& yaw_delta, float& pitch_delta)
+{
+    if (g_touchpad_cam_dx == 0.0f && g_touchpad_cam_dy == 0.0f) return;
+
+    float touchpad_zoom_sens = compute_zoom_sensitivity_scale(has_player_entity,
+        g_gamepad_scanner_touchpad_sensitivity_value, g_gamepad_scope_touchpad_sensitivity_value,
+        g_gamepad_scope_touchpad_applied_dynamic_sensitivity_value);
+
+    constexpr float deg2rad = 3.14159265f / 180.0f;
+    float sens = g_alpine_game_config.gamepad_touchpad_sensitivity * deg2rad;
+    float invert = g_alpine_game_config.gamepad_touchpad_invert_y ? 1.0f : -1.0f;
+    yaw_delta   += g_touchpad_cam_dx * sens * touchpad_zoom_sens;
+    pitch_delta += g_touchpad_cam_dy * sens * touchpad_zoom_sens * invert;
+    reset_touchpad_camera_delta();
+}
+
 // Multiplayer vehicle look follows the same two diversions as mouse_get_delta_hook.
 static bool gamepad_vehicle_look_is_external()
 {
@@ -1582,6 +1936,7 @@ void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta)
     yaw_delta   = 0.0f;
 
     if (g_message_log_close_cooldown > 0.0f) {
+        reset_touchpad_camera_delta();
         return;
     }
 
@@ -1592,6 +1947,7 @@ void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta)
     // Early exit: clear camera state when not in active gameplay
     if (!is_gamepad_input_active() || !rf::keep_mouse_centered || (!has_player_entity && !is_freelook)) {
         reset_gamepad_camera_state();
+        reset_touchpad_camera_delta();
         return;
     }
 
@@ -1599,6 +1955,7 @@ void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta)
     if (rf::local_player && rf::local_player->view_from_handle != -1) {
         release_movement_keys();
         reset_gamepad_camera_state();
+        reset_touchpad_camera_delta();
         return;
     }
 
@@ -1621,14 +1978,20 @@ void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta)
         g_gamepad_scanner_sensitivity_value, g_gamepad_scope_sensitivity_value,
         g_gamepad_scope_applied_dynamic_sensitivity_value);
 
+    // The stick stands down while a finger is on the camera pad.
+    auto* touchpad_gp = g_touchpad.active ? SDL_GetGamepadFromID(g_touchpad.which) : nullptr;
+    const bool cam_pad_active = touchpad_gp
+        && (SDL_GetNumGamepadTouchpads(touchpad_gp) >= 2 || g_alpine_game_config.gamepad_single_touchpad_camera);
     bool allow_flickstick = g_alpine_game_config.gamepad_joy_camera && !freelook_camera_active
         && (!is_scoped_or_scanning || g_alpine_game_config.gamepad_flickstick_allow_scoped);
-    if (allow_flickstick) {
-        gamepad_apply_flickstick(cam_x, cam_y, yaw_delta, pitch_delta);
-        yaw_delta   *= gamepad_zoom_sens;
-        pitch_delta *= gamepad_zoom_sens;
-    } else {
-        gamepad_apply_joystick(cam_x, cam_y, cam_dz, gamepad_zoom_sens, yaw_delta, pitch_delta);
+    if (!cam_pad_active) {
+        if (allow_flickstick) {
+            gamepad_apply_flickstick(cam_x, cam_y, yaw_delta, pitch_delta);
+            yaw_delta   *= gamepad_zoom_sens;
+            pitch_delta *= gamepad_zoom_sens;
+        } else {
+            gamepad_apply_joystick(cam_x, cam_y, cam_dz, gamepad_zoom_sens, yaw_delta, pitch_delta);
+        }
     }
 
     // A jeep gunners keeps the camera, turret aim also follows gyro camera.
@@ -1636,6 +1999,14 @@ void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta)
         && !rf::entity_is_jeep_gunner(rf::local_player_entity);
     if (!freelook_camera_active && gyro_look_allowed(sp_vehicle))
         gamepad_apply_gyro(has_player_entity, yaw_delta, pitch_delta);
+
+    // Single-player vehicles take the swipe through ci.rot in apply_vehicle_camera_input instead.
+    if (!sp_vehicle) {
+        if (gamepad_touchpad_camera_available())
+            gamepad_apply_touchpad(has_player_entity, yaw_delta, pitch_delta);
+        else
+            reset_touchpad_camera_delta();
+    }
 
     g_camera_gamepad_dx += pitch_delta;
     g_camera_gamepad_dy += yaw_delta;
@@ -1665,6 +2036,9 @@ void consume_vehicle_orbit_gamepad_deltas(float& pitch_delta, float& yaw_delta)
     if (gyro_look_allowed(true)) {
         gamepad_apply_gyro(false, yaw_delta, pitch_delta); // false: no scope/scanner scaling, like the mouse
     }
+
+    if (gamepad_touchpad_camera_available())
+        gamepad_apply_touchpad(false, yaw_delta, pitch_delta);
 }
 
 void flush_freelook_gamepad_deltas()
@@ -1723,6 +2097,26 @@ static bool is_local_player_vehicle(rf::Entity* entity)
     return vehicle == entity;
 }
 
+// Camera pad swipe rate (delta / frametime) mapped to ci.rot, the same ±1.0 range as keyboard input.
+static void apply_vehicle_touchpad_input(rf::Entity* entity, float pitch_scale)
+{
+    if (!gamepad_touchpad_camera_available()) return;
+    if (rf::frametime > 0.0f) {
+        constexpr float k_touchpad_vehicle_deadzone = 0.0015f;
+        float mag = std::sqrt(g_touchpad_cam_dx * g_touchpad_cam_dx + g_touchpad_cam_dy * g_touchpad_cam_dy);
+        if (mag >= k_touchpad_vehicle_deadzone) {
+            constexpr float deg2rad = 3.14159265f / 180.0f;
+            constexpr float touchpad_to_rot = 2.0f / 3.14159265f; // pi/2 rad = 1.0 rot unit
+            constexpr float k_default_touchpad_sens = 2.0f;       // 180 degrees * deg2rad * touchpad_to_rot
+            float sens = g_alpine_game_config.gamepad_touchpad_sensitivity * deg2rad * touchpad_to_rot / k_default_touchpad_sens;
+            float invert = g_alpine_game_config.gamepad_touchpad_invert_y ? 1.0f : -1.0f;
+            entity->ai.ci.rot.y += std::clamp(g_touchpad_cam_dx / rf::frametime * sens, -1.0f, 1.0f);
+            entity->ai.ci.rot.x += std::clamp(invert * g_touchpad_cam_dy / rf::frametime * sens, -1.0f, 1.0f) * pitch_scale;
+        }
+    }
+    reset_touchpad_camera_delta();
+}
+
 // Inject stick + gyro into vehicle rotation (ci.rot, range ±1.0 like keyboard input).
 // pitch_scale maps the pitch axis into the range the consumer expects of ci.rot.x.
 static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1.0f,
@@ -1771,6 +2165,9 @@ static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1
         entity->ai.ci.rot.y += std::clamp(yaw_sign * -gyro_yaw * gyro_to_rot * sens * gyro_yaw_scale, -1.0f, 1.0f);
         entity->ai.ci.rot.x += std::clamp(pitch_sign * gyro_pitch * gyro_to_rot * sens * gyro_pitch_scale, -1.0f, 1.0f) * pitch_scale;
     }
+
+    if (rf::is_multi || !rf::entity_is_jeep_gunner(rf::local_player_entity))
+        apply_vehicle_touchpad_input(entity, pitch_scale);
 }
 
 // Multiplayer vphys hulls skip physics_simulate_entity, so the seat that steers one gets its stick and
@@ -2114,6 +2511,86 @@ ConsoleCommand2 touchpad_menu_cursor_sens_cmd{
     "touchpad_menu_cursor_sens <value> (valid range: 0.0 - 3.0)",
 };
 
+ConsoleCommand2 touchpad_sens_cmd{
+    "touchpad_sens",
+    [](std::optional<float> val) {
+        if (val && !setting_console_set("gamepad_touchpad_sensitivity", std::to_string(*val))) return;
+        rf::console::print("Touchpad camera turn per full swipe: {:.1f} degrees", g_alpine_game_config.gamepad_touchpad_sensitivity);
+    },
+    "Set touchpad camera turn per full swipe (default 180)",
+    "touchpad_sens [degrees]",
+};
+
+ConsoleCommand2 touchpad_scope_sens_cmd{
+    "touchpad_scope_sens",
+    [](std::optional<float> val) {
+        if (val && !setting_console_set("gamepad_scope_touchpad_sens", std::to_string(*val))) return;
+        rf::console::print("Touchpad scope sensitivity modifier: {:.4f}", g_alpine_game_config.gamepad_scope_touchpad_sensitivity_modifier);
+    },
+    "Set touchpad scope sensitivity modifier (default 0.25)",
+    "touchpad_scope_sens [value]",
+};
+
+ConsoleCommand2 touchpad_scanner_sens_cmd{
+    "touchpad_scanner_sens",
+    [](std::optional<float> val) {
+        if (val && !setting_console_set("gamepad_scanner_touchpad_sens", std::to_string(*val))) return;
+        rf::console::print("Touchpad scanner sensitivity modifier: {:.4f}", g_alpine_game_config.gamepad_scanner_touchpad_sensitivity_modifier);
+    },
+    "Set touchpad scanner sensitivity modifier (default 0.25)",
+    "touchpad_scanner_sens [value]",
+};
+
+ConsoleCommand2 touchpad_smoothing_cmd{
+    "touchpad_smoothing",
+    [](std::optional<float> val) {
+        if (val && !setting_console_set("gamepad_touchpad_smoothing", std::to_string(*val))) return;
+        rf::console::print("Touchpad smoothing: {:.1f}", g_alpine_game_config.gamepad_touchpad_smoothing);
+    },
+    "Set touchpad smoothing 0.0-100.0 (default 8.0, higher is smoother)",
+    "touchpad_smoothing [value]",
+};
+
+ConsoleCommand2 touchpad_filter_cmd{
+    "touchpad_filter",
+    [](std::optional<int> val) {
+        if (val && !setting_console_set("gamepad_touchpad_filter", std::to_string(*val))) return;
+        rf::console::print("Touchpad filter: {} (0=Auto, 1=On, 2=Off)", g_alpine_game_config.gamepad_touchpad_filter);
+    },
+    "Set gameplay touchpad filter mode (default Auto)",
+    "touchpad_filter [0|1|2] (0=Auto, 1=On, 2=Off)",
+};
+
+ConsoleCommand2 touchpad_single_camera_cmd{
+    "touchpad_single_camera",
+    [](std::optional<int> val) {
+        if (!setting_console_set_bool("gamepad_single_touchpad_camera", val ? std::optional<bool>(*val != 0) : std::nullopt)) return;
+        rf::console::print("Single touchpad camera: {}", g_alpine_game_config.gamepad_single_touchpad_camera ? "enabled" : "disabled");
+    },
+    "Toggle camera control on single-touchpad controllers (default off)",
+    "touchpad_single_camera [0|1]",
+};
+
+ConsoleCommand2 touchpad_invert_y_cmd{
+    "touchpad_invert_y",
+    [](std::optional<int> val) {
+        if (!setting_console_set_bool("gamepad_touchpad_invert_y", val ? std::optional<bool>(*val != 0) : std::nullopt)) return;
+        rf::console::print("Touchpad invert Y: {}", g_alpine_game_config.gamepad_touchpad_invert_y ? "on" : "off");
+    },
+    "Toggle touchpad camera Y-axis inversion (default 0)",
+    "touchpad_invert_y [0|1]",
+};
+
+ConsoleCommand2 swap_touchpads_cmd{
+    "swap_touchpads",
+    [](std::optional<int> val) {
+        if (!setting_console_set_bool("gamepad_swap_touchpads", val ? std::optional<bool>(*val != 0) : std::nullopt)) return;
+        rf::console::print("Swap touchpads: {}", g_alpine_game_config.gamepad_swap_touchpads ? "enabled" : "disabled");
+    },
+    "Swap camera and scroll touchpads on dual-touchpad devices (default 0)",
+    "swap_touchpads [0|1]",
+};
+
 ConsoleCommand2 joy_menu_cursor_sens_cmd{
     "joy_menu_cursor_sens",
     [](std::optional<float> val) {
@@ -2265,6 +2742,26 @@ bool gamepad_is_motionsensors_supported()
 bool gamepad_is_trigger_rumble_supported()
 {
     return g_trigger_rumble_supported;
+}
+
+bool gamepad_has_capsense_grip()
+{
+    return g_capsense_grip_supported;
+}
+
+bool gamepad_has_capsense_stick()
+{
+    return g_capsense_stick_supported;
+}
+
+bool gamepad_has_dual_touchpads()
+{
+    return g_has_dual_touchpads;
+}
+
+bool gamepad_touchpad_camera_available()
+{
+    return g_has_dual_touchpads || (g_touchpad_supported && g_alpine_game_config.gamepad_single_touchpad_camera);
 }
 
 bool gamepad_is_touchpad_supported()
@@ -2570,6 +3067,14 @@ void gamepad_apply_patch()
     joy_camera_invert_y_cmd.register_cmd();
     gyro_scope_sens_cmd.register_cmd();
     gyro_scanner_sens_cmd.register_cmd();
+    touchpad_sens_cmd.register_cmd();
+    touchpad_scope_sens_cmd.register_cmd();
+    touchpad_scanner_sens_cmd.register_cmd();
+    touchpad_smoothing_cmd.register_cmd();
+    touchpad_filter_cmd.register_cmd();
+    touchpad_single_camera_cmd.register_cmd();
+    touchpad_invert_y_cmd.register_cmd();
+    swap_touchpads_cmd.register_cmd();
     joy_flickstick_cmd.register_cmd();
     joy_flickstick_sweep_cmd.register_cmd();
     joy_flickstick_invert_cmd.register_cmd();
