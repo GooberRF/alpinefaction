@@ -459,11 +459,9 @@ static CodeInjection snd_ds_stream_loop_injection{
 
 CodeInjection snd_ds_init_device_leave_injection{
     0x005215E0,
-    []() {
-        auto& ds_use_ds3d = addr_as_ref<bool>(0x01AED340);
-        auto& ds_use_eax = addr_as_ref<bool>(0x01AD751C);
-        xlog::info("DirectSound3D: {}", ds_use_ds3d);
-        xlog::info("EAX sound: {}", ds_use_eax);
+    [] {
+        xlog::info("DirectSound3D: {}", rf::ds3d_enabled);
+        xlog::info("EAX sound: {}", rf::eax_enabled);
     },
 };
 
