@@ -85,6 +85,7 @@ namespace rf
     static auto& sounds = addr_as_ref<Sound[2600]>(0x01CD3BA8);
     static auto& sound_enabled = addr_as_ref<bool>(0x017543D8);
     static auto& ds3d_enabled = addr_as_ref<bool>(0x01AED340);
+    static auto& eax_enabled = addr_as_ref<bool>(0x01AD751C);
 #ifdef ALPINE_FACTION
     // In DF sound channels limit has been raised
     constexpr int num_sound_channels = 127;
