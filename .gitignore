@@ -22,6 +22,7 @@ ipch
 
 # Visual Studio Code
 .vscode
+.devcontainer
 CMakeSettings.json
 
 # Closed-source Pure Faction anti-cheat support code
