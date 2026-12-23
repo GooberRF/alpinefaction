@@ -886,6 +886,7 @@ union RF_Packet
 
 enum RF_TrackerPacketType
 {
+    RF_TPT_ACK                 = 0x00,
     RF_TPT_REPLY               = 0x01,
     RF_TPT_SERVER_STOPPED      = 0x03,
     RF_TPT_SERVER_PING         = 0x04,

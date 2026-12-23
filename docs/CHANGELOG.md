@@ -1,7 +1,140 @@
 ⚙️⛏ Alpine Faction Changelog ⛏⚙️
 ===================================
 
-Version 1.5.0 (Trillium): Not yet released
+Version 1.6.0 (TBD): Not yet released
+--------------------------------
+### Major features
+
+### Minor features, changes, and enhancements
+[@GooberRF](https://github.com/GooberRF)
+- Turn the scope lens effect off by default (`r_scopeglass 0`)
+- Add a `Pivot` button to the level editor top bar to choose the point selections rotate and scale about, including a custom point that also places the Move handles
+- Make the level editor `Mirror` tool mirror about the pivot, in place by default
+- Show placeholder icons in the level editor for clutter, entities, and items whose class is missing or whose mesh could not be loaded
+- Add a `Vertex snap` toggle to the level editor top bar to snap Move and pivot drags to brush vertices
+- Add a `Bindings` page to the level editor `Preferences` window to change its keyboard shortcuts
+- Combine the level editor top bar's play buttons into one `Play` button with a dropdown that remembers the selected mode, and show `Lighting`, `Save` and `Pack` as icons
+- Add a `Modern` camera scheme to the level editor and use it by default (`Camera scheme` on the `Alpine` page of the level editor `Preferences` window)
+- Add 1/64 m and 1/128 m grid sizes to the level editor, and allow typing a grid size in the top bar's `Grid` list
+- Add a `Metric` option for `Grid units` on the `Alpine` page of the level editor `Preferences` window, with decimal grid sizes
+- Draw the level editor's 2D and 3D grids at the grid size, thinning them out instead of hiding them when zoomed out (`Draw grid at grid size` on the `Alpine` page of the level editor `Preferences` window)
+- Keep a level editor view's `Show Grid` on when it switches to `Free Look`
+- Add a `Draw` button to the level editor's Brush panel to draw new brushes in the views (`Keep draw brush active after drawing` on the `Alpine` page of the level editor `Preferences` window keeps it on)
+- Add a `Text buttons on the top bar` option to the `Alpine` page of the level editor `Preferences` window to show `Lighting`, `Save`, `Pack` and the play buttons as text
+- Make `Anchor_Marker_Orient` rotate linked spotlights, and make both anchor events move linked tube lights as a whole (RFL v307+)
+- Restore level editor `Light Properties` controls such as initial light state and light on/off times
+- Make static lights with an alternating initial state bake at their on intensity in the level editor
+- Add `Select All` and `Select None` to the level editor `Tools` menu
+
+### Bug fixes
+[@GooberRF](https://github.com/GooberRF)
+- Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
+- Fix a mesh leak in Bagman and Team Bagman that could crash clients and servers after long sessions
+- Fix numpad Enter not running commands in the new console
+- Fix the new console falsely echoing a command when Enter is pressed with a modifier
+- Fix level editor crashes on entities and clutter whose class is missing from the loaded tables
+- Fix level editor crashes on clutter, entities, and items whose mesh file is missing
+- Fix a level editor crash when placing an Alpine object type with Ctrl + middle click or by holding P and clicking
+- Fix face and brush outlines disappearing at some view angles in the level editor (Direct3D 11 renderer only)
+- Fix the level editor's `Snap selection to grid` snapping negative coordinates one grid line toward zero
+- Fix picking a size from the level editor's `Grid` list in Texture mode changing the world grid instead of the texture grid
+- Fix `[` and `]` also changing the level editor's grid size while Terrain Tools is open
+- Fix the level editor leaking a hidden window each time Texture mode was entered
+- Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
+
+Version 1.5.1 (Trillium): Released Dec-01-2026
+--------------------------------
+### Minor features, changes, and enhancements
+[@GooberRF](https://github.com/GooberRF)
+- Show terrain textures at full resolution in the level editor, as the game draws them (Direct3D 11 renderer only)
+- Add a `nameplate` HUD element (`cl_hudelement nameplate` and the spectate HUD elements menu) to hide the spectate nameplate and the compact demo playback bar
+- Reduce the CPU time spent on collisions with moving liquids
+- Reduce bot CPU cost and stuttering on large levels, especially after geomod craters
+- Stop server bots from stalling the game when the first one plans a route on a large level
+- Add browse buttons and previews for the corona and volumetric bitmaps in the level editor's `Corona Properties` dialog
+- Add `MP level` menu background, which runs a chosen multiplayer level behind the main menu and cycles through its cutscene cameras (Direct3D 11 renderer only)
+- Make the scrollbar of long dropdown lists in the menus draggable
+- Add `Item bobbing` option (`mp_itembob` console command) to make spinning items in multiplayer also bob up and down
+- Add `Scoreboard when dead` option (`ui_scoreboard_on_death` console command) to stop the scoreboard opening automatically while dead
+- Add spinners to more numeric fields in the level editor, including those in `Level Properties` and on the `Mesh`, `Weather Region` and `Ambience Region` object dialogs
+- Add a vclip dropdown to the `Explode` event properties in the level editor, like the one in `Play_Vclip`
+- Add `Master volume` option (`cl_mastervolume` console command) to scale all game audio without changing the balance between sound types
+- Replace the menus' On/Off cyclers with sliding switches
+- Allow rotating the 3D model previews in `Multiplayer > Player` and `Extras > Reference` by dragging them
+- Open the Options character picker in a popup with the 3D preview, view and team toggles from `Multiplayer > Player`
+- Show color options as a single color box that opens the color picker
+- Show up to two lines of option descriptions in menu help strips, shrinking long ones rather than cutting them
+- Rewrite unclear option and menu descriptions
+- Add descriptions to more menu controls
+- Show spray names instead of file names in the spray picker and the `spray` console command
+- Wrap long names onto two lines in character and spray picker tiles
+- Remove index numbers from character and spray picker tiles
+- Add a reset button to each key bindings group
+- Ask before binding a key or mouse button that another action already uses
+- Show the key bindings column captions on each group
+- Remove the duplicate reset button at the end of the key bindings list
+- Mark vehicle, spectator and demo bindings inherited from Global with a globe icon instead of a `Global:` prefix
+- Name the category on the Options reset button
+- Rename the Options `Revert` button to `Revert all changes`
+- Make server browser auto refresh re-ping the current tab every 30 seconds, with a countdown
+- Show descriptions of every server browser control on hover, shrinking long ones rather than cutting them
+- Remove the selected server's client count from the server browser status line
+- Show `Unfavorite` on the server browser's Favorite button for favorite servers
+- Rename the server browser's `Refresh all` button to `Refresh`
+- Enlarge the server browser's sort arrow
+- Highlight only TC mod servers in the server browser list, not every modded server
+- Highlight menu text fields on hover
+- Make menu filter toggles look clickable
+- Make menu lists scroll three rows per mouse wheel notch
+- Keep the `Host Game` map preview card a constant size while it loads
+- Redraw the `Host Game` edit icon as a pencil
+- Use sentence case for the `Host Game` option labels
+- Redesign the `Extras > Credits` screen with separate Alpine Faction and Red Faction credits panels
+- Capitalize weapon names consistently in option descriptions and console commands
+- Hide Options and `Host Game` options that depend on a switched-off option, and nest them under it
+- Show the `Burning glow` option in multiplayer, where it controls the light from burning vehicles (Direct3D 11 renderer only)
+- Add `Objective countdown size` option (`ui_scale_objective_countdown` console command) to size objective countdowns separately from damage numbers
+- Show `Host Game` options and mutators for the selected game type even when no map of that type is in the rotation yet
+- Add 40, 80, and 160 m/s options to the level editor camera speed dropdown
+- Mark cut-off player names on the scoreboard with `...` instead of `-`
+- Name the seat in vehicle enter prompts
+- Move the `Hide no-damage falls` and `Verbose timer` options behind the `Show advanced settings` option
+- Show winter seasonal effect for all of December instead of from December 11
+
+[@nickalreadyinuse](https://github.com/nickalreadyinuse)
+- Make the mouse wheel adjust menu sliders
+- Add custom vector crosshairs with a `Custom crosshairs` editor and `ui_reticle_*` console commands
+
+### Bug fixes
+[@GooberRF](https://github.com/GooberRF)
+- Fix Scavenger objective failing to spawn on levels with many items
+- Fix Scavenger capture zone and Salvage flag spawn sometimes being placed on the floor below a grating, mesh or clutter
+- Fix the level editor's minimap preview not showing a new `Bake from level` until `Level Properties` is reopened (Direct3D 11 renderer only)
+- Fix animated ATX textures on first-person weapons freezing after a level change
+- Fix the level editor's `Select Objects` and `Show/Hide Objects` lists naming respawn points, triggers and non-geo regions differently depending on whether they were placed in the current session
+- Fix bots misjudging routes next to RF2-style geomod craters and broken glass or other breakable brushes
+- Fix a fatal error when returning to the game in fullscreen on systems that refuse exclusive fullscreen, such as some laptops with switchable graphics (Direct3D 11 renderer only)
+- Fix terrain without calculated lighting getting half the sunlight that `Calculate Lighting` bakes into it, and getting twice the sunlight when drawing lightmaps without textures
+- Fix `Box` `Apply Map` in level editor texture mode taking an excessive amount of time on levels with a lot of geometry
+- Fix particle emitters moved by an `Anchor_Marker` event vanishing or drawing in the wrong room after crossing into another room
+- Fix deleting a mover's brush in the level editor leaving its keyframes behind, invisible but still selectable
+- Fix the level editor's `Select Objects` and `Show/Hide Objects` lists showing and counting each keyframe twice
+- Fix possible level editor crash after importing a group over an existing group of the same name
+- Fix level editor group `Duplicate` failing with a file not found error the first time it is used
+- Fix possible level editor crash when closing the editor
+- Fix number fields in level editor object dialogs lagging behind while dragging their spinners
+- Fix player name fields accepting more than 20 characters, and show why typing stops
+- Fix menu text fields hiding the end of the text while typing
+- Fix clicks at the edge of a menu dropdown list selecting the wrong entry
+- Fix menu help text sitting too high in its strip
+- Fix the server browser sometimes failing to get the server list from the master server, and report when the master server does not answer
+- Fix `Host Game` options showing as changed, with a reset button, when set back to their default value
+- Fix vehicle engine, horn and downwash sounds being panned to one side for the player riding the vehicle
+- Fix the arms of female, merc, and civilian characters folding into the body while swimming
+- Fix some animations showing collapsed limbs when previewed on a mesh in the level editor
+- Fix outlines seen through walls drawing over the first-person weapon and the HUD (Direct3D 11 renderer only)
+
+Version 1.5.0 (Trillium): Released Nov-20-2026
 --------------------------------
 ### Major features
 [@GooberRF](https://github.com/GooberRF)
@@ -27,15 +160,9 @@ Version 1.5.0 (Trillium): Not yet released
   - Mirror `Terrain Tools` brush strokes across the terrain's X and/or Z axis, with movable mirror lines
   - Up to 4 detail overlays (leaves, debris) and 8 mesh decoration layers per terrain (grass, rocks, bushes)
   - `Geoable` terrains are carved by RF2-style geomod craters, with their own underside and crater textures
-- Replace the stock options screens with a fully new options menu
-  - Context-specific bindings for vehicles, spectator, and demo playback
-  - `af_set` and `af_get` console commands to read and write any setting by name
-  - Draw menus from resolution-independent vector artwork
-  - Redraw the extras menu in the same style, with the demo browser as one of its panels
-  - Redraw the in-game multiplayer menu in the same style, with a `Player` panel for picking your name and character
-  - Add `Use deprecated legacy menus` launcher option to use the stock menus instead
 - Add server-side bots, which run inside the dedicated or listen server process in addition to (or instead of) bot clients
   - `server_bots` ADS option (0-31) sets how many server bots join; they use the `bot_profiles` profiles and follow `ideal_player_count` like bot clients
+  - Add `bot_teams` ADS option to put the server bots using each bot profile on a chosen team
   - Add `sv_bot_add [profile_index] [red|blue]`, `sv_bot_remove <name|all>` and `sv_bot_list` server console commands, which also work through rcon
 - Add new powerups `Haste`, `Vampire`, `Jetpack`, `Health Shard`, and `Armor Shard`
 - Add new multiplayer game types:
@@ -43,6 +170,23 @@ Version 1.5.0 (Trillium): Not yet released
   - Payload (`PAY`)
 
 [@GooberRF](https://github.com/GooberRF) & [@nickalreadyinuse](https://github.com/nickalreadyinuse)
+- Replace the stock menus with new ones drawn from resolution-independent vector artwork
+  - Add a fully new options menu, with context-specific bindings for vehicles, spectator, and demo playback
+  - Add `af_set` and `af_get` console commands to read and write any setting by name
+  - Redraw the main menu, the single player pause, new game, save and load menus, the message log, and the game's popups
+  - Allow deleting saved games from the save and load menus
+  - Redraw the extras menu, with the demo browser as one of its panels
+  - Redraw the in-game multiplayer menu, with a `Player` panel for picking your name and character and `Join` to switch servers
+  - Add a new server browser with a details card showing each server's players
+  - Add a new `Host Game` screen that sets server rules, per-level rules, bots and mutators
+  - Run games hosted from `Host Game` with the same server rules as a dedicated server
+  - Save `Host Game` setups in the dedicated server config format
+  - Move the vote panel onto the new menus as the `Call Vote` menu
+  - Show the path to the current menu along the top of the screen, with clickable steps and your character's portrait to open the `Player` panel
+  - Show a level running live behind the main menu, toggleable with `ui_menu_background` (Direct3D 11 renderer only)
+  - Add `Menu music` option to choose the music that plays in the menus
+  - Show the game behind the in-game menus instead of the Mars background (Direct3D 11 renderer only)
+  - Add `Use deprecated legacy menus` launcher option to use the stock menus instead
 - Add multiplayer vehicles and turrets
   - Jeeps, APCs, drillers, fighters, submarines, and stationary turrets, spawned by the new `Vehicle Factory` object
   - Simulate vehicle physics with the Bullet physics engine
@@ -74,8 +218,12 @@ Version 1.5.0 (Trillium): Not yet released
 - Add `Display_Projection` event and `Projection Camera` object for rendering live camera views onto ATX textures (Direct3D 11 renderer only)
 - Add `Rope_State` event to switch `Rope Emitter` objects on and off at runtime
 - Add `Rope Emitter` object for ropes, cables, power lines, and zip lines that players and bots can ride, with optional decorations
+- Add `Ambience Region` object that plays a looping, non-directional sound while the player is inside it
+- Add `Ambience_Region_State` event to switch `Ambience Region` objects on and off at runtime
 - Add flames to gib chunks thrown by exploding entities, toggleable with `cl_gibflames`
 - Add `Jetpacks explode` option to the Jetpacks mutator
+- Add `Players start with jetpacks` setting to level properties in level editor
+- Add `Texture PPM` setting to the GeoMod section of level properties in level editor, as an alternative to `$Crater Texture PPM` in `mapname_info.tbl`
 - Ignore `item_replacements` entries whose `replacement` names an unknown item
 - Add `Scrapyard mode` option to the Gibbing mutator
 - Add underwater rendering effects — animated caustics, depth-based water fog with a waterline, screen tint/vignette and distortion — with quality levels 0-3 via `r_underwater` (Direct3D 11 renderer only)
@@ -166,7 +314,7 @@ Version 1.5.0 (Trillium): Not yet released
   - Raise the particle emitter limit from 128 to 8192
   - Render particles, plankton, rain and snow on the GPU with instancing, and simulate rain and snow motion on the GPU (Direct3D 11 renderer only), toggleable with `dbg_particlegpu`
   - Add `dbg_particles` overlay and `dbg_particles_log` to measure particle performance, and `dbg_particlewarmup` to toggle replaying a hidden particle emitter when it comes back into view
-- Improve performance while a `Set_Liquid_Depth` event is moving a liquid surface, adjustable with `r_liquidsurface`
+- Improve performance while a `Set_Liquid_Depth` event is moving a liquid surface
 - Raise the pitch of hit sounds as consecutive hits land, toggleable with `cl_hitsounds_streakpitch`
 - Raise the limit of simultaneously playing sounds from 64 to 127
 - Ejected shell casings now bounce off the level and play their impact sounds instead of falling through it, toggleable with `cl_shellcollide`, and last 2 seconds by default, adjustable with `cl_shelllifetime`
@@ -183,7 +331,7 @@ Version 1.5.0 (Trillium): Not yet released
 - Turn on `Level > Rebuild with hole lines` by default in the level editor and remember the setting
 - Speed up selecting and deselecting large numbers of brushes, faces, vertices and objects in the level editor, and drawing the viewports while many objects or vertices are selected
 - Speed up loading and duplicating groups with complex brushes in the level editor
-- End the Gun Game progression with a one-kill Fusion level after the one-kill final weapon, toggleable with `gg_end_with_fusion`
+- Add `gg_end_with_fusion` option to end the Gun Game progression with a one-kill Fusion level after the one-kill final weapon
 - Add `-nogsk` command line argument to make dedicated servers ignore `fflink_gsk` and skip FactionFiles registration
 - Implement shared Direct3D 11 renderer for game and level editor
 - Reduce the CPU time bots spend choosing goals and planning routes, and stop bots from repeatedly searching for routes to destinations they cannot reach
@@ -253,6 +401,14 @@ Version 1.5.0 (Trillium): Not yet released
 - Disable EAX sound by default
 - Add `Item Replacement` mutator, with sets that swap super pickups for other powerups or remove them
 - Add `bag_multiple_spawns` dedicated server config option to spawn the Bagman bag at a random `Bag` object or super item spot each time it returns
+- Add `connect` console command to join a server by address
+- Add `dbg_camera_pos` console command to print the camera's position and angles
+- Make an unreadable entry in `bot_profiles` use a default bot profile instead of being skipped
+- Improve validation of the `server_name` dedicated server config option
+- Make a dedicated server quit with an error when its UDP port is already in use, instead of hanging
+- Make the `disconnect` console command return to the multiplayer server list
+- Make lower skill bots leave a newly spawned player alone for a few seconds unless they shoot at or near the bot or carry an objective, adjustable with the `spawn_grace_ms` skill override
+- Redesign the launcher's first launch, What's New, and recommended renderer popups
 
 [@nickalreadyinuse](https://github.com/nickalreadyinuse)
 - Revamp the in-game console with a new font, search, mouse text selection and inline command suggestions
@@ -301,6 +457,7 @@ Version 1.5.0 (Trillium): Not yet released
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
 - Fix phantom visual flag mesh being visible after Salvage flag is picked up on rare occasions
+- Fix custom reticles in `png`, `jpg`, `dds`, or `atx` format being tinted green like stock reticles
 - Fix a fatal error in fullscreen when Windows takes the game out of exclusive fullscreen while it keeps focus (Direct3D 11 renderer only)
 - Fix a fatal error or broken rendering when switching away from or back to the game in fullscreen if the anti-aliasing level in the settings file isn't supported (Direct3D 11 renderer only)
 - Fix liquid surfaces in a sky room not rendering (Direct3D 11 renderer only)
@@ -451,6 +608,20 @@ Version 1.5.0 (Trillium): Not yet released
 - Fix exploding grenades setting off their thrower's remote charges on clients in multiplayer
 - Fix game and level editor crashing when a decal lies on a face with many vertices
 - Fix decals on faces with many vertices showing only partly (Direct3D 11 renderer only)
+- Fix a listen server host's first spawn on each level ignoring the server's spawn rules
+- Fix random crashes when AI follows a waypoint list that refers to a missing node, such as on `L5S2`
+- Fix the game freezing in multiplayer when its UDP port is already in use
+- Fix dedicated server configs accepting out-of-range or non-finite time values
+- Fix clients of a King of the Hill listen server missing the final hill states when a round ends
+- Fix an open crash report dialog keeping the crashed game's network ports and files in use
+- Fix the game sometimes hanging on exit with anti-aliasing enabled (Direct3D 9 renderer only)
+- Fix screenshots taken in the menus being named after the last level played
+- Fix `disconnect` console command not fully leaving the game
+- Fix `info` console command showing the last server's game type outside multiplayer
+- Fix the scoreboard showing the last joined server's name during demo playback
+- Fix the Mars menu background being stretched on widescreen displays, and support custom `mars_background.tga` images of any size
+- Fix listen server host sometimes starting a team game with the other team's arm and player model colors
+- Fix fall damage feedback playing on servers with fall damage disabled, toggleable with `cl_hidenofalldamage`
 
 [@is-this-c](https://github.com/is-this-c)
 - Let `Caps Lock` capitalize

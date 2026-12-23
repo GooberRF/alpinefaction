@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include <xlog/xlog.h>
+#include <common/alpine_weather_region.h>
 #include <patch_common/CallHook.h>
 #include <patch_common/FunHook.h>
 #include <patch_common/MemUtils.h>
@@ -50,19 +51,10 @@ constexpr float weather_activity_margin = 9.0f;
 constexpr int weather_visible_frame_slack = 1;
 constexpr float weather_min_box_extent = 0.01f;
 
-// Generous ceilings for RFL-authored floats - wide enough that no sane level notices them, narrow
-// enough that a hostile one cannot hand the sim a value it turns into garbage geometry.
-constexpr float weather_max_dim = 10000.0f;
-constexpr float weather_max_speed = 10000.0f;
-constexpr float weather_max_streak_seconds = 10.0f;
-constexpr float weather_max_active_distance = 1000.0f;
-constexpr float weather_min_visible_distance = 4.0f;
-constexpr float weather_max_visible_distance = 200.0f;
+namespace awr = alpine_weather_region;
 
 // The blocked-by-geometry ceiling cache. One downward trace per (x, z) column, filled lazily under a
 // per-frame budget shared by every region.
-constexpr float weather_column_width_min = 0.25f;
-constexpr float weather_column_width_max = 8.0f;
 constexpr int weather_column_max_cells_axis = 512;
 constexpr int weather_column_trace_budget = 256;
 constexpr int weather_column_geomod_delay_frames = 30;
@@ -493,7 +485,7 @@ void weather_update_states(const rf::Vector3& camera_pos)
         // A sphere claims the particle share of its enclosing box on purpose: budgeting it by the
         // sphere's own volume would leave the same density looking thinner inside a sphere than a box.
         const float volume = state.box.half_x * state.box.half_y * state.box.half_z * 8.0f;
-        state.desired = density * std::clamp(region.density_scale, 0.0f, 2.0f) * volume;
+        state.desired = density * std::clamp(region.density_scale, 0.0f, awr::max_density_scale) * volume;
         state.active = true;
     }
 }
@@ -1219,26 +1211,26 @@ void weather_load_chunk(rf::File& file, std::size_t chunk_len)
             continue;
         }
 
-        width = std::clamp(width, 0.0f, weather_max_dim);
-        height = std::clamp(height, 0.0f, weather_max_dim);
-        depth = std::clamp(depth, 0.0f, weather_max_dim);
-        region.radius = std::clamp(region.radius, 0.0f, weather_max_dim);
-        region.density_scale = std::clamp(region.density_scale, 0.0f, 2.0f);
-        region.active_distance = std::clamp(region.active_distance, 0.0f, weather_max_active_distance);
+        width = std::clamp(width, 0.0f, awr::max_dim);
+        height = std::clamp(height, 0.0f, awr::max_dim);
+        depth = std::clamp(depth, 0.0f, awr::max_dim);
+        region.radius = std::clamp(region.radius, 0.0f, awr::max_dim);
+        region.density_scale = std::clamp(region.density_scale, 0.0f, awr::max_density_scale);
+        region.active_distance = std::clamp(region.active_distance, 0.0f, awr::max_active_distance);
         // Zero stays zero because it means auto; anything the mapper actually asked for gets a floor,
         // since a sub-metre sim box would wrap particles faster than they could be seen falling.
         region.visible_distance = region.visible_distance > 0.0f
-            ? std::clamp(region.visible_distance, weather_min_visible_distance, weather_max_visible_distance)
+            ? std::clamp(region.visible_distance, awr::min_visible_distance, awr::max_visible_distance)
             : 0.0f;
-        region.rain_fall_speed = std::clamp(region.rain_fall_speed, 0.0f, weather_max_speed);
-        region.rain_wind_x = std::clamp(region.rain_wind_x, -weather_max_speed, weather_max_speed);
-        region.rain_wind_z = std::clamp(region.rain_wind_z, -weather_max_speed, weather_max_speed);
-        region.rain_streak_seconds = std::clamp(region.rain_streak_seconds, 0.0f, weather_max_streak_seconds);
-        region.snow_fall_speed = std::clamp(region.snow_fall_speed, 0.0f, weather_max_speed);
-        region.snow_sway_amplitude = std::clamp(region.snow_sway_amplitude, 0.0f, weather_max_dim);
-        region.snow_sway_speed = std::clamp(region.snow_sway_speed, 0.0f, weather_max_speed);
-        region.snow_sprite_radius = std::clamp(region.snow_sprite_radius, 0.0f, weather_max_dim);
-        region.column_width = std::clamp(region.column_width, weather_column_width_min, weather_column_width_max);
+        region.rain_fall_speed = std::clamp(region.rain_fall_speed, 0.0f, awr::max_speed);
+        region.rain_wind_x = std::clamp(region.rain_wind_x, -awr::max_speed, awr::max_speed);
+        region.rain_wind_z = std::clamp(region.rain_wind_z, -awr::max_speed, awr::max_speed);
+        region.rain_streak_seconds = std::clamp(region.rain_streak_seconds, 0.0f, awr::max_streak_seconds);
+        region.snow_fall_speed = std::clamp(region.snow_fall_speed, 0.0f, awr::max_speed);
+        region.snow_sway_amplitude = std::clamp(region.snow_sway_amplitude, 0.0f, awr::max_dim);
+        region.snow_sway_speed = std::clamp(region.snow_sway_speed, 0.0f, awr::max_speed);
+        region.snow_sprite_radius = std::clamp(region.snow_sprite_radius, 0.0f, awr::max_dim);
+        region.column_width = std::clamp(region.column_width, awr::min_column_width, awr::max_column_width);
         region.block_by_geometry = block_by_geometry != 0;
 
         // Dimensions are stored full-size in the file, matching how gas regions store theirs.

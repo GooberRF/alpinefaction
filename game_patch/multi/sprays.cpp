@@ -40,60 +40,66 @@ namespace
     // In single player there is no network player id, this is a stand-in.
     constexpr uint8_t kSinglePlayerSprayerId = 0;
 
+    struct SprayInfo
+    {
+        const char* texture;
+        const char* name;
+    };
+
     // Spray textures, stretched to 1:1 aspect.
-    constexpr const char* g_spray_table[] = {
-        "dec_af_csp01.png",
-        "rf_red01_A.tga",
-        "rebel_insignia.tga",
-        "dec_af_csp04.png",
-        "mtl_bronze_ultor01_A.tga",
-        "ultorlogo01_A.tga",
-        "ultor_blue01_A.tga",
-        "mtl_dm17ultor01_A.tga",
-        "dec_af_csp05.png",
-        "dec_af_csp06.tga",
-        "dieultor_A.tga",
-        "mtl_eos_rules01.tga",
-        "mtl_kill_guards01.tga",
-        "mtl_plague01.tga",
-        "dec_af_csp07.png",
-        "mtl_ultsux01.tga",
-        "sucks_to_be_you.tga",
-        "sld_greenX_A.tga",
-        "GeoPointer01.tga",
-        "GeoPointer02.tga",
-        "dec_af_csp09.tga",
-        "mtl_apc01_dirty.tga",
-        "mtl_ultor_prop002.tga",
-        "mtl_high01_dirty.tga",
-        "mtl_horseplay.tga",
-        "mtl_highvoltage.tga",
-        "mtl_donotuseelv.tga",
-        "mtl_electric_fence01.tga",
-        "mtl_emergency_room01.tga",
-        "mtl_cavein01.tga",
-        "mtl_biohazard02.tga",
-        "mtl_shower_limit.tga",
-        "mtl_no_miners01.tga",
-        "mtl_no_admit.tga",
-        "mtl_obey_rules01.tga",
-        "mtl_no_horsing02.tga",
-        "mtl_heavy_equipment01.tga",
-        "blastedcem01_A.tga",
-        "BlastHole.tga",
-        "leaf.tga",
-        "AcidBlob.tga",
-        "AcidBlob02.tga",
-        "brownsplat01_A.tga",
-        "darkbluesplat01_A.tga",
-        "dec_af_csp08.png",
-        "dec_af_csp10.tga",
-        "dec_af_csp02.png",
-        "sld_merc_decal01.tga",
-        "dec_af_csp03.png",
-        "circle.tga",
-        "klown_a.tga",
-        "mtl_cargo_logo01.tga",
+    constexpr SprayInfo g_spray_table[] = {
+        {"dec_af_csp01.png",          "AF Pickaxe"},
+        {"rf_red01_A.tga",            "RF Pickaxe"},
+        {"rebel_insignia.tga",        "Rebel Insignia"},
+        {"dec_af_csp04.png",          "Rebel Insignia Alt"},
+        {"mtl_bronze_ultor01_A.tga",  "Bronze Ultor"},
+        {"ultorlogo01_A.tga",         "Grey Ultor"},
+        {"ultor_blue01_A.tga",        "Blue Ultor"},
+        {"mtl_dm17ultor01_A.tga",     "Silver Ultor"},
+        {"dec_af_csp05.png",          "Miners Unite"},
+        {"dec_af_csp06.tga",          "Better Red"},
+        {"dieultor_A.tga",            "Die Ultor"},
+        {"mtl_eos_rules01.tga",       "Eos Rules"},
+        {"mtl_kill_guards01.tga",     "Beautify Mars"},
+        {"mtl_plague01.tga",          "The Plague"},
+        {"dec_af_csp07.png",          "Eos Rules Alt"},
+        {"mtl_ultsux01.tga",          "Ultor Sucks"},
+        {"sucks_to_be_you.tga",       "Sucks to be You"},
+        {"sld_greenX_A.tga",          "Green X"},
+        {"GeoPointer01.tga",          "Yellow X"},
+        {"GeoPointer02.tga",          "Yellow Cross"},
+        {"dec_af_csp09.tga",          "Join Now"},
+        {"mtl_apc01_dirty.tga",       "Protecting Today"},
+        {"mtl_ultor_prop002.tga",     "Guard Poster"},
+        {"mtl_high01_dirty.tga",      "High Adventure"},
+        {"mtl_horseplay.tga",         "Horseplay"},
+        {"mtl_highvoltage.tga",       "High Voltage"},
+        {"mtl_donotuseelv.tga",       "No Elevators"},
+        {"mtl_electric_fence01.tga",  "Electrified Fence"},
+        {"mtl_emergency_room01.tga",  "Emergency Room"},
+        {"mtl_cavein01.tga",          "Cave-in Warning"},
+        {"mtl_biohazard02.tga",       "Biohazard"},
+        {"mtl_shower_limit.tga",      "Shower Limit"},
+        {"mtl_no_miners01.tga",       "No Miners"},
+        {"mtl_no_admit.tga",          "No Admit"},
+        {"mtl_obey_rules01.tga",      "Obey Rules"},
+        {"mtl_no_horsing02.tga",      "Horseplay Alt"},
+        {"mtl_heavy_equipment01.tga", "Heavy Equipment"},
+        {"blastedcem01_A.tga",        "Blast Decal"},
+        {"BlastHole.tga",             "Fire Decal"},
+        {"leaf.tga",                  "Leaves"},
+        {"AcidBlob.tga",              "Slime 1"},
+        {"AcidBlob02.tga",            "Slime 2"},
+        {"brownsplat01_A.tga",        "Paint 1"},
+        {"darkbluesplat01_A.tga",     "Paint 2"},
+        {"dec_af_csp08.png",          "Fudster"},
+        {"dec_af_csp10.tga",          "FactionFiles"},
+        {"dec_af_csp02.png",          "Remote Charge"},
+        {"sld_merc_decal01.tga",      "Grey Merc"},
+        {"dec_af_csp03.png",          "White Skull"},
+        {"circle.tga",                "Smiley"},
+        {"klown_a.tga",               "Klown"},
+        {"mtl_cargo_logo01.tga",      "Solar"},
     };
     constexpr size_t kSprayCount = std::size(g_spray_table);
 
@@ -127,12 +133,12 @@ namespace
             return -1;
         }
         if (!g_spray_bitmaps[id].has_value()) {
-            int bm = rf::bm::load(g_spray_table[id], -1, true);
+            int bm = rf::bm::load(g_spray_table[id].texture, -1, true);
             if (bm >= 0) {
                 rf::bm::texture_add_ref(bm);
             }
             else {
-                xlog::warn("sprays: failed to load spray texture '{}'", g_spray_table[id]);
+                xlog::warn("sprays: failed to load spray texture '{}'", g_spray_table[id].texture);
             }
             g_spray_bitmaps[id] = bm;
         }
@@ -278,11 +284,12 @@ namespace
                 setting_console_set("selected_spray_index", std::to_string(*spray_id));
             }
             rf::console::print("Selected spray: {} ({})", g_alpine_game_config.selected_spray_index,
-                spray_texture_name(static_cast<uint16_t>(g_alpine_game_config.selected_spray_index)));
+                spray_display_name(static_cast<uint16_t>(g_alpine_game_config.selected_spray_index)));
             if (!spray_id) {
                 rf::console::print("Available sprays:");
                 for (int i = 0; i < spray_count(); ++i) {
-                    rf::console::print("  {} - {}", i, spray_texture_name(static_cast<uint16_t>(i)));
+                    rf::console::print("  {} - {} ({})", i, spray_display_name(static_cast<uint16_t>(i)),
+                                       spray_texture_name(static_cast<uint16_t>(i)));
                 }
             }
         },
@@ -303,7 +310,12 @@ bool is_valid_spray_id(uint16_t spray_id)
 
 const char* spray_texture_name(uint16_t spray_id)
 {
-    return is_valid_spray_id(spray_id) ? g_spray_table[spray_id] : nullptr;
+    return is_valid_spray_id(spray_id) ? g_spray_table[spray_id].texture : nullptr;
+}
+
+const char* spray_display_name(uint16_t spray_id)
+{
+    return is_valid_spray_id(spray_id) ? g_spray_table[spray_id].name : nullptr;
 }
 
 int spray_get_bitmap(uint16_t id)

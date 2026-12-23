@@ -119,7 +119,7 @@ namespace
 
     // Indexed by VehicleDamageClass; already cased for use after a possessive ("Bob's APC").
     constexpr const char* vehicle_class_display_names[VDC_COUNT] = {
-        "jeep", "APC", "driller", "aesir", "submarine", "turret",
+        "jeep", "APC", "driller", "Aesir", "submarine", "turret",
     };
 } // namespace
 

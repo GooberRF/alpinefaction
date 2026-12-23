@@ -27,6 +27,7 @@
 #include "../../terrain_preview.h"
 #include "gr_d3d11_editor.h"
 #include "gr_d3d11_editor_faces.h"
+#include "gr_d3d11_editor_terrain_renderer.h"
 
 namespace gr::d3d11
 {
@@ -330,6 +331,8 @@ namespace gr::d3d11
                                                               *dyn_geo_renderer_, *af_lightmap_renderer_);
         solid_renderer_ = std::make_unique<SolidRenderer>(device_, *shader_manager_, *state_manager_,
                                                           *dyn_geo_renderer_, *render_context_, *af_lightmap_renderer_);
+        terrain_renderer_ = std::make_unique<EditorTerrainRenderer>(device_, *shader_manager_, *render_context_,
+                                                                    *af_lightmap_renderer_);
         mesh_renderer_ = std::make_unique<MeshRenderer>(device_, *shader_manager_, *state_manager_, *render_context_);
         particle_renderer_ = std::make_unique<ParticleRenderer>(device_, *shader_manager_, *render_context_);
 
@@ -713,11 +716,23 @@ namespace gr::d3d11
     void EditorRenderer::line_3d(const rf::gr::Vertex& v0, const rf::gr::Vertex& v1, rf::gr::Mode mode)
     {
         // Direct3D 8 puts pixel centres at whole screen coordinates, Direct3D 11 half a pixel further on, so a
-        // line drawn twice at the same x would cover two pixel columns
+        // line drawn twice at the same x would cover two pixel columns. In the perspective view a shifted line no
+        // longer lies over its face and loses the depth test where the face slopes on screen, so there it keeps
+        // its position and is pulled toward the eye like the face edges.
+        const Projection& proj = render_context_->projection();
+        const bool ortho = proj.is_orthographic();
+        const Projection pulled = pulled_toward_eye(proj);
         rf::gr::Vertex centred[2] = {v0, v1};
         for (rf::gr::Vertex& v : centred) {
-            v.sx = snap_to_d3d8_subpixel(v.sx) + 0.5f;
-            v.sy = snap_to_d3d8_subpixel(v.sy) + 0.5f;
+            v.sx = snap_to_d3d8_subpixel(v.sx);
+            v.sy = snap_to_d3d8_subpixel(v.sy);
+            if (ortho) {
+                v.sx += 0.5f;
+                v.sy += 0.5f;
+            }
+            else {
+                v.sw = pulled.project_z(proj.unproject_z(v.sw));
+            }
         }
         dyn_geo_renderer_->line_3d(centred[0], centred[1], prepare_draw(mode, true));
     }
@@ -1046,6 +1061,9 @@ namespace gr::d3d11
     void EditorRenderer::texture_mark_dirty(int bm_handle)
     {
         texture_manager_->mark_dirty(bm_handle);
+        // The context still holds the handle pair that selected the dropped texture: a bitmap reloaded in place keeps
+        // its handle, and its next draw would sample the old texture
+        render_context_->invalidate_texture_cache();
     }
 
     void EditorRenderer::texture_free(int bm_handle)
@@ -1250,6 +1268,14 @@ namespace gr::d3d11
     void EditorRenderer::reset_solid_cache_after_boolean()
     {
         solid_renderer_->reset_cache_after_boolean();
+    }
+
+    bool EditorRenderer::draw_terrain(const EditorTerrainDraw& draw)
+    {
+        // What RED queued before the terrain draws under it
+        flush_batches();
+        return terrain_renderer_->draw(draw, prepare_draw(rf::gr::solid_mode, false),
+                                       g_editor_settings.show_back_faces ? D3D11_CULL_NONE : D3D11_CULL_BACK);
     }
 
     bool EditorRenderer::upload_af_lightmap_atlas(const alpine_lightmap::ReadResult& section,

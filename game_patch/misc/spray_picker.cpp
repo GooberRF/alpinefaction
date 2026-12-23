@@ -197,12 +197,12 @@ void spray_picker_render()
                 rf::gr::bitmap_clamp_mode);
         }
         else {
-            // Placeholder tile + (truncated) filename for a texture that failed to load.
+            // Placeholder tile + (truncated) name for a texture that failed to load.
             rf::gr::set_color(50, 50, 50, 255);
             rf::gr::rect(dx, dy, lo.thumb, lo.thumb);
             rf::gr::set_color(90, 90, 90, 255);
             hud_rect_border(dx, dy, lo.thumb, lo.thumb, 1);
-            const char* name = spray_texture_name(static_cast<uint16_t>(i));
+            const char* name = spray_display_name(static_cast<uint16_t>(i));
             if (name) {
                 const std::string fit = hud_fit_string(name, lo.thumb - static_cast<int>(8 * lo.scale),
                     nullptr, font);
@@ -222,23 +222,6 @@ void spray_picker_render()
             rf::gr::set_color(255, 255, 255, 200);
             hud_rect_border(dx - 1, dy - 1, lo.thumb + 2, lo.thumb + 2,
                 std::max(1, static_cast<int>(2 * lo.scale)));
-        }
-
-        // Index badge: a small darkened box in the bottom-right corner showing this spray's number.
-        {
-            const std::string num = std::to_string(i);
-            const int fh = rf::gr::get_font_height(font);
-            const auto num_size = rf::gr::get_string_size(num, font);
-            const int bpad = std::max(2, static_cast<int>(3 * lo.scale));
-            const int box_w = num_size.first + bpad * 2;
-            const int box_h = fh + bpad;
-            const int box_x = dx + lo.thumb - box_w;
-            const int box_y = dy + lo.thumb - box_h;
-            rf::gr::set_color(0, 0, 0, 180);
-            rf::gr::rect(box_x, box_y, box_w, box_h);
-            rf::gr::set_color(255, 255, 255, 255);
-            rf::gr::string_aligned(rf::gr::ALIGN_CENTER, box_x + box_w / 2,
-                box_y + (box_h - fh) / 2, num.c_str(), font);
         }
     }
 

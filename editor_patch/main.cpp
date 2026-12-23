@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <format>
 #include <algorithm>
 #include <set>
 #include <unordered_map>
@@ -34,6 +35,7 @@
 #include <patch_common/CodeInjection.h>
 #include <crash_handler_stub.h>
 #include "alpine_color_picker.h"
+#include "bindings.h"
 #include "command_line.h"
 #include "exports.h"
 #include "editor_settings.h"
@@ -47,7 +49,9 @@
 #include "mesh.h"
 #include "alpine_obj.h"
 #include "geometry.h"
+#include "draw_brush.h"
 #include "gizmo.h"
+#include "grid_units.h"
 #include "textures.h"
 #include "meshes.h"
 #include "sounds.h"
@@ -66,6 +70,7 @@
 #include "mesh_browser.h"
 #include "placement_panel.h"
 #include "mover_path.h"
+#include "modern_camera.h"
 #include "liquid_emission.h"
 #include "selection.h"
 #include "viewport_input.h"
@@ -723,6 +728,11 @@ CodeInjection CFormView_PostCreate_injection{
                 texture_mode_panel_created(hwnd, panel->map_type);
             }
         }
+        else if (lpszTemplateName == MAKEINTRESOURCE(IDD_BRUSH_MODE_PANEL)) {
+            if (HWND hwnd = WndToHandle(reinterpret_cast<CWnd*>(static_cast<uintptr_t>(regs.edi)))) {
+                draw_brush_panel_created(hwnd);
+            }
+        }
     },
 };
 
@@ -738,6 +748,7 @@ CodeInjection CDialog_DoModal_injection{
         if (lpszTemplateName == MAKEINTRESOURCE(IDD_TRIGGER_PROPERTIES) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_ROOM_EFFECT_PROPERTIES) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_LEVEL_PROPERTIES) ||
+            lpszTemplateName == MAKEINTRESOURCE(IDD_LIGHT_PROPERTIES) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_UV_UNWRAP) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_BRUSH_PROPERTIES) ||
             lpszTemplateName == MAKEINTRESOURCE(IDD_FACE_SPLIT) ||
@@ -874,6 +885,73 @@ void __fastcall DedLight_UpdateLevelLight_new(void *this_)
     DedLight_UpdateLevelLight_hook.call_target(this_);
 }
 
+// Lightmaps bake each light at its current color, so a static alternating light is held at its on color rather than
+// whatever phase the editor's idle animation has reached
+static bool level_light_bakes_on(const GameLevelLight& light)
+{
+    return !light.dynamic && (light.state == 3 || light.state == 4);
+}
+
+void __fastcall level_light_init(GameLevelLight* light);
+FunHook<decltype(level_light_init)> level_light_init_hook{0x0047F130, level_light_init};
+void __fastcall level_light_init(GameLevelLight* light)
+{
+    level_light_init_hook.call_target(light);
+    if (level_light_bakes_on(*light) && light->gr_light_handle > -1) {
+        light_set_color(light->gr_light_handle, light->on_intensity, light->hue_r, light->hue_g, light->hue_b);
+    }
+}
+
+void __fastcall level_light_update(GameLevelLight* light, int edx, float frame_time);
+FunHook<decltype(level_light_update)> level_light_update_hook{0x0047F420, level_light_update};
+void __fastcall level_light_update(GameLevelLight* light, int edx, float frame_time)
+{
+    if (!level_light_bakes_on(*light)) {
+        level_light_update_hook.call_target(light, edx, frame_time);
+    }
+}
+
+// Grays out what the initial state ignores: Off (1) and On (2) hold one intensity, only the alternating states
+// blink. Undefined (0), which a mixed selection shows, keeps everything.
+static void light_properties_update_state_controls(CLightDialog& dlg)
+{
+    const int state = dlg.initial_state;
+    const bool blinks = state != 1 && state != 2;
+    dlg.on_intensity_spinner->enable(state != 1);
+    dlg.off_intensity_spinner->enable(state != 2);
+    for (DedFloatSpinner* spinner : {dlg.on_time_spinner, dlg.on_time_variance_spinner, dlg.off_time_spinner,
+                                     dlg.off_time_variance_spinner}) {
+        spinner->enable(blinks);
+    }
+    EnableWindow(dlg.get_dlg_item(IDC_LIGHT_FADE)->_d.m_hWnd, blinks);
+}
+
+CodeInjection light_properties_init_dialog_injection{
+    0x00468E21,
+    [](auto& regs) {
+        auto* dlg = reinterpret_cast<CLightDialog*>(static_cast<uintptr_t>(regs.esi));
+        // The last stock replace_placeholder's result, to chain the tab order on as RED 1.0 did
+        void* prev = reinterpret_cast<void*>(static_cast<uintptr_t>(regs.eax));
+        prev = dlg->replace_placeholder(IDC_LIGHT_ON_TIME, dlg->on_time_spinner, prev);
+        prev = dlg->replace_placeholder(IDC_LIGHT_ON_TIME_VARIANCE, dlg->on_time_variance_spinner, prev);
+        prev = dlg->replace_placeholder(IDC_LIGHT_OFF_INTENSITY, dlg->off_intensity_spinner, prev);
+        prev = dlg->replace_placeholder(IDC_LIGHT_OFF_TIME, dlg->off_time_spinner, prev);
+        dlg->replace_placeholder(IDC_LIGHT_OFF_TIME_VARIANCE, dlg->off_time_variance_spinner, prev);
+        light_properties_update_state_controls(*dlg);
+    },
+};
+
+void __fastcall CLightDialog_OnInitialStateChange(CLightDialog* this_);
+FunHook<decltype(CLightDialog_OnInitialStateChange)> CLightDialog_OnInitialStateChange_hook{
+    0x00469440,
+    CLightDialog_OnInitialStateChange,
+};
+void __fastcall CLightDialog_OnInitialStateChange(CLightDialog* this_)
+{
+    CLightDialog_OnInitialStateChange_hook.call_target(this_);
+    light_properties_update_state_controls(*this_);
+}
+
 struct CTextureBrowserDialog;
 rf::String * __fastcall CTextureBrowserDialog_GetFolderName(CTextureBrowserDialog *this_, int edx, rf::String *folder_name);
 FunHook CTextureBrowserDialog_GetFolderName_hook{
@@ -915,28 +993,49 @@ void* __fastcall DedClutter_ct(void* this_, int edx)
     return result;
 }
 
-// 0x004B74E0: two empty strings match, otherwise a case-insensitive compare.
-static bool red_vstring_iequals(const VString& a, const VString& b)
+// Stock ctor leaves the skin count unset and only entity.tbl classes fill it; zero keeps unknown classes inert.
+void* __fastcall DedEntity_ct(void* this_, int edx);
+FunHook DedEntity_ct_hook{
+    0x0044F930,
+    DedEntity_ct,
+};
+void* __fastcall DedEntity_ct(void* this_, int edx)
 {
-    if (a.max_len == 0 || b.max_len == 0) {
-        return a.max_len == 0 && b.max_len == 0;
-    }
-    return _stricmp(a.buf, b.buf) == 0;
+    void* result = DedEntity_ct_hook.call_target(this_, edx);
+    static_cast<DedEntity*>(this_)->num_skins = 0;
+    return result;
 }
 
-static bool red_clutter_class_known(void* level, const VString& class_name)
-{
-    const auto& classes = static_cast<CDedLevel*>(level)->object_classes;
-    for (int i = 0; i < classes.size; ++i) {
-        if (red_vstring_iequals(class_name, classes.data_ptr[i]->name)) {
-            return true;
+// The dialog's OnInitDialog dereferences the class lookup unchecked, so refuse to open it for a class the lookup
+// can't find.
+CallHook<int __fastcall(CEntityDialog*)> CEntityDialog_DoModal_hook{
+    0x00404022,
+    [](CEntityDialog* dlg) FASTCALL_LAMBDA {
+        if (!ded_entity_class_find(dlg->class_name.c_str())) {
+            editor_report_blocking("Level", "Entity Properties",
+                std::format("Entity class \"{}\" is not in entity.tbl.", dlg->class_name.c_str()));
+            return IDCANCEL;
         }
-    }
-    return false;
-}
+        return CEntityDialog_DoModal_hook.call_target(dlg);
+    },
+};
 
-// Surface the silent failures above in the editor log: a class missing from clutter.tbl, or a known
-// class whose mesh did not load (0x004BFC30 returns null for that too).
+// Same for clutter when the whole selection shares one class.
+CodeInjection CClutterDialog_DoModal_injection{
+    0x00405EE7,
+    [](auto& regs) {
+        auto* dlg = reinterpret_cast<CClutterDialog*>(static_cast<uintptr_t>(regs.ecx));
+        if (dlg->same_class && !ded_clutter_class_find(dlg->class_name.c_str())) {
+            editor_report_blocking("Level", "Clutter Properties",
+                std::format("Clutter class \"{}\" is not in clutter.tbl.", dlg->class_name.c_str()));
+            regs.eax = IDCANCEL;
+            regs.eip = 0x00405EED;
+        }
+    },
+};
+
+// Log clutter the stock add path fails silently: a class missing from clutter.tbl, or a known class whose
+// mesh did not load (0x004BFC30 returns null for that too).
 void __fastcall CDedLevel_AddClutter(void* this_, int edx, DedObject* obj, int flag);
 FunHook CDedLevel_AddClutter_hook{
     0x004151C0,
@@ -948,7 +1047,7 @@ void __fastcall CDedLevel_AddClutter(void* this_, int edx, DedObject* obj, int f
     if (obj->vmesh) {
         return;
     }
-    if (red_clutter_class_known(this_, obj->class_name)) {
+    if (level_has_object_class(static_cast<CDedLevel*>(this_), obj->class_name)) {
         LogDlg_Append(GetLogDlg(), "Clutter mesh failed to load: %s (UID %d)\n", obj->class_name.c_str(), obj->uid);
     }
     else {
@@ -1106,7 +1205,86 @@ void CMainFrame_SelectObjectByUid(CWnd* this_)
 
 void CMainFrame_InvertSelection(CWnd* this_)
 {
-    AddrCaller{0x0042E890}.this_call(GetLevelFromMainFrame(this_));
+    static_cast<CDedLevel*>(GetLevelFromMainFrame(this_))->invert_selection();
+    RedrawEditorAfterModification();
+}
+
+// Each mode's deselect, as switching edit mode runs it (0x00426265)
+static void deselect_all_in_edit_mode(CDedLevel& level)
+{
+    switch (level.edit_mode) {
+        case DedEditMode::Brush:
+            level.deselect_all_brushes();
+            break;
+        case DedEditMode::Face:
+        case DedEditMode::Texture:
+            level.deselect_all_faces();
+            break;
+        case DedEditMode::Vertex:
+            level.deselect_all_vertices();
+            break;
+        case DedEditMode::Object:
+            level.deselect_all();
+            break;
+        case DedEditMode::Group:
+            level.deselect_all_brushes_and_objects();
+            break;
+    }
+}
+
+void CMainFrame_SelectAll(CWnd* this_)
+{
+    auto& level = *static_cast<CDedLevel*>(GetLevelFromMainFrame(this_));
+    switch (level.edit_mode) {
+        case DedEditMode::Brush:
+        case DedEditMode::Object:
+        case DedEditMode::Group:
+            // Invert toggles every brush or object it can pick, so from none it selects all of them
+            deselect_all_in_edit_mode(level);
+            level.invert_selection();
+            break;
+        case DedEditMode::Face:
+        case DedEditMode::Vertex:
+        case DedEditMode::Texture:
+            // Invert only works in the brushes that already have a selection in this mode, so fill those
+            level.for_each_brush([&](BrushNode& brush) {
+                auto* solid = static_cast<GSolid*>(brush.geometry);
+                if (!solid) {
+                    return;
+                }
+                if (level.edit_mode == DedEditMode::Vertex) {
+                    if (solid->vertex_selection.size > 0) {
+                        for (int i = 0; i < solid->vertices.size; ++i) {
+                            solid->vertex_selection.add(solid->vertices.data_ptr[i]);
+                        }
+                    }
+                    return;
+                }
+                auto& selection = solid->face_selection;
+                if (selection.size == 0) {
+                    return;
+                }
+                solid->for_each_face([&](GFace& face) {
+                    if (level.edit_mode == DedEditMode::Face) {
+                        selection.add(&face);
+                        return false;
+                    }
+                    // Texture mode selects by face id, so the level solid's copies follow
+                    const auto end = selection.data_ptr + selection.size;
+                    if (std::find(selection.data_ptr, end, &face) == end) {
+                        level.select_faces_by_id(face.face_id);
+                    }
+                    return false;
+                });
+            });
+            break;
+    }
+    RedrawEditorAfterModification();
+}
+
+void CMainFrame_SelectNone(CWnd* this_)
+{
+    deselect_all_in_edit_mode(*static_cast<CDedLevel*>(GetLevelFromMainFrame(this_)));
     RedrawEditorAfterModification();
 }
 
@@ -1181,6 +1359,10 @@ void __fastcall CMainFrame_OnEditUndo_new(CWnd* this_, void* edx_unused)
         mover_path_cancel_drag();
         return;
     }
+    if (draw_brush_drawing()) {
+        draw_brush_cancel();
+        return;
+    }
     // While Terrain Tools is open, Ctrl+Z / Edit > Undo undo paint strokes instead
     if (terrain_paint_active()) {
         terrain_paint_undo();
@@ -1204,6 +1386,10 @@ void __fastcall CMainFrame_OnEditRedo_new(CWnd* this_, void* edx_unused)
         mover_path_cancel_drag();
         return;
     }
+    if (draw_brush_drawing()) {
+        draw_brush_cancel();
+        return;
+    }
     if (terrain_paint_active()) {
         terrain_paint_redo();
         return;
@@ -1212,6 +1398,36 @@ void __fastcall CMainFrame_OnEditRedo_new(CWnd* this_, void* edx_unused)
         level->commit_pending_transform();
     }
     CMainFrame_OnEditRedo_hook.call_target(this_, edx_unused);
+}
+
+// Replaces the stock 6-entry camera_speed_allowed_values list; indices 0-5 keep their stock values
+static constexpr float camera_speeds[] = {0.5f, 1.0f, 2.0f, 5.0f, 10.0f, 20.0f, 40.0f, 80.0f, 160.0f};
+static constexpr int max_camera_speed_index = static_cast<int>(std::size(camera_speeds)) - 1;
+
+void __fastcall CMainFrame_fill_camera_speed_combo_new(CMainFrame* this_, void* edx_unused, float value);
+FunHook<decltype(CMainFrame_fill_camera_speed_combo_new)> CMainFrame_fill_camera_speed_combo_hook{
+    0x00449AB0, CMainFrame_fill_camera_speed_combo_new};
+void __fastcall CMainFrame_fill_camera_speed_combo_new(CMainFrame* this_, [[maybe_unused]] void* edx_unused,
+    [[maybe_unused]] float value)
+{
+    // Both callers store the index before calling; value is just the stock entry at it
+    this_->camera_speed_index = std::clamp(this_->camera_speed_index, 0, max_camera_speed_index);
+    const HWND bar = this_->top_bar_hwnd();
+    constexpr int combo_id = editor_camera_speed_combo;
+    SendDlgItemMessageA(bar, combo_id, CB_RESETCONTENT, 0, 0);
+    for (float speed : camera_speeds) {
+        const std::string label = std::format("{:g}", speed);
+        SendDlgItemMessageA(bar, combo_id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    SendDlgItemMessageA(bar, combo_id, CB_SETCURSEL, this_->camera_speed_index, 0);
+}
+
+float __fastcall CMainFrame_get_camera_speed_new(CMainFrame* this_, void* edx_unused);
+FunHook<decltype(CMainFrame_get_camera_speed_new)> CMainFrame_get_camera_speed_hook{
+    0x00448A10, CMainFrame_get_camera_speed_new};
+float __fastcall CMainFrame_get_camera_speed_new(CMainFrame* this_, [[maybe_unused]] void* edx_unused)
+{
+    return camera_speeds[std::clamp(this_->camera_speed_index, 0, max_camera_speed_index)];
 }
 
 void CMainFrame_BackLink([[maybe_unused]] CWnd* this_)
@@ -1467,9 +1683,9 @@ static void decal_patch_limit()
 
 static bool is_edit_key_held()
 {
-    return g_dinput_keys[DIK_R]
-        || g_dinput_keys[DIK_M]
-        || g_dinput_keys[DIK_S]
+    return bindings_key_down(Bind::view_rotate)
+        || bindings_key_down(Bind::view_move)
+        || bindings_key_down(Bind::view_scale)
         || g_dinput_keys[DIK_LSHIFT];
 }
 
@@ -1587,8 +1803,10 @@ int __fastcall CEditorApp_OnIdle_new(void* self, int edx, int count)
     try {
         memory_guard_idle();
         if (!headless_bake_idle()) {
+            modern_camera_idle();
             terrain_paint_idle();
             gizmo_idle();
+            draw_brush_idle();
             mover_path_idle();
             texture_mode_idle();
         }
@@ -1604,7 +1822,7 @@ CodeInjection autosave_defer_during_edit_injection{
     [](auto& regs) {
         auto* level = CDedLevel::Get();
         if (headless_bake_active() || is_edit_key_held() || (level && level->transform_in_progress) ||
-            terrain_paint_stroke_active() || gizmo_dragging() || mover_path_dragging()) {
+            terrain_paint_stroke_active() || gizmo_dragging() || mover_path_dragging() || modern_camera_active()) {
             regs.eip = 0x004831B4; // defer autosave until the text tick we are not in an edit operation
         }
         else {
@@ -1932,6 +2150,12 @@ BOOL __fastcall CMainFrame_OnCmdMsg(CWnd* this_, int, UINT nID, int nCode, void*
             case ID_INVERT_SELECTION:
                 handler = std::bind(CMainFrame_InvertSelection, this_);
                 break;
+            case ID_SELECT_ALL:
+                handler = std::bind(CMainFrame_SelectAll, this_);
+                break;
+            case ID_SELECT_NONE:
+                handler = std::bind(CMainFrame_SelectNone, this_);
+                break;
             case ID_PLAY_MULTI:
                 handler = std::bind(CMainFrame_PlayMulti, this_);
                 break;
@@ -1986,6 +2210,10 @@ BOOL __fastcall CMainFrame_OnCmdMsg(CWnd* this_, int, UINT nID, int nCode, void*
             case ID_GIZMO_ROTATE:
             case ID_GIZMO_SCALE:
             case ID_GIZMO_SNAP:
+            case ID_GIZMO_PIVOT:
+            case ID_GIZMO_VERTEX_SNAP:
+            case ID_PLAY_BUTTON:
+            case ID_PLAY_BUTTON_MENU:
             case ID_GIZMO_TEXLOCK:
             case ID_GIZMO_TEXPREVIEW:
                 handler = [nID]() { gizmo_button_clicked(nID); };
@@ -2495,6 +2723,10 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     CMainFrame_OnEditUndo_hook.install();
     CMainFrame_OnEditRedo_hook.install();
 
+    // Add 40, 80 and 160 m/s camera speeds
+    CMainFrame_fill_camera_speed_combo_hook.install();
+    CMainFrame_get_camera_speed_hook.install();
+
     // Apply patches defined in other files
     ApplyMemoryGuardPatches();
     ApplyGraphicsPatches();
@@ -2504,7 +2736,9 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     ApplyTerrainBuildPatches();
     ApplyTerrainPreviewPatches();
     ApplyViewportInputPatches();
+    ApplyModernCameraPatches();
     ApplyGizmoPatches();
+    ApplyGridUnitsPatches();
     ApplyMoverPathPatches();
     ApplyLiquidEmissionPatches();
     ApplyTextureModePatches();
@@ -2516,6 +2750,7 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     ApplyAlpineObjectPatches();
     ApplyTexturesPatches();
     ApplyEditorSettingsPatches();
+    ApplyBindingsPatches();
     ApplyLightmapPatches();
     ApplyGeometryPatches();
     ApplyAlpineLightmapPatches();
@@ -2539,6 +2774,12 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     // Fix lights sometimes not working
     DedLight_UpdateLevelLight_hook.install();
 
+    // Restore the Light Properties controls RED 1.20 hid, and bake static alternating lights at their on color
+    light_properties_init_dialog_injection.install();
+    CLightDialog_OnInitialStateChange_hook.install();
+    level_light_init_hook.install();
+    level_light_update_hook.install();
+
     // Fix crash when selecting decal texture from 'All' folder
     CTextureBrowserDialog_GetFolderName_hook.install();
 
@@ -2551,6 +2792,11 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     // Fix save crash on clutter with a class missing from clutter.tbl (uninitialized skin count)
     DedClutter_ct_hook.install();
     CDedLevel_AddClutter_hook.install();
+
+    // Fix crashes on an entity or clutter whose class is missing from its table
+    DedEntity_ct_hook.install();
+    CEntityDialog_DoModal_hook.install();
+    CClutterDialog_DoModal_injection.install();
 
     // Load alpinefaction.vpp
     vpackfile_init_injection.install();
@@ -2620,6 +2866,12 @@ extern "C" DWORD AF_DLL_EXPORT Init([[maybe_unused]] void* unused)
     // Bound file-supplied counts/sizes in the stock v3d/v3m/v3c mesh parser so a crafted
     // mesh opened/imported in the editor can't heap-overflow it (mirrors game_patch guards)
     apply_mesh_parser_hardening();
+
+    // Load a missing .vfx or .v3c mesh as null instead of raising a fatal error
+    apply_mesh_missing_file_patches();
+
+    // Keep bones a previewed animation leaves at zero weight from collapsing onto their parents
+    ApplyMeshAnimationPatches();
 
     // Increase face limit in g_boolean_find_all_pairs
     static void *found_faces_a[0x10000];

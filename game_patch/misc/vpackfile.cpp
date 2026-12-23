@@ -162,6 +162,11 @@ GameLang get_installed_game_lang()
     return installed_game_lang;
 }
 
+const char* credits_tbl_filename()
+{
+    return get_installed_game_lang() == LANG_EN ? "credits.tbl" : "localized_credits.tbl";
+}
+
 bool is_modded_game()
 {
     return g_is_modded_game;
@@ -724,7 +729,7 @@ static void vpackfile_init_new()
 
     // Switch localized tables names
     if (installation_lang != LANG_EN) {
-        write_mem_ptr(0x0043DCAB + 1, "localized_credits.tbl");
+        write_mem_ptr(0x0043DCAB + 1, credits_tbl_filename());
         write_mem_ptr(0x0043E50B + 1, "localized_endgame.tbl");
         write_mem_ptr(0x004B082B + 1, "localized_strings.tbl");
     }

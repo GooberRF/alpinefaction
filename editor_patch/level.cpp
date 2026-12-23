@@ -31,6 +31,7 @@
 #include "vehicle_factory.h"
 #include "projection_camera.h"
 #include "waypoint_helper.h"
+#include "ambience_region.h"
 #include "rope_emitter.h"
 #include "alpine_obj.h"
 #include "alpine_spinner.h"
@@ -52,6 +53,9 @@
 #include "face_list_cache.h"
 #include "memory_guard.h"
 #include "mover_path.h"
+#include "draw_brush.h"
+#include "gizmo.h"
+#include "modern_camera.h"
 
 // Forward declarations
 int get_level_rfl_version();
@@ -162,6 +166,30 @@ CodeInjection CDedLevel_construct_patch{
     },
 };
 
+// 0x004B74E0: two empty strings match, otherwise a case-insensitive compare.
+static bool red_vstring_iequals(const VString& a, const VString& b)
+{
+    if (a.max_len == 0 || b.max_len == 0) {
+        return a.max_len == 0 && b.max_len == 0;
+    }
+    return _stricmp(a.buf, b.buf) == 0;
+}
+
+bool level_has_object_class(const CDedLevel* level, const VString& class_name, std::optional<DedObjectType> type)
+{
+    const auto& classes = level->object_classes;
+    for (int i = 0; i < classes.size; ++i) {
+        const DedObjectClass* cls = classes.data_ptr[i];
+        if (type && (!cls->tmpl || cls->tmpl->type != *type)) {
+            continue;
+        }
+        if (red_vstring_iequals(class_name, cls->name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Runs before the CDedLevel constructor sorts the class list, so appended classes sort with the stock ones.
 void __fastcall CDedLevel_load_item_classes(CDedLevel* level);
 FunHook<decltype(CDedLevel_load_item_classes)> CDedLevel_load_item_classes_hook{
@@ -228,6 +256,9 @@ void __fastcall CDedLevel_DeleteContents_hooked(CDedLevel* level, void* edx_unus
     texture_mode_level_reset();
     brush_preview_level_reset();
     mover_path_level_reset();
+    gizmo_level_reset();
+    draw_brush_level_reset();
+    modern_camera_level_reset();
     // Also runs as the document closes at exit, when the views may be gone, so nothing is repainted.
     alpine_lm_reset_level_state();
 }
@@ -370,6 +401,10 @@ CodeInjection CDedLevel_LoadLevel_patch2{
                 }
                 if (chunk_id == alpine_waypoint_helper_chunk_id) {
                     waypoint_helper_deserialize_chunk(level, file, chunk_size);
+                    regs.eip = 0x0043090C;
+                }
+                if (chunk_id == alpine_ambience_region_chunk_id) {
+                    ambience_region_deserialize_chunk(level, file, chunk_size);
                     regs.eip = 0x0043090C;
                 }
                 if (chunk_id == alpine_mover_path_chunk_id) {
@@ -703,6 +738,56 @@ static void populate_isolated_face_map()
         }
         node = node->next;
     } while (node && node != head);
+}
+
+bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, LevelRayHit& hit)
+{
+    if (!level.solid) return false;
+    SolidRayQuery query;
+    query.p0 = p0;
+    query.dir = dir;
+    query.radius = 0.0f;
+    query.pos = {0.0f, 0.0f, 0.0f};
+    query.orient = identity_orient;
+    query.flags = SRQ_LEVEL_SOLID;
+    SolidRayResult result;
+    if (!level.solid->collide(query, result)) return false;
+    hit = {result.t, result.face};
+    if (hit.face) {
+        // The level geometry keeps a brush's faces until the next Build, by the brush face's id
+        const int face_id = hit.face->face_id;
+        const bool hidden = level.for_each_brush([&](BrushNode& brush) {
+            auto* geometry = static_cast<GSolid*>(brush.geometry);
+            return geometry && brush.state == BRUSH_STATE_HIDDEN &&
+                   geometry->for_each_face([&](GFace& face) { return face.face_id == face_id; });
+        });
+        if (hidden) {
+            hit.face = nullptr;
+        }
+    }
+    return true;
+}
+
+bool level_ray_hit_shown(CDedLevel& level, const Vector3& o, const Vector3& d, float reach, float& distance,
+                         GFace*& face)
+{
+    constexpr int max_hidden_faces = 8;
+    constexpr float past_hidden_face = 1e-3f;
+    float start = 0.0f;
+    for (int i = 0; i <= max_hidden_faces && start < reach; i++) {
+        const float left = reach - start;
+        LevelRayHit hit;
+        if (!level_ray_hit(level, o + d * start, d * left, hit)) return false;
+        const float t = start + hit.t * left;
+        if (!std::isfinite(t) || t < start) return false;
+        if (hit.face) {
+            distance = t;
+            face = hit.face;
+            return true;
+        }
+        start = t + past_hidden_face;
+    }
+    return false;
 }
 
 // Split any rooms that contain faces from multiple isolated brushes (geoable or
@@ -1162,7 +1247,8 @@ CodeInjection skip_alpine_objects_bounds_check{
             obj->type == DedObjectType::DED_ROPE_EMITTER ||
             obj->type == DedObjectType::DED_TERRAIN ||
             obj->type == DedObjectType::DED_DIRECTIONAL_LIGHT ||
-            obj->type == DedObjectType::DED_WAYPOINT_HELPER) {
+            obj->type == DedObjectType::DED_WAYPOINT_HELPER ||
+            obj->type == DedObjectType::DED_AMBIENCE_REGION) {
             regs.eip = 0x0041dcfa;
         }
     },
@@ -1284,6 +1370,8 @@ CodeInjection CDedLevel_SaveLevel_patch{
         directional_light_serialize_chunk(level, file);
 
         waypoint_helper_serialize_chunk(level, file);
+
+        ambience_region_serialize_chunk(level, file);
 
         mover_path_serialize_chunk(level, file);
 
@@ -1499,6 +1587,10 @@ constexpr LevelTabControl level_tab_controls[] = {
     {IDC_LEVEL_GEOMOD_TEXTURE_LABEL, LevelTab::general},
     {IDC_LEVEL_GEOMOD_TEXTURE, LevelTab::general},
     {IDC_LEVEL_GEOMOD_TEXTURE_BROWSE, LevelTab::general},
+    {IDC_LEVEL_CRATER_TEXTURE_PPM_LABEL, LevelTab::general},
+    {IDC_LEVEL_CRATER_TEXTURE_PPM, LevelTab::general},
+    {IDC_LEVEL_CRATER_TEXTURE_PPM_SPIN, LevelTab::general},
+    {IDC_LEVEL_CRATER_TEXTURE_PPM_HINT, LevelTab::general},
     {IDC_LEVEL_HARDNESS_LABEL, LevelTab::general},
     {IDC_LEVEL_HARDNESS, LevelTab::general},
     {IDC_LEVEL_HARDNESS_SPIN, LevelTab::general},
@@ -1532,17 +1624,22 @@ constexpr LevelTabControl level_tab_controls[] = {
     {IDC_OVERRIDE_MESH_AMBIENT_LIGHT_MODIFIER, LevelTab::lighting},
     {IDC_MESH_AMBIENT_LIGHT_MODIFIER_LABEL, LevelTab::lighting},
     {IDC_MESH_AMBIENT_LIGHT_MODIFIER, LevelTab::lighting},
+    {IDC_MESH_AMBIENT_LIGHT_MODIFIER_SPIN, LevelTab::lighting},
     {IDC_SUN_GROUP, LevelTab::lighting},
     {IDC_SUN_ENABLE, LevelTab::lighting},
     {IDC_SUN_SET_FROM_CAMERA, LevelTab::lighting},
     {IDC_SUN_YAW_LABEL, LevelTab::lighting},
     {IDC_SUN_YAW, LevelTab::lighting},
+    {IDC_SUN_YAW_SPIN, LevelTab::lighting},
     {IDC_SUN_PITCH_LABEL, LevelTab::lighting},
     {IDC_SUN_PITCH, LevelTab::lighting},
+    {IDC_SUN_PITCH_SPIN, LevelTab::lighting},
     {IDC_SUN_INTENSITY_LABEL, LevelTab::lighting},
     {IDC_SUN_INTENSITY, LevelTab::lighting},
+    {IDC_SUN_INTENSITY_SPIN, LevelTab::lighting},
     {IDC_SUN_SPREAD_ANGLE_LABEL, LevelTab::lighting},
     {IDC_SUN_SPREAD_ANGLE, LevelTab::lighting},
+    {IDC_SUN_SPREAD_ANGLE_SPIN, LevelTab::lighting},
     {IDC_SUN_COLOR_LABEL, LevelTab::lighting},
     {IDC_SUN_COLOR_SWATCH, LevelTab::lighting},
     {IDC_SUN_COLOR_CHANGE, LevelTab::lighting},
@@ -1566,34 +1663,48 @@ constexpr LevelTabControl level_tab_controls[] = {
     {IDC_LIGHTMAP_COMPRESSION, LevelTab::lightmaps},
 
     {IDC_STARTS_WITH_HEADLAMP, LevelTab::gameplay},
+    {IDC_PLAYERS_START_WITH_JETPACKS, LevelTab::gameplay},
     {IDC_VEHICLE_FLIGHT_CEILING_ENABLE, LevelTab::gameplay},
     {IDC_VEHICLE_FLIGHT_CEILING_LABEL, LevelTab::gameplay},
     {IDC_VEHICLE_FLIGHT_CEILING, LevelTab::gameplay},
+    {IDC_VEHICLE_FLIGHT_CEILING_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_GROUP, LevelTab::gameplay},
     {IDC_PAYLOAD_PUSH_SPEED_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_PUSH_SPEED, LevelTab::gameplay},
+    {IDC_PAYLOAD_PUSH_SPEED_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_ROLLBACK_SPEED_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_ROLLBACK_SPEED, LevelTab::gameplay},
+    {IDC_PAYLOAD_ROLLBACK_SPEED_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_CART_ACCEL_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_CART_ACCEL, LevelTab::gameplay},
+    {IDC_PAYLOAD_CART_ACCEL_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_TIME_BONUS_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_TIME_BONUS, LevelTab::gameplay},
+    {IDC_PAYLOAD_TIME_BONUS_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_HEAL_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_HEAL, LevelTab::gameplay},
+    {IDC_PAYLOAD_HEAL_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_OVERTIME_GRACE_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_OVERTIME_GRACE, LevelTab::gameplay},
+    {IDC_PAYLOAD_OVERTIME_GRACE_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_HEADING, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_BASE_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_PER_CHECKPOINT_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_FINAL_STRETCH_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_ATTACKER_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_ATTACKER_BASE, LevelTab::gameplay},
+    {IDC_PAYLOAD_RESPAWN_ATTACKER_BASE_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_ATTACKER_PER_CHECKPOINT, LevelTab::gameplay},
+    {IDC_PAYLOAD_RESPAWN_ATTACKER_PER_CHECKPOINT_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_ATTACKER_FINAL_STRETCH, LevelTab::gameplay},
+    {IDC_PAYLOAD_RESPAWN_ATTACKER_FINAL_STRETCH_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_DEFENDER_LABEL, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_DEFENDER_BASE, LevelTab::gameplay},
+    {IDC_PAYLOAD_RESPAWN_DEFENDER_BASE_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_DEFENDER_PER_CHECKPOINT, LevelTab::gameplay},
+    {IDC_PAYLOAD_RESPAWN_DEFENDER_PER_CHECKPOINT_SPIN, LevelTab::gameplay},
     {IDC_PAYLOAD_RESPAWN_DEFENDER_FINAL_STRETCH, LevelTab::gameplay},
+    {IDC_PAYLOAD_RESPAWN_DEFENDER_FINAL_STRETCH_SPIN, LevelTab::gameplay},
     {IDC_LEGACY_CYCLIC_TIMERS, LevelTab::compatibility},
     {IDC_LEGACY_MOVERS, LevelTab::compatibility},
     {IDC_LEGACY_LIGHTING, LevelTab::compatibility},
@@ -2289,6 +2400,12 @@ constexpr PayloadRespawnRow payload_attacker_respawn_row{IDC_PAYLOAD_RESPAWN_ATT
 constexpr PayloadRespawnRow payload_defender_respawn_row{IDC_PAYLOAD_RESPAWN_DEFENDER_BASE,
                                                          IDC_PAYLOAD_RESPAWN_DEFENDER_PER_CHECKPOINT,
                                                          IDC_PAYLOAD_RESPAWN_DEFENDER_FINAL_STRETCH};
+constexpr PayloadRespawnRow payload_attacker_respawn_spin_row{IDC_PAYLOAD_RESPAWN_ATTACKER_BASE_SPIN,
+                                                              IDC_PAYLOAD_RESPAWN_ATTACKER_PER_CHECKPOINT_SPIN,
+                                                              IDC_PAYLOAD_RESPAWN_ATTACKER_FINAL_STRETCH_SPIN};
+constexpr PayloadRespawnRow payload_defender_respawn_spin_row{IDC_PAYLOAD_RESPAWN_DEFENDER_BASE_SPIN,
+                                                              IDC_PAYLOAD_RESPAWN_DEFENDER_PER_CHECKPOINT_SPIN,
+                                                              IDC_PAYLOAD_RESPAWN_DEFENDER_FINAL_STRETCH_SPIN};
 
 static void set_payload_respawn_row(HWND hdlg, const PayloadRespawnRow& row, const payload::RespawnExtras& extras)
 {
@@ -2305,6 +2422,42 @@ static void read_payload_respawn_row(HWND hdlg, const PayloadRespawnRow& row, pa
     read_dlg_float(hdlg, row.final_stretch, extras.final_stretch, -limit, limit);
 }
 
+static void init_payload_respawn_spinners(HWND hdlg, const PayloadRespawnRow& row, const PayloadRespawnRow& spin_row)
+{
+    constexpr float limit = payload::max_respawn_extra;
+    alpine_spinner_init(hdlg, row.base, spin_row.base, 0.5f, -limit, limit, 1);
+    alpine_spinner_init(hdlg, row.per_checkpoint, spin_row.per_checkpoint, 0.5f, -limit, limit, 1);
+    alpine_spinner_init(hdlg, row.final_stretch, spin_row.final_stretch, 0.5f, -limit, limit, 1);
+}
+
+// Ranges bound clicks and drags only; typed values go through OnOK's own validation
+static void level_dialog_init_spinners(HWND hdlg)
+{
+    alpine_spinner_init(hdlg, IDC_LEVEL_CRATER_TEXTURE_PPM, IDC_LEVEL_CRATER_TEXTURE_PPM_SPIN, 1.0f, 0.0f,
+                        alpine_spinner_unbounded, 1);
+    alpine_spinner_init(hdlg, IDC_MESH_AMBIENT_LIGHT_MODIFIER, IDC_MESH_AMBIENT_LIGHT_MODIFIER_SPIN, 0.1f, 0.0f,
+                        alpine_spinner_unbounded, 3);
+    alpine_spinner_init(hdlg, IDC_SUN_YAW, IDC_SUN_YAW_SPIN, 1.0f, 0.0f, 360.0f, 3);
+    alpine_spinner_init(hdlg, IDC_SUN_PITCH, IDC_SUN_PITCH_SPIN, 1.0f, 0.0f, 90.0f, 3);
+    alpine_spinner_init(hdlg, IDC_SUN_INTENSITY, IDC_SUN_INTENSITY_SPIN, 0.05f, 0.0f, 10.0f, 3);
+    alpine_spinner_init(hdlg, IDC_SUN_SPREAD_ANGLE, IDC_SUN_SPREAD_ANGLE_SPIN, 0.5f, 0.0f, 45.0f, 3);
+    alpine_spinner_init(hdlg, IDC_VEHICLE_FLIGHT_CEILING, IDC_VEHICLE_FLIGHT_CEILING_SPIN, 1.0f,
+                        -alpine_spinner_unbounded, alpine_spinner_unbounded, 3);
+    alpine_spinner_init(hdlg, IDC_PAYLOAD_PUSH_SPEED, IDC_PAYLOAD_PUSH_SPEED_SPIN, 0.1f, payload::min_push_speed,
+                        payload::max_push_speed, 2);
+    alpine_spinner_init(hdlg, IDC_PAYLOAD_ROLLBACK_SPEED, IDC_PAYLOAD_ROLLBACK_SPEED_SPIN, 0.05f, 0.0f,
+                        payload::max_rollback_speed, 2);
+    alpine_spinner_init(hdlg, IDC_PAYLOAD_CART_ACCEL, IDC_PAYLOAD_CART_ACCEL_SPIN, 0.1f, payload::min_cart_accel,
+                        payload::max_cart_accel, 2);
+    alpine_spinner_init(hdlg, IDC_PAYLOAD_TIME_BONUS, IDC_PAYLOAD_TIME_BONUS_SPIN, 1.0f, 0.0f,
+                        payload::max_checkpoint_time_bonus, 1);
+    alpine_spinner_init(hdlg, IDC_PAYLOAD_HEAL, IDC_PAYLOAD_HEAL_SPIN, 1.0f, 0.0f, payload::max_heal_per_second, 1);
+    alpine_spinner_init(hdlg, IDC_PAYLOAD_OVERTIME_GRACE, IDC_PAYLOAD_OVERTIME_GRACE_SPIN, 1.0f, 0.0f,
+                        payload::max_overtime_grace, 1);
+    init_payload_respawn_spinners(hdlg, payload_attacker_respawn_row, payload_attacker_respawn_spin_row);
+    init_payload_respawn_spinners(hdlg, payload_defender_respawn_row, payload_defender_respawn_spin_row);
+}
+
 // load AlpineLevelProperties settings when opening level properties dialog
 CodeInjection CLevelDialog_OnInitDialog_patch{
     0x004676C0,
@@ -2319,11 +2472,13 @@ CodeInjection CLevelDialog_OnInitDialog_patch{
         CheckDlgButton(hdlg, IDC_LEGACY_CYCLIC_TIMERS, alpine_level_props.legacy_cyclic_timers ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hdlg, IDC_LEGACY_MOVERS, alpine_level_props.legacy_movers ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hdlg, IDC_STARTS_WITH_HEADLAMP, alpine_level_props.starts_with_headlamp ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hdlg, IDC_PLAYERS_START_WITH_JETPACKS, alpine_level_props.players_start_with_jetpacks ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(hdlg, IDC_OVERRIDE_MESH_AMBIENT_LIGHT_MODIFIER, alpine_level_props.override_static_mesh_ambient_light_modifier ? BST_CHECKED : BST_UNCHECKED);
         char buffer[32];
         std::snprintf(buffer, sizeof(buffer), "%.3f", alpine_level_props.static_mesh_ambient_light_modifier);
         SetDlgItemTextA(hdlg, IDC_MESH_AMBIENT_LIGHT_MODIFIER, buffer);
         CheckDlgButton(hdlg, IDC_RF2_STYLE_GEOMOD, alpine_level_props.rf2_style_geomod ? BST_CHECKED : BST_UNCHECKED);
+        alpine_dlg_set_float_field_exact(hdlg, IDC_LEVEL_CRATER_TEXTURE_PPM, alpine_level_props.crater_texture_ppm);
         CheckDlgButton(hdlg, IDC_VEHICLE_FLIGHT_CEILING_ENABLE, alpine_level_props.vehicle_flight_ceiling_enabled ? BST_CHECKED : BST_UNCHECKED);
         char ceiling_buffer[32];
         std::snprintf(ceiling_buffer, sizeof(ceiling_buffer), "%.3f", alpine_level_props.vehicle_flight_ceiling);
@@ -2372,6 +2527,7 @@ CodeInjection CLevelDialog_OnInitDialog_patch{
         CheckDlgButton(hdlg, IDC_SUN_LIQUID_OCCLUDES, alpine_level_props.sun_liquid_occludes ? BST_CHECKED : BST_UNCHECKED);
 
         minimap_init_controls(hdlg, alpine_level_props);
+        level_dialog_init_spinners(hdlg);
         level_dialog_init_tabs(hdlg);
 
         if (reinterpret_cast<WNDPROC>(GetWindowLongPtrA(hdlg, GWLP_WNDPROC)) != LevelDialogSubclassProc) {
@@ -2390,6 +2546,7 @@ CodeInjection CLevelDialog_OnOK_patch{
         alpine_level_props.legacy_cyclic_timers = IsDlgButtonChecked(hdlg, IDC_LEGACY_CYCLIC_TIMERS) == BST_CHECKED;
         alpine_level_props.legacy_movers = IsDlgButtonChecked(hdlg, IDC_LEGACY_MOVERS) == BST_CHECKED;
         alpine_level_props.starts_with_headlamp = IsDlgButtonChecked(hdlg, IDC_STARTS_WITH_HEADLAMP) == BST_CHECKED;
+        alpine_level_props.players_start_with_jetpacks = IsDlgButtonChecked(hdlg, IDC_PLAYERS_START_WITH_JETPACKS) == BST_CHECKED;
         alpine_level_props.override_static_mesh_ambient_light_modifier = IsDlgButtonChecked(hdlg, IDC_OVERRIDE_MESH_AMBIENT_LIGHT_MODIFIER) == BST_CHECKED;
         char buffer[64] = {};
         GetDlgItemTextA(hdlg, IDC_MESH_AMBIENT_LIGHT_MODIFIER, buffer, static_cast<int>(sizeof(buffer)));
@@ -2402,6 +2559,7 @@ CodeInjection CLevelDialog_OnOK_patch{
             alpine_level_props.static_mesh_ambient_light_modifier = modifier;
         }
         alpine_level_props.rf2_style_geomod = IsDlgButtonChecked(hdlg, IDC_RF2_STYLE_GEOMOD) == BST_CHECKED;
+        read_dlg_float(hdlg, IDC_LEVEL_CRATER_TEXTURE_PPM, alpine_level_props.crater_texture_ppm, 0.0f, FLT_MAX);
         alpine_level_props.vehicle_flight_ceiling_enabled = IsDlgButtonChecked(hdlg, IDC_VEHICLE_FLIGHT_CEILING_ENABLE) == BST_CHECKED;
         read_dlg_float(hdlg, IDC_VEHICLE_FLIGHT_CEILING, alpine_level_props.vehicle_flight_ceiling, -FLT_MAX, FLT_MAX);
         payload::LevelRules& payload_rules = alpine_level_props.payload_rules;

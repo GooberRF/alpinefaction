@@ -37,6 +37,7 @@
 #include "gr_d3d11_hooks.h"
 #include "../gr_ghost_mesh.h"
 #include "../../misc/settings_registry.h"
+#include "../../object/object.h"
 #include <common/gr_d3d11/gr_d3d11_terrain.h>
 #include <common/gr_d3d11/gr_d3d11_liquid.h>
 #include <common/gr_d3d11/gr_d3d11_mesh.h>
@@ -788,18 +789,16 @@ namespace gr::d3d11
         }
     }
 
+    void flush_scene_outlines()
+    {
+        if (renderer) {
+            renderer->flush_scene_outlines();
+        }
+    }
+
     bool set_skip_mesh_light_gather(bool skip)
     {
         return std::exchange(skip_mesh_light_gather, skip);
-    }
-
-    void flush_outlines_before_fpgun()
-    {
-        // Called from a gameplay-side hook (player_fpgun.cpp), so unlike the gr_* vtable
-        // entries above it can be reached without the renderer being constructed.
-        if (renderer) {
-            renderer->flush_outlines_before_fpgun();
-        }
     }
 
     bool render_particle_emitter(rf::ParticleEmitter* emitter, float interp_dt, int* out_drawn, int* out_draws)
@@ -919,7 +918,9 @@ namespace gr::d3d11
             renderer->set_fullscreen_state(false);
             return;
         }
-        renderer->set_fullscreen_state(want_fullscreen);
+        if (!renderer->set_fullscreen_state(want_fullscreen)) {
+            rf::gr::screen.window_mode = rf::gr::WINDOWED;
+        }
     }
 
     rf::ubyte project_vertex_new(rf::gr::Vertex* v)
@@ -1255,6 +1256,8 @@ namespace gr::d3d11
             if (g_alpine_game_config.shadow_quality > 0) {
                 return; // D3D11 shadow mapping handles shadows at quality > 0
             }
+            // A blob shadow is laid on the plane of the face its drop test hits
+            const MovingLiquidFacePlanes liquid_planes;
             obj_shadow_render_all_hook.call_target();
         },
     };

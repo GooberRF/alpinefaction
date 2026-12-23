@@ -4,6 +4,8 @@ Alpine Faction dedicated servers are configured with a single TOML file, called 
 
 While this reference document covers all of the available settings, the easiest way to configure a dedicated server is to use the web-based [Alpine Faction Server Configuration Utility](https://dedi.alpinefaction.com/).
 
+The in-game Host Game screen saves its setups as configs in this format, in the `saved\servers` folder of the Red Faction game directory. It can load any config placed there whose name is at most 64 characters of letters, digits, spaces, `-` and `_`, does not start or end with a space, and is not a reserved Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1` to `COM9`, `LPT1` to `LPT9`). It reads at most 64 `bot_profiles` entries, and keeps the first `server_bots` of them plus up to 33 more, which leaves room for a full roster of bots. Each of the `server_bots` bots gets a profile of its own, so a profile that several bots share is saved back once for each of them. When a setup's `[base]` does not set `geo_limit`, Host Game uses a `geo_limit` of 128 there; a level that sets its own `geo_limit` still uses its own. Settings Host Game has no option for, such as votes, inactivity and rcon profiles, are reported when a config is loaded and left out when the setup is saved, so saving over a hand-written config drops them.
+
 ## Starting a server
 
 Start a dedicated server by passing the config file to the launcher with `-ads`:
@@ -84,13 +86,14 @@ In the tables below, a Number key takes an integer or a decimal value, and an In
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `ads_version` | Integer | `2` | Config format version. Read, but not used for anything. |
-| `server_name` | String | `"Alpine Faction Server"` | Name shown in server browsers. |
+| `server_name` | String | `"Alpine Faction Server"` | Name shown in server browsers. Truncated to 127 characters. |
 | `max_players` | Integer | `8` | Player slots, clamped to 1-32. |
 | `password` | String | `""` | Join password. Empty means no password. Truncated to 16 characters. |
 | `rcon_password` | String | `""` | Legacy rcon password, truncated to 15 characters. Unless an `[[rcon_profiles]]` entry uses the same password, it creates a profile named `legacy` limited to `gt`, `kick`, `level`, `sv_pass`, `map`, `ban`, `ban_ip`, `map_ext`, `map_rest`, `map_next`, `map_rand`, `map_prev`, `sv_caplimit`, `sv_fraglimit`, `sv_gametype`, `sv_geolimit`, `sv_timelimit` and `unban_last`. |
 | `bot_shared_secret` | Integer | `0` | Secret (0-4294967295) that bot clients must present to be recognized as bots. `0` disables bot client authentication. |
 | `server_bots` | Integer | `0` | Number of server-side bots (run inside the server process), clamped to 0-31. They use the `bot_profiles` profiles and follow `ideal_player_count`. |
-| `bot_profiles` | Array of strings | `[]` | Bot profile files, relative to this config file's folder. Each joining bot takes the profile used by the fewest current bots (the earliest one on a tie), so profiles are shared out evenly. See [Bot profile files](#bot-profile-files). |
+| `bot_profiles` | Array of strings | `[]` | Bot profile files, relative to this config file's folder. An entry that is not a file name, or a file that cannot be read, still takes its place in the list, as a default bot. Each joining bot takes the profile used by the fewest current bots (the earliest one on a tie), so profiles are shared out evenly. See [Bot profile files](#bot-profile-files). |
+| `bot_teams` | Array of strings | `[]` | The team for each entry of `bot_profiles`, in the same order: `"auto"`, `"red"` or `"blue"`, case-insensitive. In team game types, a server bot that takes a profile joins that profile's team; `"auto"`, an unknown value or a missing entry lets the server pick the weaker team. Humans vs. Bots still puts every bot on Blue. |
 | `fflink_gsk` | String | `""` | FactionFiles game server key, used for stats tracking and demo uploads. If FactionFiles rejects the key at startup, the server refuses to start. Ignored with `-nogsk`. |
 | `upnp` | Boolean | `false` | Try to forward the server port with UPnP. |
 | `demo_auto_record` | Boolean | `false` | Record every level to an `.afd` demo in the `demos` folder. Recordings with no player connected are discarded. With match mode, only live matches are recorded. |
@@ -137,10 +140,10 @@ Marks players who stop playing as idle and can kick them.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `enabled` | Boolean | `true` | Track inactive players. The other keys are read only when this is true. |
-| `new_player_grace` | Number | `120` | Seconds a newly joined player is exempt (minimum 1). |
-| `allowed_inactive` | Number | `60` | Seconds of inactivity before a player is marked idle (minimum 1). |
+| `new_player_grace` | Number | `120` | Seconds a newly joined player is exempt, 1-86400. |
+| `allowed_inactive` | Number | `60` | Seconds of inactivity before a player is marked idle, 1-86400. |
 | `kick_after_warning` | Boolean | `false` | Warn idle players, then kick them if they do not respawn in time. |
-| `warning_duration` | Number | `10` | Seconds between the warning and the kick (minimum 1). Read only when `kick_after_warning` is true. |
+| `warning_duration` | Number | `10` | Seconds between the warning and the kick, 1-86400. Read only when `kick_after_warning` is true. |
 | `kick_message` | String | `"You have been marked as idle due to inactivity! You will be kicked from the game unless you respawn in the next 10 seconds."` | Warning text. Read only when `kick_after_warning` is true. |
 
 ## `[damage_notifications]`
@@ -206,7 +209,7 @@ These are read only when `enabled` is true.
 | --- | --- | --- | --- |
 | `allowed_levels` | Array of strings | `[]` | Levels players may vote for. `.rfl` is added when missing. Missing levels are downloaded at startup unless `-nodl` is used. |
 | `add_rotation_to_allowed_levels` | Boolean | `true` | Also allow every rotation level. |
-| `add_installed_to_allowed_levels` | Boolean | `false` | Also allow every installed level whose filename starts with a game type prefix, including levels installed while the server runs. |
+| `add_installed_to_allowed_levels` | Boolean | `false` | Also allow every installed level whose filename starts with a game type prefix, including levels installed while the server runs. They follow the configured levels in alphabetical order, ignoring case. |
 | `only_allow_gametype_prefix` | Boolean | `false` | Accept a level for a voted game type only if the filename has that game type's prefix (or the game type is the level's own default). |
 
 If neither the rotation nor `allowed_levels` names a level, `glass_house.rfl` is the only votable level.
@@ -245,7 +248,7 @@ If neither the rotation nor `allowed_levels` names a level, `glass_house.rfl` is
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `flag_return_time` | Number | `25` | Seconds before a dropped CTF flag returns (minimum 1). |
+| `flag_return_time` | Number | `25` | Seconds before a dropped CTF flag returns, 1-86400. |
 | `bag_return_time` | Number | `7.5` | Seconds before a dropped BAG/TBAG bag returns, 1-60. |
 | `bag_spawn_delay` | Number | `7.5` | Seconds before the BAG/TBAG bag spawns, 0-60. |
 | `sal_flag_spawn_delay` | Number | `15` | Seconds before the SAL flag spawns, 0-60. |
@@ -280,9 +283,9 @@ If neither the rotation nor `allowed_levels` names a level, `glass_house.rfl` is
 | `auto_team_balance` | Boolean | `false` | During play, move players when the team sizes differ by 2 or more on three checks in a row (checked every 15 seconds). Not used during matches. |
 | `ideal_player_count` | Integer | `32` | Target player count that bots fill up to, 1-32. At 32, bots are never removed to make room. |
 | `saving_enabled` | Boolean | game type | Let players save and load their position. On by default only in RUN. |
-| `flag_dropping` | Boolean | `true` | Let CTF flag carriers drop the flag. |
+| `flag_dropping` | Boolean | `true` | Let flag carriers drop the flag in CTF and SAL, and the cartridge in SCAV. |
 | `flag_captures_while_stolen` | Boolean | `false` | Let a team capture while its own CTF flag is stolen. |
-| `bag_multiple_spawns` | Boolean | `true` | Spawn the BAG/TBAG bag at a random home, picked again each time it returns. The homes are the level's `Bag` objects, or its super item spots when it has no `Bag` objects and more than one super item. Otherwise, as when off. Off, the bag always spawns at the first `Bag` object, else a built-in spot for some stock and community levels, else the highest priority super item, else the player start. |
+| `bag_multiple_spawns` | Boolean | `true` | Spawn the BAG/TBAG bag at a random home, picked again each time it returns. The homes are the level's `Bag` objects. Without any, a built-in spot for some stock and community levels is the only home, else every super item spot is one. Off, the bag always spawns at the first `Bag` object, else the built-in spot, else the highest priority super item. With none of these, it spawns at the player start. |
 | `pvp_damage_modifier` | Number | game type | Multiplier for damage between players, 0-100. `1.0` everywhere except RUN (`0.0`). |
 | `drop_amps` | Boolean | `false` | Players drop their damage amplifier, invulnerability, Alpine Haste, Alpine Vampire and Alpine Jetpack when they die. |
 | `drop_weapons` | Boolean | `true` | Players drop their weapon when they die. Off in PIT, GG, WO and SCAV. |
@@ -301,7 +304,7 @@ If neither the rotation nor `allowed_levels` names a level, `glass_house.rfl` is
 | `gg_rampage_rewards` | Boolean | `true` | Reward players who advance through several weapons in one life. |
 | `gg_tiers` | Array of arrays of strings | built-in tiers | Weapon progression. Each inner array is one tier of weapons.tbl names; tiers are played in order, and each player gets each tier in a random order. Unknown names are skipped and empty tiers dropped. If nothing resolves, the built-in tiers are used. |
 | `gg_final_weapon` | String | `"Riot Stick"` | Weapon for the final level. An unknown name falls back to the Riot Stick. |
-| `gg_end_with_fusion` | Boolean | `true` | After the final weapon, add a one-kill Fusion Rocket Launcher level. |
+| `gg_end_with_fusion` | Boolean | `false` | After the final weapon, add a one-kill Fusion Rocket Launcher level. |
 
 ### Spawn loadout lists
 
@@ -335,7 +338,7 @@ Loadout entry keys:
 | --- | --- | --- | --- |
 | `enabled` | Boolean | `false` | Add overtime when the time limit runs out on a tie. The other keys are read only when this is true. |
 | `time` | Integer | `5` | Overtime length in minutes, 0-60. |
-| `tie_when_flag_stolen` | Boolean | `false` | CTF: treat the game as tied while a flag is stolen. |
+| `tie_when_flag_stolen` | Boolean | `false` | CTF, SAL and SCAV: treat the game as tied while a team one capture behind carries the flag (the cartridge in SCAV). |
 | `tie_when_hill_contested` | Boolean | `true` | KOTH: treat the game as tied while a hill is contested. |
 
 ### `rounds`
@@ -390,7 +393,7 @@ How the server picks a respawn point. The defaults match the stock game.
 | `always_avoid_last` | Boolean | `false` | Never reuse the player's previous respawn point. |
 | `always_use_furthest` | Boolean | `false` | Always pick the point furthest from other players. |
 | `only_avoid_enemies` | Boolean | `false` | Ignore teammates when measuring distance to other players. |
-| `dynamic_respawns` | Boolean | `false` | Create extra respawn points at the positions of chosen items. Dedicated servers only. |
+| `dynamic_respawns` | Boolean | `false` | Create extra respawn points at the positions of chosen items. Only on servers running a config: dedicated servers, and listen servers started from Host Game. |
 | `dynamic_respawn_items` | Array of tables | `[]` | Items that create respawn points. Whenever a `spawn_selection` table is read while `dynamic_respawns` is true, the list is rebuilt from that table alone, so a level that sets any `spawn_selection` key must repeat this list. Entry keys: `item_name` (String, items.tbl name) and `min_respawn_points` (Integer, default `8`): points are created only while the level has fewer respawn points than this; `0` means always. |
 
 ### `kill_rewards`

@@ -11,6 +11,11 @@ void apply_vehicle_effects()
     }
 }
 
+bool tracers_shown()
+{
+    return g_alpine_game_config.vehicle_tracers;
+}
+
 const SettingRow rows[] = {
     {
         .id = "vehicle_driver_third_person",
@@ -50,8 +55,7 @@ const SettingRow rows[] = {
         .id = "vehicle_effects",
         .key = "VehicleEffects",
         .label = "Vehicle effects",
-        .tooltip = "Dust, sparks, spray, smoke and fire effects, with their sounds and lights, and wingtip trails, "
-                   "for vehicles.",
+        .tooltip = "Extra vehicle effects like dust, smoke and trails.",
         .category = Cat::Graphics,
         .subcategory = "Vehicles",
         .widget = Wid::Toggle,
@@ -95,6 +99,7 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::vehicle_debris_flames},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_vehicledebrisflames",
+        .sub_option_shown = [] { return g_alpine_game_config.vehicle_debris; },
     },
     {
         .id = "vehicle_tracers",
@@ -120,6 +125,7 @@ const SettingRow rows[] = {
             AGS::min_vehicle_tracer_frequency, AGS::max_vehicle_tracer_frequency},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_vehicletracers_frequency",
+        .sub_option_shown = tracers_shown,
     },
     {
         .id = "vehicle_tracer_length",
@@ -138,6 +144,7 @@ const SettingRow rows[] = {
         .ui_step = 0.5f,
         .ui_decimals = 1,
         .ui_suffix = " m",
+        .sub_option_shown = tracers_shown,
     },
     {
         .id = "vehicle_tracer_color",
@@ -150,6 +157,7 @@ const SettingRow rows[] = {
         .access = AccColor{&AGS::vehicle_tracer_color},
         .flags = SF_MP_ONLY,
         .console_cmd = "cl_vehicletracers_color",
+        .sub_option_shown = tracers_shown,
     },
     {
         .id = "vehicle_cam_recenter",
@@ -167,7 +175,7 @@ const SettingRow rows[] = {
         .id = "vehicle_cam_follow",
         .key = "VehicleCamFollow",
         .label = "Heading smoothing",
-        .tooltip = "How long the camera takes to swing round behind the vehicle; 0 is rigid.",
+        .tooltip = "How long the camera takes to swing around behind the vehicle; 0 is rigid.",
         .category = Cat::Gameplay,
         .subcategory = "Vehicles",
         .widget = Wid::Slider,
@@ -221,7 +229,7 @@ const SettingRow rows[] = {
         .id = "vehicle_cam_lookahead",
         .key = "VehicleCamLookahead",
         .label = "Turn look-ahead",
-        .tooltip = "How far the camera looks into a turn, in seconds of the vehicle's turn rate; 0 is off.",
+        .tooltip = "How far the camera leads into turns; 0 is off.",
         .category = Cat::Gameplay,
         .subcategory = "Vehicles",
         .widget = Wid::Slider,

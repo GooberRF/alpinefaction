@@ -107,10 +107,12 @@ namespace gr::d3d11
         const OutlineInfo* current_character_outline() const;
         void set_current_character_outline(const OutlineInfo* info);
         void flush(MeshRenderer& mesh_renderer);
-        // Drains vfx_queue_ only. Called where the character/v3d queues drain, as 2D
-        // rendering begins, so the .vfx outline lands under the HUD instead of over it.
+        // Drains vfx_queue_ only, once the world is drawn, so the .vfx outline lands under
+        // everything drawn after it.
         void flush_vfx();
         void flush_forced_xray(MeshRenderer& mesh_renderer);
+        // Drops what the frame left queued without drawing it, so no entry outlives the meshes it points at.
+        void discard_pending();
         void maybe_queue_bag_outline(
             rf::VifLodMesh* lod_mesh, int lod_index,
             const rf::Vector3& pos, const rf::Matrix3& orient);
@@ -164,7 +166,7 @@ namespace gr::d3d11
         // The camera the main scene was rendered from, saved alongside the
         // projection. gr_setup_3d writes rf::gr::eye_pos / eye_matrix on every call
         // and runs several more times before the frame is presented, so anything
-        // drawn from flip() has to bind these explicitly.
+        // drawn after the world pass has to bind these explicitly.
         rf::Vector3 saved_eye_pos_{};
         rf::Matrix3 saved_eye_orient_{};
         UINT next_stencil_ref_ = 1;
