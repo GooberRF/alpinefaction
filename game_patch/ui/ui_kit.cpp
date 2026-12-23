@@ -156,12 +156,18 @@ std::string ui_fit_middle(std::string_view text, int max_w, int font)
     if (text.empty() || rf::gr::get_string_size(text, font).first <= max_w) {
         return std::string{text};
     }
-    for (size_t keep = text.size(); keep > 0; --keep) {
+    // Offsets of the character boundaries, so neither side of the cut splits a character
+    std::vector<size_t> bounds{0};
+    while (bounds.back() < text.size()) {
+        bounds.push_back(gr_next_code_point_offset(text, bounds.back()));
+    }
+    const size_t num_chars = bounds.size() - 1;
+    for (size_t keep = num_chars; keep > 0; --keep) {
         const size_t left = (keep + 1) / 2;
         const size_t right = keep - left;
-        std::string candidate{text.substr(0, left)};
+        std::string candidate{text.substr(0, bounds[left])};
         candidate += "...";
-        candidate += std::string{text.substr(text.size() - right, right)};
+        candidate += text.substr(bounds[num_chars - right]);
         if (rf::gr::get_string_size(candidate, font).first <= max_w) {
             return candidate;
         }
@@ -192,7 +198,7 @@ std::string ui_fit_end(std::string_view text, int max_w, int font, bool trim_spa
 std::string ui_fit_tail(std::string_view text, int max_w, int font)
 {
     while (!text.empty() && rf::gr::get_string_size(text, font).first > max_w) {
-        text.remove_prefix(1);
+        text.remove_prefix(gr_next_code_point_offset(text, 0));
     }
     return std::string{text};
 }
@@ -204,16 +210,27 @@ std::vector<std::string> ui_wrap_text(std::string_view text, int max_w, int font
     size_t pos = 0;
     while (pos <= text.size()) {
         const size_t space = text.find(' ', pos);
-        const std::string_view word = text.substr(pos, space == std::string_view::npos ? std::string_view::npos
-                                                                                       : space - pos);
-        std::string candidate = current.empty() ? std::string{word} : current + " " + std::string{word};
-        if (!current.empty() && rf::gr::get_string_size(candidate, font).first > max_w) {
-            lines.push_back(current);
-            current = std::string{word};
-        }
-        else {
-            current = std::move(candidate);
-        }
+        std::string_view word = text.substr(pos, space == std::string_view::npos ? std::string_view::npos
+                                                                                 : space - pos);
+        // A word is one piece, except where CJK text allows a break without a space
+        std::string_view separator = " ";
+        do {
+            const std::string_view piece = word.substr(0, gr_unbreakable_prefix_length(word));
+            word.remove_prefix(piece.size());
+            std::string candidate = current;
+            if (!current.empty()) {
+                candidate += separator;
+            }
+            candidate += piece;
+            if (!current.empty() && rf::gr::get_string_size(candidate, font).first > max_w) {
+                lines.push_back(std::move(current));
+                current = std::string{piece};
+            }
+            else {
+                current = std::move(candidate);
+            }
+            separator = "";
+        } while (!word.empty());
         if (space == std::string_view::npos) {
             break;
         }
@@ -234,7 +251,7 @@ void ui_draw_wrapped(const UiContext& ctx, const UiRect& r, std::string_view tex
         lines.resize(max_lines);
         std::string& last = lines.back();
         while (!last.empty() && rf::gr::get_string_size(last + "...", font).first > r.w) {
-            last.pop_back();
+            last.erase(gr_last_code_point_offset(last));
         }
         last += "...";
     }
@@ -331,7 +348,7 @@ void ui_draw_line_block(const UiRect& r, const std::vector<std::string>& lines, 
     if (truncated && !out.empty()) {
         std::string& last = out.back();
         while (!last.empty() && rf::gr::get_string_size(last + "...", font).first > r.w) {
-            last.pop_back();
+            last.erase(gr_last_code_point_offset(last));
         }
         last += "...";
     }
@@ -339,7 +356,7 @@ void ui_draw_line_block(const UiRect& r, const std::vector<std::string>& lines, 
     int y = r.y;
     rf::gr::set_color(red, green, blue, 255);
     for (const auto& line : out) {
-        // ui_wrap_text can only break on spaces, so a single long token stays over-wide.
+        // ui_wrap_text never breaks inside a word, so a single long token stays over-wide.
         rf::gr::string(r.x, y, ui_fit_end(line, r.w, font).c_str(), font);
         y += line_h;
     }
@@ -774,7 +791,7 @@ void UiContext::apply_pending_keys()
                 break;
             case PendingKey::Kind::Backspace:
                 if (text && !text->empty()) {
-                    text->pop_back();
+                    text->erase(gr_last_code_point_offset(*text));
                     text_changed_ = true;
                     text_limit_hit_ = false;
                 }

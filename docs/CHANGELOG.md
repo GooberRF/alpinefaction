@@ -26,6 +26,12 @@ Version 1.6.0 (TBD): Not yet released
 - Make static lights with an alternating initial state bake at their on intensity in the level editor
 - Add `Select All` and `Select None` to the level editor `Tools` menu
 
+[@jyh9521](https://github.com/jyh9521)
+- Render text as UTF-8, so TrueType fonts can display non-Latin scripts
+  - Glyphs are rasterized on demand instead of up front, so a large character set does not cost hundreds of megabytes
+  - Line breaking and truncation happen on code point boundaries, including the usual CJK rules
+  - General purpose `.vf` bitmap fonts resolve to their TrueType equivalents, unless a mod replaces them
+
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
 - Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
@@ -444,12 +450,6 @@ Version 1.5.0 (Trillium): Released Nov-20-2026
 
 [@GooberRF](https://github.com/GooberRF) & [@is-this-c](https://github.com/is-this-c)
 - Add lens distortion, chromatic aberration and vignetting to the sniper and precision rifle scope views, with levels 0-2 via `r_scopeglass`: 0 off, 1 light, 2 heavy (Direct3D 11 renderer only)
-
-[@jyh9521](https://github.com/jyh9521)
-- Render text as UTF-8, so TrueType fonts can display non-Latin scripts
-  - Glyphs are rasterized on demand instead of up front, so a large character set does not cost hundreds of megabytes
-  - Line breaking and truncation happen on code point boundaries, including the usual CJK rules
-  - General purpose `.vf` bitmap fonts resolve to their TrueType equivalents
 
 [@AL2009man](https://github.com/AL2009man)
 - Use a 0-10 range for the `Mouse sensitivity` slider when `ms_scale` is Modern

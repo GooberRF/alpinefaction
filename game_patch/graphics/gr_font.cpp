@@ -1,5 +1,6 @@
 #include <format>
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <map>
@@ -24,6 +25,7 @@
 #include "../rf/bmpman.h"
 #include "../rf/multi.h"
 #include "../rf/file/file.h"
+#include "../rf/misc.h"
 #include "../bmpman/bmpman.h"
 #include "../misc/vpackfile.h"
 
@@ -112,7 +114,8 @@ private:
 
     std::string name_;
     // FT_New_Memory_Face does not copy its input, so the file has to outlive the face.
-    std::unique_ptr<std::string> file_data_;
+    // Shared between all sizes of one font: a CJK font file is easily 10 MB or more.
+    std::shared_ptr<const std::string> file_data_;
     FT_Face face_ = nullptr;
     bool digits_only_ = false;
     int height_ = 0;
@@ -132,33 +135,54 @@ constexpr int TTF_FONT_FLAG = 0x1000;
 // rf::ui globals for TrueType, but some widgets (the weapon priority list and
 // the control binding list among them) hold a separate font handle and still
 // ask for a .vf. Redirect the three general-purpose text fonts to their
-// TrueType equivalents, using the same scale factors menu_init_hook uses, so
-// those widgets get a font that can actually render the text.
+// TrueType equivalents, so those widgets get a font that can render the text.
 //
 // bigfont.vf / smallfont.vf / biggerfont.vf are deliberately left alone: they
 // hold 32-69 glyphs with a non-standard first_ascii and are special-purpose
-// glyph sets (HUD counters), not general text.
+// glyph sets (HUD counters), not general text. A font replaced by a mod is left
+// alone too, the same way menu_init_hook keeps modded fonts in the menus.
+//
 // The replacement is the same size as the bitmap font it stands in for, not a
-// resolution-scaled one. These are the sizes menu_init_hook already treats as
-// equivalent at scale 1, and they match the cell heights in the .vf headers once
-// leading is taken off. Scaling here instead would blow up every HUD element that
-// is laid out for the small bitmap font when Big HUD is off, and would also make
-// the redirect depend on a scale that is not known yet during start-up -- font
-// ids are handed out once and cached by the caller for good, so the same .vf would
+// resolution-scaled one. These are the sizes menu_init_hook treats as equivalent
+// at scale 1, and they match the cell heights in the .vf headers once leading is
+// taken off. Scaling here instead would blow up every HUD element that is laid
+// out for the small bitmap font when Big HUD is off, and would also make the
+// redirect depend on a scale that is not known yet during start-up -- font ids
+// are handed out once and cached by the caller for good, so the same .vf would
 // resolve to two different fonts and the engine would measure a string with one
 // and draw it with the other.
-static const char* redirect_vf_font(const char* name)
+struct StockTextFont
 {
-    if (string_iequals(name, "rfpc-large.vf")) {
-        return "boldfont.ttf:15";
+    const char* vf_name;
+    const char* ttf_name;
+    std::array<unsigned, 2> checksums;
+};
+
+static constexpr StockTextFont stock_text_fonts[] = {
+    // rfpc-large differs between Steam and CD game distributions
+    {"rfpc-large.vf", "boldfont.ttf:15", {0x5E7DC24Au, 0xEB80AD63u}},
+    {"rfpc-medium.vf", "regularfont.ttf:9", {0x19E7184Cu, 0x19E7184Cu}},
+    {"rfpc-small.vf", "regularfont.ttf:8", {0xAABA52E6u, 0xAABA52E6u}},
+};
+
+static bool is_stock_text_font_modded(const StockTextFont& font)
+{
+    const unsigned checksum = rf::get_file_checksum(font.vf_name);
+    if (std::ranges::find(font.checksums, checksum) != font.checksums.end()) {
+        return false;
     }
-    if (string_iequals(name, "rfpc-medium.vf")) {
-        return "regularfont.ttf:9";
+    xlog::info("Detected modded font {} ({:08X})", font.vf_name, checksum);
+    return true;
+}
+
+bool gr_is_any_stock_text_font_modded()
+{
+    // No short circuit, so every modded font is logged
+    bool any_modded = false;
+    for (const auto& font : stock_text_fonts) {
+        any_modded |= is_stock_text_font_modded(font);
     }
-    if (string_iequals(name, "rfpc-small.vf")) {
-        return "regularfont.ttf:8";
-    }
-    return nullptr;
+    return any_modded;
 }
 
 FT_Library g_freetype_lib = nullptr;
@@ -190,39 +214,67 @@ static inline ParsedFontName parse_font_name(std::string_view name)
 // on demand, so a font covers whatever the text happens to contain.
 // ============================================================================
 
+// Windows-1252 text can contain byte pairs that are also valid UTF-8: a word ending
+// in an accented capital or a sharp s, followed by an ellipsis or a closing quote.
+// Prefer the Windows-1252 reading where the UTF-8 one is not plausible here:
+// - U+0700-U+07FF (lead bytes 0xDC-0xDF) are Syriac, Thaana and N'Ko, right-to-left
+//   scripts the renderer has no layout for.
+// - U+0245 and U+027B are rare letters that collide with E acute before an ellipsis
+//   or a closing guillemet.
+static bool is_likely_windows_1252_pair(uint32_t cp)
+{
+    return (cp >= 0x700 && cp <= 0x7FF) || cp == 0x245 || cp == 0x27B;
+}
+
 // Decode one UTF-8 code point at pos and advance pos.
-// On an invalid byte it falls back to returning that single byte. That both
-// guarantees forward progress and keeps legacy Windows-1252 text working:
-// bytes 0x80-0xFF are invalid UTF-8 lead bytes, so they come back unchanged
-// and can still be looked up by their byte value.
+// Anything that is not well-formed UTF-8 (stray continuation bytes, truncated or
+// overlong sequences, surrogates, values past U+10FFFF) falls back to returning the
+// single byte. That both guarantees forward progress and keeps legacy Windows-1252
+// text working, since such bytes can still be looked up by their byte value.
 static uint32_t utf8_decode(std::string_view text, size_t& pos)
 {
     auto byte_at = [&](size_t i) { return static_cast<unsigned char>(text[i]); };
-    unsigned char lead = byte_at(pos);
-    if (lead < 0x80) {
-        ++pos;
-        return lead;
-    }
+    const unsigned char lead = byte_at(pos);
+    const size_t start = pos++;
     uint32_t cp;
-    int extra;
-    if ((lead & 0xE0) == 0xC0) { cp = lead & 0x1Fu; extra = 1; }
-    else if ((lead & 0xF0) == 0xE0) { cp = lead & 0x0Fu; extra = 2; }
-    else if ((lead & 0xF8) == 0xF0) { cp = lead & 0x07u; extra = 3; }
-    else { ++pos; return lead; }
-    if (pos + extra >= text.size()) {
-        ++pos;
+    uint32_t min_cp;
+    size_t extra;
+    if ((lead & 0xE0) == 0xC0) { cp = lead & 0x1Fu; min_cp = 0x80; extra = 1; }
+    else if ((lead & 0xF0) == 0xE0) { cp = lead & 0x0Fu; min_cp = 0x800; extra = 2; }
+    else if ((lead & 0xF8) == 0xF0) { cp = lead & 0x07u; min_cp = 0x10000; extra = 3; }
+    else { return lead; }
+    if (text.size() - start <= extra) {
         return lead;
     }
-    for (int i = 1; i <= extra; ++i) {
-        unsigned char cont = byte_at(pos + i);
+    for (size_t i = 1; i <= extra; ++i) {
+        const unsigned char cont = byte_at(start + i);
         if ((cont & 0xC0) != 0x80) {
-            ++pos;
             return lead;
         }
         cp = (cp << 6) | (cont & 0x3Fu);
     }
-    pos += extra + 1;
+    if (cp < min_cp || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) || is_likely_windows_1252_pair(cp)) {
+        return lead;
+    }
+    pos = start + extra + 1;
     return cp;
+}
+
+// Contents of a font file, shared by every size of that font that is still loaded.
+static std::shared_ptr<const std::string> load_font_file(const std::string& filename)
+{
+    static std::unordered_map<std::string, std::weak_ptr<const std::string>> files;
+    auto& cached = files[string_to_lower(filename)];
+    if (auto data = cached.lock()) {
+        return data;
+    }
+    std::optional<std::string> buffer = read_game_file(filename.c_str());
+    if (!buffer) {
+        return nullptr;
+    }
+    auto data = std::make_shared<const std::string>(std::move(*buffer));
+    cached = data;
+    return data;
 }
 
 constexpr int ATLAS_PADDING = 2;
@@ -233,8 +285,8 @@ GrNewFont::GrNewFont(std::string_view name) :
     auto [filename, size_x, size_y, digits_only] = parse_font_name(name);
     digits_only_ = digits_only;
     xlog::trace("Loading font {} size {}", filename, size_y);
-    std::optional<std::string> buffer = read_game_file(filename.c_str());
-    if (!buffer) {
+    file_data_ = load_font_file(filename);
+    if (!file_data_) {
         if (rf::File{}.find(filename.c_str())) {
             xlog::error("Cannot read all file bytes of {}", filename);
         }
@@ -244,7 +296,6 @@ GrNewFont::GrNewFont(std::string_view name) :
         throw std::runtime_error{"failed to load font"};
     }
 
-    file_data_ = std::make_unique<std::string>(std::move(*buffer));
     FT_Error error = FT_New_Memory_Face(g_freetype_lib, reinterpret_cast<const FT_Byte*>(file_data_->data()),
         static_cast<FT_Long>(file_data_->size()), 0, &face_);
     if (error) {
@@ -265,11 +316,11 @@ GrNewFont::GrNewFont(std::string_view name) :
     baseline_y_ = face_->size->metrics.ascender / 64;
     xlog::trace("line_spacing {} height {} baseline_y {}", line_spacing_, height_, baseline_y_);
 
-    // Size a page to hold roughly 250 glyphs of this font: small enough that a
-    // font using a handful of characters does not reserve megabytes, large
-    // enough that ordinary text never needs more than one or two pages.
+    // Size a page to hold at least 100 full-width glyphs of this font, or about twice
+    // as many Latin letters: small enough that a font using a handful of characters
+    // does not reserve megabytes, large enough that ordinary text needs few pages.
     int side = 1;
-    while (side < std::max(1, line_spacing_) * 16) {
+    while (side < std::max(1, line_spacing_) * 10) {
         side *= 2;
     }
     page_side_ = std::clamp(side, 128, 1024);
@@ -407,8 +458,8 @@ GrNewFont::GlyphInfo GrNewFont::rasterize(uint32_t code_point) const
         return info;
     }
 
-    // The decoder hands back bytes 0x80-0xFF unchanged because they are invalid
-    // UTF-8 lead bytes. Stock, German and French tables are Windows-1252, so
+    // The decoder hands back bytes 0x80-0xFF unchanged when they are not part of a
+    // UTF-8 sequence. Stock, German and French tables are Windows-1252, so
     // translate those to the code point FreeType expects.
     uint32_t unicode = code_point;
     if (code_point >= 0x80 && code_point <= 0xFF) {
@@ -716,34 +767,57 @@ bool ui_ttf_font_info(int font, bool& bold, int& pixel_size)
     return true;
 }
 
+static int load_ttf_font(const char* name)
+{
+    for (unsigned i = 0; i < g_fonts.size(); ++i) {
+        auto& font = g_fonts[i];
+        if (font.get_name() == name) {
+            return static_cast<int>(i | TTF_FONT_FLAG);
+        }
+    }
+    try {
+        g_fonts.emplace_back(name);
+        return static_cast<int>((g_fonts.size() - 1) | TTF_FONT_FLAG);
+    }
+    catch (std::exception& e) {
+        xlog::error("Failed to load font {}: {}", name, e.what());
+        return -1;
+    }
+}
+
+// TrueType font id standing in for a stock .vf, or -1 to load the bitmap font itself.
+static int redirect_vf_font(const char* name)
+{
+    // The scoreboard asks for its default font by name every frame, so the answer is
+    // kept: working it out reads the font file and writes to the log.
+    static std::array<std::optional<int>, std::size(stock_text_fonts)> redirects;
+    for (size_t i = 0; i < std::size(stock_text_fonts); ++i) {
+        const auto& font = stock_text_fonts[i];
+        if (!string_iequals(name, font.vf_name)) {
+            continue;
+        }
+        if (!redirects[i]) {
+            redirects[i] = is_stock_text_font_modded(font) ? -1 : load_ttf_font(font.ttf_name);
+            if (*redirects[i] != -1) {
+                xlog::info("Redirecting bitmap font {} to {}", font.vf_name, font.ttf_name);
+            }
+        }
+        return *redirects[i];
+    }
+    return -1;
+}
+
 FunHook<int(const char*, int)> gr_init_font_hook{
     0x0051F6E0,
     [](const char *name, int reserved) {
         if (rf::is_dedicated_server) {
            return -1;
         }
-        if (string_ends_with(name, ".vf")) {
-            const char* redirected = redirect_vf_font(name);
-            if (!redirected) {
-                return gr_init_font_hook.call_target(name, reserved);
-            }
-            xlog::info("Redirecting bitmap font {} to {}", name, redirected);
-            name = redirected;
+        if (string_iends_with(name, ".vf")) {
+            const int redirected = redirect_vf_font(name);
+            return redirected != -1 ? redirected : gr_init_font_hook.call_target(name, reserved);
         }
-        for (unsigned i = 0; i < g_fonts.size(); ++i) {
-            auto& font = g_fonts[i];
-            if (font.get_name() == name) {
-                return static_cast<int>(i | TTF_FONT_FLAG);
-            }
-        }
-        try {
-            g_fonts.emplace_back(name);
-            return static_cast<int>((g_fonts.size() - 1) | TTF_FONT_FLAG);
-        }
-        catch (std::exception& e) {
-            xlog::error("Failed to load font {}: {}", name, e.what());
-            return -1;
-        }
+        return load_ttf_font(name);
     },
 };
 
@@ -937,6 +1011,16 @@ size_t gr_last_code_point_offset(std::string_view text)
     return last;
 }
 
+// Byte offset just past the character that starts at pos, by the same rules.
+size_t gr_next_code_point_offset(std::string_view text, size_t pos)
+{
+    if (pos >= text.size()) {
+        return text.size();
+    }
+    utf8_decode(text, pos);
+    return pos;
+}
+
 int gr_fit_string(
     std::string& text,
     const int max_width,
@@ -971,19 +1055,29 @@ int gr_fit_string(
 // opening punctuation.
 static bool cjk_breakable(uint32_t cp)
 {
-    return (cp >= 0x2E80 && cp <= 0x9FFF)      // radicals, kana, CJK ideographs
+    return (cp >= 0x2E80 && cp <= 0x9FFF)      // radicals, punctuation, kana, ideographs
         || (cp >= 0xF900 && cp <= 0xFAFF)      // compatibility ideographs
-        || (cp >= 0x3000 && cp <= 0x303F)      // CJK punctuation
-        || (cp >= 0xFF00 && cp <= 0xFF60);     // fullwidth forms
+        || (cp >= 0xFF00 && cp <= 0xFF60)      // fullwidth forms
+        || (cp >= 0x20000 && cp <= 0x3FFFF);   // supplementary ideographs
 }
 
 static bool cjk_no_break_before(uint32_t cp)
 {
     switch (cp) {
-    case 0x3001: case 0x3002: case 0xFF0C: case 0xFF0E:
-    case 0xFF1A: case 0xFF1B: case 0xFF01: case 0xFF1F:
-    case 0x300D: case 0x300F: case 0x3011: case 0x300B:
-    case 0xFF09: case 0x2019: case 0x201D:
+    case 0x3001: case 0x3002: case 0xFF0C: case 0xFF0E:                 // commas, full stops
+    case 0xFF1A: case 0xFF1B: case 0xFF01: case 0xFF1F: case 0xFF05:    // : ; ! ? %
+    case 0x3009: case 0x300B: case 0x300D: case 0x300F: case 0x3011:    // closing brackets
+    case 0x3015: case 0x3017: case 0x3019: case 0x301B:
+    case 0xFF09: case 0xFF3D: case 0xFF5D: case 0xFF60:
+    case 0x2019: case 0x201D: case 0x301E: case 0x301F:                 // closing quotes
+    case 0x2014: case 0x2026: case 0x00B7: case 0xFF5E: case 0x301C:    // dashes, ellipsis, middle dot
+    case 0x3005: case 0x303B: case 0x309D: case 0x309E:                 // iteration marks
+    case 0x30FB: case 0x30FC: case 0x30FD: case 0x30FE:
+    case 0x3041: case 0x3043: case 0x3045: case 0x3047: case 0x3049:    // small kana
+    case 0x3063: case 0x3083: case 0x3085: case 0x3087: case 0x308E:
+    case 0x30A1: case 0x30A3: case 0x30A5: case 0x30A7: case 0x30A9:
+    case 0x30C3: case 0x30E3: case 0x30E5: case 0x30E7: case 0x30EE:
+    case 0x30F5: case 0x30F6:
         return true;
     default:
         return false;
@@ -993,12 +1087,42 @@ static bool cjk_no_break_before(uint32_t cp)
 static bool cjk_no_break_after(uint32_t cp)
 {
     switch (cp) {
-    case 0x300C: case 0x300E: case 0x3010: case 0x300A:
-    case 0xFF08: case 0x2018: case 0x201C:
+    case 0x3008: case 0x300A: case 0x300C: case 0x300E: case 0x3010:    // opening brackets
+    case 0x3014: case 0x3016: case 0x3018: case 0x301A:
+    case 0xFF08: case 0xFF3B: case 0xFF5B: case 0xFF5F:
+    case 0x2018: case 0x201C: case 0x301D:                              // opening quotes
         return true;
     default:
         return false;
     }
+}
+
+// Whether a line may break between two adjacent characters without a space there.
+static bool cjk_can_break_between(uint32_t prev, uint32_t next)
+{
+    return next != ' ' && !cjk_no_break_after(prev) && !cjk_no_break_before(next)
+        && (cjk_breakable(prev) || cjk_breakable(next));
+}
+
+// Length of the leading part of word that has to stay on one line. The whole word for
+// scripts that only break at spaces.
+size_t gr_unbreakable_prefix_length(std::string_view word)
+{
+    if (word.empty()) {
+        return 0;
+    }
+    size_t pos = 0;
+    uint32_t prev = utf8_decode(word, pos);
+    while (pos < word.size()) {
+        size_t next = pos;
+        const uint32_t cp = utf8_decode(word, next);
+        if (cjk_can_break_between(prev, cp)) {
+            return pos;
+        }
+        prev = cp;
+        pos = next;
+    }
+    return word.size();
 }
 
 // Replacement for the engine's gr_split_str. Fills offset_array/len_array with byte
@@ -1051,15 +1175,18 @@ FunHook<int(int*, int*, char*, int, int, char, int)> gr_split_str_hook{
                 break_end = prev_pos;   // the space itself is dropped
                 break_next = pos;
             }
-            else if (prev_cp && !cjk_no_break_after(prev_cp) && !cjk_no_break_before(cp)
-                     && (cjk_breakable(prev_cp) || cjk_breakable(cp))) {
+            else if (prev_cp && cjk_can_break_between(prev_cp, cp)) {
                 break_end = pos;
                 break_next = pos;
             }
 
             const int cw = rf::gr::get_string_size(sv.substr(pos, next - pos), font_num).first;
             if (line_w + cw > max_w && pos > line_start) {
-                if (break_end > line_start) {
+                if (cp == static_cast<uint32_t>(' ')) {
+                    // Everything before the space fits, so break here and drop the space
+                    emit(pos, next);
+                }
+                else if (break_end > line_start) {
                     emit(break_end, break_next);
                 }
                 else {
