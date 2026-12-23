@@ -16,6 +16,7 @@
 #include "../main/main.h"
 #include "../misc/alpine_settings.h"
 #include "../sound/sound.h"
+#include "../hud/subtitles.h"
 
 static constexpr rf::ControlConfigAction default_skip_cutscene_ctrl = rf::CC_ACTION_MP_STATS;
 
@@ -47,10 +48,16 @@ FunHook<void(bool)> cutscene_do_frame_hook{
         if (!skip_cutscene) {
             cutscene_do_frame_hook.call_target(dlg_open);
             render_skip_cutscene_hint_text(skip_cutscene_ctrl);
+            // HUD is not drawn during cutscenes, so the voice subtitle channel
+            // has to be driven from here as well. subtitles_render() skips
+            // repeat calls within the same frame, so this is safe even if the
+            // HUD path happens to run too.
+            subtitles_render();
         }
         else {
             xlog::info("Skipping cutscene...");
             disable_sound_before_cutscene_skip();
+            subtitles_reset();
 
             while (rf::cutscene_is_playing()) {
                 int shot_time_left_ms = rf::active_cutscene->next_stage_timestamp.time_until();

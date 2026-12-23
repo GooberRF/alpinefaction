@@ -28,6 +28,7 @@
 #include <common/gr_d3d11/gr_d3d11_mesh.h>
 #include "../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../hud/hud.h"
+#include "../hud/subtitles.h"
 #include "../hud/hud_world.h"
 #include "../hud/minimap.h"
 #include "../hud/multi_scoreboard.h"
@@ -307,6 +308,7 @@ FunHook<int(rf::String&, rf::String&, char*)> level_load_hook{
     [](rf::String& level_filename, rf::String& save_filename, char* error) {
         xlog::info("Loading level: {}", level_filename);
         evaluate_pow2tex(level_filename);
+        subtitles_reset();
         waypoints_level_reset();
         projector_clear_all();
         atx_level_reset();
