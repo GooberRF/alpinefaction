@@ -2398,15 +2398,14 @@ CallHook<void(int *dx, int *dy, int *dz)> control_config_get_mouse_delta_hook{
     }
 };
 
-
 FunHook<void()> hud_msg_render_hook{
     0x004382D0,
     [] {
         if (!g_remote_server_cfg_popup.is_active() && !vote_panel_is_gameplay_overlay_active()
             && hud_element_visible(HudElement::messages)) {
             hud_msg_render_hook.call_target();
+            subtitles_render();
         }
-        subtitles_render();
     },
 };
 
@@ -3028,6 +3027,7 @@ ConsoleCommand2 ui_simple_server_chat_messages_cmd{
 void multi_hud_apply_patches()
 {
     hud_msg_render_hook.install();
+    subtitles_apply_patches();
     multi_hud_render_patch.install();
     AsmWriter{0x00477790}.jmp(multi_hud_render_team_scores);
     multi_hud_render_team_scores_new_gamemodes_patch.install();

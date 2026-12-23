@@ -1,5 +1,5 @@
 #include <algorithm>
-#include <cctype>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <optional>
@@ -8,12 +8,16 @@
 #include <unordered_map>
 #include <vector>
 #include <toml++/toml.hpp>
+#include <common/utils/string-utils.h>
 #include <patch_common/MemUtils.h>
 #include <xlog/xlog.h>
 #include "subtitles.h"
-#include "../misc/vpackfile.h"   // LANG_GR / LANG_FR
+#include "hud.h"
+#include "../misc/alpine_settings.h"
+#include "../misc/settings_registry.h"
+#include "../misc/vpackfile.h"   // LANG_GR / LANG_FR, read_game_file
+#include "../os/console.h"
 #include "../sound/sound.h"      // is_cutscene_music_playing
-#include "../rf/file/file.h"
 // gr_font.h, not gr.h: split_str / string_aligned / get_font_height / load_font
 // live there, and rf/hud.h only pulls in gr/gr.h.
 #include "../rf/gr/gr_font.h"
@@ -50,31 +54,6 @@ static const char* subtitle_lang_suffix()
     }
 }
 
-// Reads the whole of a packfile entry into content_out.
-static bool subtitle_read_file(const char* filename, std::string& content_out)
-{
-    rf::File file;
-    if (file.open(filename) != 0) {
-        return false;
-    }
-    const int file_size = file.size();
-    if (file_size < 0) {
-        file.close();
-        return false;
-    }
-    // An empty file is still a table, and an empty TOML document parses fine. Treating
-    // it as missing would fall through to the next candidate and quietly ignore the
-    // localized table the author actually shipped.
-    content_out.assign(static_cast<size_t>(file_size), '\0');
-    const int bytes_read = file_size == 0 ? 0 : file.read(content_out.data(), file_size);
-    file.close();
-    if (bytes_read != file_size) {
-        return false;
-    }
-    content_out.resize(static_cast<size_t>(bytes_read));
-    return true;
-}
-
 // Parses the best available table for base_name. Returns nullopt when neither
 // candidate exists, which is the normal "no subtitles installed" case.
 static std::optional<toml::table> subtitle_parse_table(const char* base_name, std::string& name_out)
@@ -84,12 +63,14 @@ static std::optional<toml::table> subtitle_parse_table(const char* base_name, st
         std::format("{}.toml", base_name),
     };
     for (const std::string& filename : candidates) {
-        std::string content;
-        if (!subtitle_read_file(filename.c_str(), content)) {
+        // An empty file is still a table: it must not fall through to the next candidate
+        // and hide the localized table the author actually shipped.
+        const std::optional<std::string> content = read_game_file(filename.c_str());
+        if (!content) {
             continue;
         }
         try {
-            toml::table root = toml::parse(content, filename);
+            toml::table root = toml::parse(*content, filename);
             name_out = filename;
             return root;
         }
@@ -99,15 +80,6 @@ static std::optional<toml::table> subtitle_parse_table(const char* base_name, st
         }
     }
     return std::nullopt;
-}
-
-static std::string npc_sub_lower(const char* s)
-{
-    std::string out;
-    for (; s && *s; ++s) {
-        out += static_cast<char>(std::tolower(static_cast<unsigned char>(*s)));
-    }
-    return out;
 }
 
 static const std::unordered_map<std::string, std::string>& npc_subtitle_table()
@@ -138,7 +110,7 @@ static const std::unordered_map<std::string, std::string>& npc_subtitle_table()
         }
         // foley.tbl spells these "Grd_Alert_01.wav" but the packfile index has them
         // upper case, so the key is always lowered on both sides.
-        std::string wav = npc_sub_lower(std::string{key.str()}.c_str());
+        std::string wav = string_to_lower(key.str());
         if (!wav.empty()) {
             table.emplace(std::move(wav), text->get());
         }
@@ -146,8 +118,6 @@ static const std::unordered_map<std::string, std::string>& npc_subtitle_table()
     xlog::info("Loaded {} NPC subtitles from {}", table.size(), filename);
     return table;
 }
-
-static int g_npc_subtitle_debug = 30;   // log the first N lookups, then go quiet
 
 // ---- Independent subtitle channel -------------------------------------------
 // rf::hud_msg is shared with pickup notices ("Picked up ...") and holds at most 8
@@ -166,12 +136,21 @@ static NpcSubtitleLine g_npc_subtitle_queue[npc_subtitle_max_lines];
 
 static void npc_subtitle_push(const std::string& text, int duration_ms)
 {
+    const int now = rf::frametime_total_milliseconds;
+    for (auto& slot : g_npc_subtitle_queue) {
+        if (now < slot.expire_ms && slot.text == text) {
+            // Several NPCs often shout the same line at once. Keep the one already shown
+            // up for longer rather than filling the queue with copies of it.
+            slot.expire_ms = std::max(slot.expire_ms, now + duration_ms);
+            return;
+        }
+    }
     for (int i = 0; i + 1 < npc_subtitle_max_lines; ++i) {
         g_npc_subtitle_queue[i] = std::move(g_npc_subtitle_queue[i + 1]);
     }
     auto& slot = g_npc_subtitle_queue[npc_subtitle_max_lines - 1];
     slot.text = text;
-    slot.expire_ms = rf::frametime_total_milliseconds + duration_ms;
+    slot.expire_ms = now + duration_ms;
 }
 
 // Same font the message log body uses (0x006C66F0 is set when the log UI is created).
@@ -269,7 +248,7 @@ static const std::unordered_map<std::string, std::vector<CutscenePhrase>>& cutsc
                       return a.start_ms < b.start_ms;
                   });
         n_lines += phrases.size();
-        table.emplace(npc_sub_lower(name->get().c_str()), std::move(phrases));
+        table.emplace(string_to_lower(name->get()), std::move(phrases));
     }
     xlog::info("Loaded {} cutscene subtitles across {} tracks from {}",
         n_lines, table.size(), filename);
@@ -279,6 +258,14 @@ static const std::unordered_map<std::string, std::vector<CutscenePhrase>>& cutsc
 static const std::vector<CutscenePhrase>* g_cutscene_phrases = nullptr;
 static int g_cutscene_started_ms = 0;
 
+void subtitles_reset()
+{
+    g_cutscene_phrases = nullptr;
+    for (auto& slot : g_npc_subtitle_queue) {
+        slot = {};
+    }
+}
+
 void subtitles_cutscene_begin(const char* track)
 {
     g_cutscene_phrases = nullptr;
@@ -286,7 +273,7 @@ void subtitles_cutscene_begin(const char* track)
         return;
     }
     const auto& table = cutscene_subtitle_table();
-    const auto it = table.find(npc_sub_lower(track));
+    const auto it = table.find(string_to_lower(track));
     if (it == table.end()) {
         return;
     }
@@ -299,8 +286,7 @@ void subtitles_cutscene_begin(const char* track)
 static const std::string* cutscene_subtitle_current(int now)
 {
     if (!g_cutscene_phrases || !is_cutscene_music_playing()) {
-        // The track stops when the player skips the cutscene; these are timed
-        // against it, so they stop too.
+        // The phrases are timed against the track, so they stop when it does.
         return nullptr;
     }
     const int elapsed = now - g_cutscene_started_ms;
@@ -317,6 +303,11 @@ static const std::string* cutscene_subtitle_current(int now)
 
 void subtitles_render()
 {
+    if (!g_alpine_game_config.subtitles || is_hud_effectively_hidden()
+        || !hud_element_visible(HudElement::messages)) {
+        return;
+    }
+
     const int now = rf::frametime_total_milliseconds;
 
     // Two paths drive this: the HUD message render hook during normal gameplay, and
@@ -354,7 +345,6 @@ void subtitles_render()
 
     std::vector<std::string> lines;
     for (const auto& src : sources) {
-        // gr_split_str is our CJK aware replacement, so this wraps Chinese correctly
         std::string buf = src;
         int len_array[8] = {};
         int off_array[8] = {};
@@ -385,36 +375,19 @@ void subtitles_render()
     }
 }
 
-
 void subtitles_on_sound_play(int handle, const rf::Vector3* pos)
 {
+    if (!g_alpine_game_config.subtitles || handle < 0 || handle >= rf::g_num_sounds) {
+        return;
+    }
     const auto& table = npc_subtitle_table();
-    if (table.empty() || handle < 0 || handle >= 2600) {
+    if (table.empty()) {
         return;
     }
     const rf::Sound& snd = rf::sounds[handle];
-    const auto it = table.find(npc_sub_lower(snd.filename));
-
-    // Diagnostics first, before any of the early returns below. Logging after them
-    // means a line skipped by the persona check leaves no trace at all, which makes
-    // "no subtitle" and "hook never saw it" look identical in the log.
-    // Only level dialogue names (L<n>S<n>_...) are logged, so gunfire and footsteps
-    // do not burn the budget.
-    if (g_npc_subtitle_debug > 0) {
-        const char* fn = snd.filename;
-        // Level dialogue is named L<level>S<scene>_..., e.g. L6S3_GRYN_01.wav.
-        // Checking the first two chars avoids needing <cstring> for strchr.
-        const bool is_dialogue = fn && (fn[0] == 'L' || fn[0] == 'l')
-            && fn[1] >= '0' && fn[1] <= '9';
-        if (is_dialogue || it != table.end()) {
-            --g_npc_subtitle_debug;
-            const int pidx = rf::hud_persona_current_idx;
-            const bool persona_owns = pidx >= 0 && pidx < 10
-                && rf::hud_personas_info[pidx].sound_handle == handle;
-            xlog::info("[npc-sub] '{}' {} in_table={} persona_owns={} alpha={:.2f}",
-                fn ? fn : "(null)", pos ? "3D" : "2D", it != table.end(), persona_owns,
-                rf::hud_persona_alpha);
-        }
+    const auto it = table.find(string_to_lower(snd.filename));
+    if (it == table.end()) {
+        return;
     }
 
     // Skip only the one line the engine is itself subtitling in the persona box.
@@ -440,9 +413,6 @@ void subtitles_on_sound_play(int handle, const rf::Vector3* pos)
         dist = std::sqrt(dx * dx + dy * dy + dz * dz);
     }
 
-    if (it == table.end()) {
-        return;
-    }
     // Out of earshot: the engine plays it inaudibly, no reason to subtitle it.
     // Only trust max_range when it is actually set -- snd_get_handle takes min_range
     // but no max_range, so for dynamically loaded sounds it can be left at zero, and
@@ -455,4 +425,19 @@ void subtitles_on_sound_play(int handle, const rf::Vector3* pos)
     int ms = static_cast<int>(secs * 1000.0f) + 900;
     ms = std::clamp(ms, 2500, 9000);
     npc_subtitle_push(it->second, ms);
+}
+
+static ConsoleCommand2 subtitles_cmd{
+    "cl_subtitles",
+    []() {
+        setting_console_set("subtitles", "toggle");
+        rf::console::print("Subtitles are {}", g_alpine_game_config.subtitles ? "enabled" : "disabled");
+    },
+    "Toggle subtitles for voice lines and cutscenes",
+    "cl_subtitles",
+};
+
+void subtitles_apply_patches()
+{
+    subtitles_cmd.register_cmd();
 }

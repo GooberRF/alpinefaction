@@ -18,8 +18,6 @@
 #include "../sound/sound.h"
 #include "../hud/subtitles.h"
 
-// Defined in sound.cpp
-
 static constexpr rf::ControlConfigAction default_skip_cutscene_ctrl = rf::CC_ACTION_MP_STATS;
 
 static void render_skip_cutscene_hint_text(rf::ControlConfigAction action)
@@ -59,6 +57,7 @@ FunHook<void(bool)> cutscene_do_frame_hook{
         else {
             xlog::info("Skipping cutscene...");
             disable_sound_before_cutscene_skip();
+            subtitles_reset();
 
             while (rf::cutscene_is_playing()) {
                 int shot_time_left_ms = rf::active_cutscene->next_stage_timestamp.time_until();

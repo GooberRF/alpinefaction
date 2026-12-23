@@ -26,6 +26,11 @@ Version 1.6.0 (TBD): Not yet released
 - Make static lights with an alternating initial state bake at their on intensity in the level editor
 - Add `Select All` and `Select None` to the level editor `Tools` menu
 
+[@jyh9521](https://github.com/jyh9521)
+- Add subtitles for spoken voice lines and for the in-engine cutscenes, neither of which had any in the original game (`Subtitles` in the HUD settings, or `cl_subtitles`)
+  - Driven by optional TOML tables in a packfile, looked up per language, so a translation can supply its own
+  - English tables included: the level dialogue text the game already ships but never displays, plus transcriptions of the ambient lines that have no text anywhere
+
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
 - Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
@@ -447,11 +452,6 @@ Version 1.5.0 (Trillium): Released Nov-20-2026
 
 [@AL2009man](https://github.com/AL2009man)
 - Use a 0-10 range for the `Mouse sensitivity` slider when `ms_scale` is Modern
-
-[@jyh9521](https://github.com/jyh9521)
-- Add subtitles for spoken voice lines and for the in-engine cutscenes, neither of which had any in the original game
-  - Driven by optional TOML tables in a packfile, looked up per language, so a translation can supply its own
-  - English tables included: the level dialogue text the game already ships but never displays, plus transcriptions of the ambient lines that have no text anywhere
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

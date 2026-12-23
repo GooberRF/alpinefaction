@@ -179,6 +179,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_minimap_zoom` | `[0.1-1.0]` | Sets how much of the level the minimap shows, as a share of its larger extent. Default: 0.35. |
 | `cl_outlineheightscale` | `[scale]` | Sets the control point outline height scale (0-1000). Default: 5.0. |
 | `cl_outlinesegments` | `[segments]` | Sets the number of segments of control point outline rings (3-256). Default: 32. |
+| `cl_subtitles` | | Toggles subtitles for voice lines and cutscenes. Default: on. |
 | `cl_wh_altdmgindicators` | | Toggles individual instead of cumulative world HUD damage numbers. Default: off. |
 | `cl_wh_cartstatus` | | Toggles the Payload cart's status text over its medallion, such as its pushers or countdown. The Payload panel of the HUD always shows the cart's state. Default: on. |
 | `cl_wh_cpmedallions` | | Toggles spinning medallions with a capture progress ring for control points, instead of sprites. Default: on. |

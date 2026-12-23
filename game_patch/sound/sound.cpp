@@ -154,7 +154,7 @@ FunHook<int(const char*, float)> snd_music_play_cutscene_hook{
 
 bool is_cutscene_music_playing()
 {
-    return g_cutscene_bg_sound_sig != -1;
+    return g_cutscene_bg_sound_sig != -1 && rf::snd_pc_is_playing(g_cutscene_bg_sound_sig);
 }
 
 void disable_sound_before_cutscene_skip()
@@ -1170,8 +1170,6 @@ void play_chat_sound(const std::string_view msg, const bool is_taunt) {
 
 extern void snd_ds_apply_patch();
 extern void sound_foley_apply_patches();
-
-
 
 void apply_sound_patches()
 {
