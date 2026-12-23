@@ -18,9 +18,9 @@
 
 #include "atx.h"
 #include "bmpman.h"
-#include "../graphics/gr.h"
 #include "../rf/bmpman.h"
 #include "../rf/file/file.h"
+#include "../rf/gameseq.h"
 #include "../rf/gr/gr.h"
 #include "../rf/os/frametime.h"
 
@@ -198,10 +198,6 @@ namespace
 
     void dirty_atx(AtxController& c)
     {
-        // Dirtying only drops the texture; the render context still holds the handle pair
-        // that selected it, so it has to be told the answer moved. Doing it here covers every
-        // caller rather than each remembering to.
-        gr_invalidate_texture_cache();
         // Mark every bm_handle that maps to this controller. Without this, only the
         // most-recently-locked handle would re-upload to the GPU, freezing animation on any
         // other in-world instance that references this ATX through a different extension.
@@ -640,7 +636,8 @@ void atx_free(rf::bm::BitmapEntry& bm_entry)
 
 void atx_do_frame()
 {
-    if (g_controllers.empty()) return;
+    // Frozen with the rest of the level while single player is paused
+    if (g_controllers.empty() || rf::game_paused) return;
     const float dt_s = rf::frametime;
     if (dt_s <= 0.0f) return;
 
@@ -714,6 +711,11 @@ void atx_do_frame()
 
 void atx_level_reset()
 {
+    // A bitmap that outlives the level (a first-person weapon mesh, ...) keeps its GPU texture through the level load's
+    // cache flush, so nothing would lock it again to rebuild its controller
+    for (auto& [key, c] : g_controllers) {
+        dirty_atx(*c);
+    }
     g_controllers.clear();
     g_by_handle.clear();
     g_failed.clear();

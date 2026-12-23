@@ -28,6 +28,7 @@
 #include "../rf/object.h"
 #include "../rf/level.h"
 #include "../object/alpine_bag.h"
+#include "../object/object.h"
 #include "../rf/bmpman.h"
 #include "../rf/file/file.h"
 #include "../rf/gameseq.h"
@@ -100,6 +101,7 @@ constexpr BagHomeEntry kBagHomePositions[] = {
     { "dm_corpsesxroads_2.rfl", -55.0f, -23.0f, -21.50f },
     { "dm_corpsesxroad-v2.rfl", -55.0f, -23.0f, -21.50f },
     { "dm_corpses_crossroads.rfl", -55.0f, -23.0f, -21.50f },
+    { "pdmtaowsnow.rfl", 0.50f, -0.75f, 0.00f },
 };
 
 std::optional<rf::Vector3> lookup_hardcoded_bag_home(std::string_view filename)
@@ -277,17 +279,18 @@ void resolve_bag_spawn_from_placed_item()
             homes.push_back({bags.front().pos, bags.front().orient});
         }
     }
-    else if (multiple_spawns && super_item_homes.size() > 1) {
-        // Multiple bag spawns without Bag objects: every super item spot.
-        homes = std::move(super_item_homes);
-    }
     else if (auto override_pos = lookup_hardcoded_bag_home(rf::level.filename.c_str())) {
         // Priority 2: hardcoded bag positions for specific RFLs.
         homes.push_back({*override_pos, rf::identity_matrix});
     }
     else if (!super_item_homes.empty()) {
-        // Priority 3: the highest priority super item.
-        homes.push_back(super_item_homes.front());
+        // Priority 3: every super item spot for multiple bag spawns, else the highest priority one.
+        if (multiple_spawns) {
+            homes = std::move(super_item_homes);
+        }
+        else {
+            homes.push_back(super_item_homes.front());
+        }
     }
     else {
         // Last resort: the level's player start position.
@@ -732,7 +735,11 @@ void bagman_apply_bag_mesh(rf::Item* item, int item_type)
 {
     if (item && rf::is_multi && g_bag_mesh_exists && gt_is_bagman_any()
         && item_type == g_bagman_info.bag_item_type) {
-        rf::item_restore_mesh(item, kBagMeshFilename);
+        // item_restore_mesh would leak the mesh the item was created with
+        rf::obj_delete_mesh(item);
+        if (!rf::obj_create_mesh(item, kBagMeshFilename, rf::MESH_TYPE_STATIC)) {
+            rf::obj_flag_dead(item);
+        }
     }
 }
 
@@ -808,6 +815,7 @@ bool bagman_query_pickup_bag_outline(
     // in sync with the visible mesh.
     if (bag_item->info && (bag_item->info->flags & rf::IIF_SPINS_IN_MULTI)) {
         out_orient->set_from_angles(0.0f, 0.0f, -bag_item->spin_angle);
+        *out_pos = item_spin_render_pos(*bag_item);
     }
     else {
         *out_orient = bag_item->orient;

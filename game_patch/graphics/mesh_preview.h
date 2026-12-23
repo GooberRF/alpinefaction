@@ -51,6 +51,9 @@ public:
     void render(int w, int h);
     // render() sized for a preview well `w` x `h`, inside its 1 px edge; nothing for a well too small to hold it.
     void render_in_well(int w, int h);
+    // Turns the mesh by a drag of `dx` px across a picture `w` px wide, called each frame the drag is held, which
+    // holds off its own turn. Let go, it keeps the drag's speed and eases back into its own turn.
+    void drag(int dx, int w);
     // The finished picture, or -1 when there is none.
     [[nodiscard]] int bitmap() const
     {
@@ -79,6 +82,9 @@ private:
     int target_h_ = 0;
     bool rendered_ = false;
     float yaw_ = 0.0f;
+    float spin_ = 0.0f; // radians per second
+    float drag_yaw_ = 0.0f; // dragged since the last render
+    bool dragged_ = false;
     float zoom_ = 1.0f;
     int action_ = -1; // a character's state animation
     std::optional<std::pair<rf::Vector3, rf::Vector3>> bounds_; // the box framed, from the first render

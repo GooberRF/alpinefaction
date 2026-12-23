@@ -2,6 +2,7 @@
 #include <cmath>
 #include <vector>
 #include <set>
+#include <span>
 #include <algorithm>
 #include <type_traits>
 #include <windows.h>
@@ -10,6 +11,7 @@
 #include <patch_common/MemUtils.h>
 #include <xlog/xlog.h>
 #include <common/decal_clip.h>
+#include "alpine_spinner.h"
 #include "geometry.h"
 #include "gizmo.h"
 #include "level.h"
@@ -87,8 +89,25 @@ static INT_PTR CALLBACK MirrorDlgProc(HWND hdlg, UINT msg, WPARAM wParam, LPARAM
     return FALSE;
 }
 
-// Mirror a single brush's geometry across the world origin on the given axis.
-static void mirror_brush(BrushNode* brush, int axis, std::set<GVertex*>& mirrored_verts)
+static float axis_coord(const Vector3& v, int axis)
+{
+    return reinterpret_cast<const float*>(&v)[axis];
+}
+
+// Where the mirror plane crosses `axis`: through the gizmo's pivot for what is mirrored, or with `individual` through
+// each item's own position.
+static float mirror_plane(std::span<BrushNode* const> brushes, std::span<DedObject* const> objects, int axis,
+                          bool& individual)
+{
+    Vector3 pivot;
+    if (!gizmo_transform_pivot(brushes, objects, pivot, individual)) {
+        return 0.0f;
+    }
+    return axis_coord(pivot, axis);
+}
+
+// Mirror a single brush's geometry across the plane at `plane` on the given axis.
+static void mirror_brush(BrushNode* brush, int axis, float plane, std::set<GVertex*>& mirrored_verts)
 {
     auto* solid = static_cast<GSolid*>(brush->geometry);
 
@@ -135,8 +154,8 @@ static void mirror_brush(BrushNode* brush, int axis, std::set<GVertex*>& mirrore
 
     recompute_solid_bbox(solid);
 
-    // Mirror brush position and orientation across world origin
-    reinterpret_cast<float*>(&brush->pos)[axis] = -reinterpret_cast<float*>(&brush->pos)[axis];
+    // Mirror brush position and orientation across the plane
+    reinterpret_cast<float*>(&brush->pos)[axis] = 2.0f * plane - reinterpret_cast<float*>(&brush->pos)[axis];
 
     // R' = F * R * F: negate elements where exactly one of (row, col) equals the axis
     float* orient = reinterpret_cast<float*>(&brush->orient);
@@ -149,10 +168,10 @@ static void mirror_brush(BrushNode* brush, int axis, std::set<GVertex*>& mirrore
     }
 }
 
-// Mirror a DedObject's position and orientation across the world origin on the given axis.
-static void mirror_object(DedObject* obj, int axis)
+// Mirror a DedObject's position and orientation across the plane at `plane` on the given axis.
+static void mirror_object(DedObject* obj, int axis, float plane)
 {
-    reinterpret_cast<float*>(&obj->pos)[axis] = -reinterpret_cast<float*>(&obj->pos)[axis];
+    reinterpret_cast<float*>(&obj->pos)[axis] = 2.0f * plane - reinterpret_cast<float*>(&obj->pos)[axis];
 
     // R' = R * F: negate column `axis` to reflect each basis vector across the mirror plane
     float* orient = reinterpret_cast<float*>(&obj->orient);
@@ -208,9 +227,11 @@ void handle_brush_mirror()
     // Re-collect after undo snapshot (undo clones brushes)
     selected = collect_selected_brushes(level);
 
+    bool individual = false;
+    const float plane = mirror_plane(selected, {}, axis, individual);
     std::set<GVertex*> mirrored_verts;
     for (BrushNode* brush : selected) {
-        mirror_brush(brush, axis, mirrored_verts);
+        mirror_brush(brush, axis, individual ? axis_coord(brush->pos, axis) : plane, mirrored_verts);
     }
 
     level->mark_geometry_dirty();
@@ -247,10 +268,15 @@ void handle_group_mirror()
     // Re-collect after undo snapshot (undo clones brushes)
     selected_brushes = collect_selected_brushes(level);
 
+    bool individual = false;
+    const float plane = mirror_plane(selected_brushes,
+                                     {selected_objects.data_ptr, static_cast<std::size_t>(selected_objects.size)},
+                                     axis, individual);
+
     // Mirror brushes
     std::set<GVertex*> mirrored_verts;
     for (BrushNode* brush : selected_brushes) {
-        mirror_brush(brush, axis, mirrored_verts);
+        mirror_brush(brush, axis, individual ? axis_coord(brush->pos, axis) : plane, mirrored_verts);
     }
 
     // Mirror objects — selection VArray does not need re-acquisition after undo snapshot.
@@ -259,7 +285,8 @@ void handle_group_mirror()
     int num_objects = 0;
     auto& sel = level->selection;
     for (int i = 0; i < sel.size; i++) {
-        mirror_object(sel.data_ptr[i], axis);
+        DedObject* obj = sel.data_ptr[i];
+        mirror_object(obj, axis, individual ? axis_coord(obj->pos, axis) : plane);
         num_objects++;
     }
 
@@ -755,14 +782,18 @@ static int split_face(GSolid* solid, GFace* face, int num_splits, bool along_x, 
 static int g_split_count = 1;
 static bool g_split_along_u = true;
 
-static INT_PTR CALLBACK SplitDlgProc(HWND hdlg, UINT msg, WPARAM wParam, LPARAM)
+static INT_PTR CALLBACK SplitDlgProc(HWND hdlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg) {
         case WM_INITDIALOG:
             SetDlgItemInt(hdlg, IDC_SPLIT_AMOUNT, g_split_count, FALSE);
+            alpine_spinner_init_int(hdlg, IDC_SPLIT_AMOUNT, IDC_SPLIT_AMOUNT_SPIN, 1, 1, 999);
             CheckRadioButton(hdlg, IDC_SPLIT_ALONG_U, IDC_SPLIT_ALONG_V,
                              g_split_along_u ? IDC_SPLIT_ALONG_U : IDC_SPLIT_ALONG_V);
             return TRUE;
+        case WM_NOTIFY:
+            if (alpine_spinner_handle_notify(hdlg, lParam)) return TRUE;
+            break;
         case WM_COMMAND:
             if (LOWORD(wParam) == IDOK) {
                 g_split_count = GetDlgItemInt(hdlg, IDC_SPLIT_AMOUNT, nullptr, FALSE);
@@ -1288,21 +1319,6 @@ static UndoEntry* fuse_linked_snapshot(UndoEntry* entry)
     }
     return reinterpret_cast<UndoEntry*>(undo_link_value(*entry, 0, fuse_undo_link_magic));
 }
-
-// The boolean hands every face taken from the second solid to this texturer. Mode 4 stamps the
-// level's geomod textures with world-projected UVs; mode 1 leaves the face as it was. The geometry
-// build switches to mode 1 around its own booleans (0x00439C00), Fuse and Carve never did.
-static auto& boolean_face_texture_mode = addr_as_ref<int>(0x0057CACC);
-
-struct BooleanFaceTexturesKept
-{
-    int saved_mode = boolean_face_texture_mode;
-
-    BooleanFaceTexturesKept() { boolean_face_texture_mode = 1; }
-    ~BooleanFaceTexturesKept() { boolean_face_texture_mode = saved_mode; }
-    BooleanFaceTexturesKept(const BooleanFaceTexturesKept&) = delete;
-    BooleanFaceTexturesKept& operator=(const BooleanFaceTexturesKept&) = delete;
-};
 
 void __fastcall brush_fuse_hooked(CDedLevel* level, void* edx_unused);
 FunHook<decltype(brush_fuse_hooked)> brush_fuse_hook{0x0043B770, brush_fuse_hooked};

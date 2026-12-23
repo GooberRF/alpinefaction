@@ -10,21 +10,9 @@ const SettingRow rows[] = {
         .label = "Key bindings",
         .tooltip = "Assign keys and mouse buttons to actions.",
         .category = Cat::Bindings,
-        .subcategory = "Bindings",
         .widget = Wid::Keybind,
         .access = AccNone{},
         .flags = SF_BESPOKE_INI | SF_NEEDS_LOCAL_PLAYER,
-    },
-    {
-        .id = "bindings_reset",
-        .label = "Reset bindings",
-        .tooltip = "Restore the factory key bindings.",
-        .category = Cat::Bindings,
-        .subcategory = "Bindings",
-        .widget = Wid::Action,
-        .access = AccNone{},
-        .flags = SF_NEEDS_LOCAL_PLAYER,
-        .persistence = Pers::None,
     },
 };
 

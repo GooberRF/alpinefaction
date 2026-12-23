@@ -61,6 +61,8 @@ void spinner_write(const SpinnerState* st, float value)
         return;
     }
     SetWindowTextA(st->edit, buf);
+    // Paint now, as stock does (FUN_0044b180): queued mouse moves starve WM_PAINT during a drag.
+    RedrawWindow(st->edit, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
 }
 
 void spinner_wrap_cursor(HWND spin, SpinnerState* st, int client_x, int client_y)

@@ -18,11 +18,13 @@
 #include <xlog/xlog.h>
 #include "alpine_obj.h"
 #include "alpine_spinner.h"
+#include "bindings.h"
 #include "dialog_tooltips.h"
 #include "editor_settings.h"
 #include "graphics/editor_gr.h"
 #include "level.h"
 #include "mfc_types.h"
+#include "modern_camera.h"
 #include "resources.h"
 #include "texture_mode.h"
 #include "textures.h"
@@ -799,6 +801,55 @@ void __fastcall texture_map_cylinder_faces_hooked(GSolid* solid, int edx, const 
     map_round_faces(*solid, *obj_pos, *obj_orient, *map_pos, *map_orient, radius, false, g_map_wraps);
 }
 
+// FUN_00499820: Box Map's UVs for a solid's selected faces. Stock takes the world corners and normals from a copy of
+// the whole solid, which takes seconds on a large level's geometry. RED's x87 runs at single precision, so in stock's
+// order of operations these UVs match stock's to the bit.
+void __fastcall texture_map_box_faces_hooked(GSolid* solid, int edx, const Vector3* obj_pos,
+                                             const Matrix3* obj_orient);
+FunHook<decltype(texture_map_box_faces_hooked)> texture_map_box_faces_hook{0x00499820, texture_map_box_faces_hooked};
+void __fastcall texture_map_box_faces_hooked(GSolid* solid, [[maybe_unused]] int edx, const Vector3* obj_pos,
+                                             const Matrix3* obj_orient)
+{
+    const Matrix3& o = *obj_orient;
+    // In FUN_004b4870's order
+    auto to_world = [&](const Vector3& v) {
+        return Vector3{o.fvec.x * v.z + o.uvec.x * v.y + o.rvec.x * v.x,
+                       o.fvec.y * v.z + o.uvec.y * v.y + o.rvec.y * v.x,
+                       o.fvec.z * v.z + o.uvec.z * v.y + o.rvec.z * v.x} +
+               *obj_pos;
+    };
+    std::vector<Vector3> corners;
+    for (int i = 0; i < solid->face_selection.size; ++i) {
+        GFace* face = solid->face_selection.data_ptr[i];
+        if (!face || face->bitmap_id < 0) {
+            continue;
+        }
+        corners.clear();
+        for_each_face_corner(*face, [&](GFaceVertex& fv) {
+            if (!fv.vertex) return;
+            corners.push_back(to_world(fv.vertex->pos));
+        });
+        Vector3 n = newell_normal(corners);
+        const float len = length(n);
+        // stock drops a degenerate face from its copy
+        if (len == 0.0f) {
+            continue;
+        }
+        n = n * (1.0f / len);
+        int width = 16, height = 16;
+        bm_get_dimensions(face->bitmap_id, &width, &height);
+        const float u_scale = texture_map_pixels_per_meter / (width > 0 ? static_cast<float>(width) : 16.0f);
+        const float v_scale = texture_map_pixels_per_meter / (height > 0 ? static_cast<float>(height) : 16.0f);
+        std::size_t c = 0;
+        for_each_face_corner(*face, [&](GFaceVertex& fv) {
+            if (!fv.vertex) return;
+            const auto [x, y] = box_map_point(n, corners[c++]);
+            fv.u = x * u_scale;
+            fv.v = y * v_scale;
+        });
+    }
+}
+
 // Sphere Map, as Cylinder Map (FUN_004392c0) runs: with a level geometry face selected, one undo step over every
 // brush's selected faces, then the level geometry's
 void sphere_map(CDedLevel& level, const TextureModePanel& panel)
@@ -1217,23 +1268,12 @@ FacePick texture_mode_pick(CDedLevel& level, float x, float y)
             mover_t = result.t;
         }
     });
-    query.pos = {0.0f, 0.0f, 0.0f};
-    query.orient = identity_orient;
-    query.flags = SRQ_LEVEL_SOLID;
-    const bool level_hit = level.solid->collide(query, result);
-    if (mover_hit.face && (!level_hit || mover_t < result.t)) {
+    LevelRayHit hit;
+    const bool level_hit = level_ray_hit(level, query.p0, query.dir, hit);
+    if (mover_hit.face && (!level_hit || mover_t < hit.t)) {
         return mover_hit;
     }
-    if (!level_hit || !result.face) {
-        return {};
-    }
-    const int face_id = result.face->face_id;
-    const bool hidden = level.for_each_brush([&](BrushNode& brush) {
-        auto* geometry = static_cast<GSolid*>(brush.geometry);
-        return geometry && brush.state == BRUSH_STATE_HIDDEN &&
-               geometry->for_each_face([&](GFace& face) { return face.face_id == face_id; });
-    });
-    return hidden ? FacePick{} : FacePick{result.face, nullptr};
+    return level_hit ? FacePick{hit.face, nullptr} : FacePick{};
 }
 
 // "Face 62: wall01.tga (256 x 128), 128 px/m", with U and V densities apart when they differ
@@ -1334,7 +1374,6 @@ constexpr DialogTooltip texture_panel_tips[] = {
     {IDC_TEXTURE_MAP_AXIS_Z, "Point the map gizmo's axis along Z"},
     {IDC_TEXTURE_MAP_WRAPS, "Cylinder and Sphere: times the texture goes around, with square texels. 0 keeps the "
                             "texture's own scale at the Resize Map radius"},
-    {IDC_TEXTURE_PASTE_TEXTURE, "Paste (Ctrl+V) also applies the copied face's texture"},
 };
 
 LRESULT CALLBACK texture_panel_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR subclass_id,
@@ -1739,8 +1778,8 @@ LRESULT CALLBACK uv_unwrap_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         }
         return 0;
     }
-    // Stock has no Ctrl+A; its key bookkeeping runs first
-    if (msg == WM_KEYDOWN && wparam == 'A' && GetKeyState(VK_CONTROL) < 0) {
+    // Stock has no Select All key; its key bookkeeping runs first
+    if (msg == WM_KEYDOWN && bindings_message_matches(Bind::uv_select_all, MSG{hwnd, msg, wparam, lparam})) {
         const LRESULT result = DefSubclassProc(hwnd, msg, wparam, lparam);
         if (uv_unwrap_dialog() && uv_unwrap_idle()) {
             uv_unwrap_select_all();
@@ -1764,6 +1803,7 @@ LRESULT CALLBACK uv_unwrap_msg_hook_proc(int code, WPARAM wparam, LPARAM lparam)
             CheckDlgButton(msg->hwnd, IDC_UV_ROTATE_KEEP_ASPECT,
                            g_uv_rotate_keeps_aspect ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(msg->hwnd, IDC_UV_FACE_COLORS, g_uv_face_colors ? BST_CHECKED : BST_UNCHECKED);
+            bindings_label_uv_unwrap(msg->hwnd);
             SetWindowSubclass(msg->hwnd, uv_unwrap_proc, 1, 0);
             HHOOK hook = g_uv_unwrap_msg_hook;
             g_uv_unwrap_msg_hook = nullptr;
@@ -1797,7 +1837,8 @@ void hover_tick()
     const HWND main = GetMainFrameHandle();
     POINT client = cursor;
     if (view && main && IsWindowEnabled(main) && GetForegroundWindow() == main && !view->lbutton_held &&
-        !view->rbutton_held && !view->mbutton_held && !editor_transform_key_held() && !level->transform_in_progress &&
+        !view->rbutton_held && !view->mbutton_held && !modern_camera_active() && !editor_transform_key_held() &&
+        !level->transform_in_progress &&
         ScreenToClient(editor_view_hwnd(view), &client)) {
         view->setup_gr(0);
         pick = texture_mode_pick(*level, static_cast<float>(client.x), static_cast<float>(client.y));
@@ -1862,6 +1903,22 @@ void texture_mode_render_view()
     });
 }
 
+static std::string paste_tip()
+{
+    const std::string key = bindings_chord_text(Bind::paste);
+    return "Paste" + (key.empty() ? std::string{} : " (" + key + ")") + " also applies the copied face's texture";
+}
+
+void texture_mode_bindings_changed()
+{
+    // UV Unwrap is modal, so no binding changes while it is open.
+    TextureModePanel* panel = texture_mode_panel();
+    const HWND hwnd = panel ? WndToHandle(reinterpret_cast<CWnd*>(panel)) : nullptr;
+    if (hwnd && IsWindow(hwnd)) {
+        alpine_dlg_update_tooltip(hwnd, IDC_TEXTURE_PASTE_TEXTURE, paste_tip().c_str());
+    }
+}
+
 void texture_mode_panel_created(HWND hwnd, TextureMapType map_type)
 {
     alpine_dlg_set_float_field(hwnd, IDC_TEXTURE_FIT_U, g_fit_tiles_u);
@@ -1881,7 +1938,10 @@ void texture_mode_panel_created(HWND hwnd, TextureMapType map_type)
     if (map_type == TEXTURE_MAP_SPHERE) {
         SendDlgItemMessageA(hwnd, IDC_TEXTURE_MAP_TYPE, CB_SETCURSEL, TEXTURE_MAP_SPHERE, 0);
     }
-    alpine_dlg_add_tooltips(hwnd, texture_panel_tips);
+    const std::string paste_text = paste_tip();
+    std::vector<DialogTooltip> tips{std::begin(texture_panel_tips), std::end(texture_panel_tips)};
+    tips.push_back({IDC_TEXTURE_PASTE_TEXTURE, paste_text.c_str()});
+    alpine_dlg_add_tooltips(hwnd, tips);
     SetWindowSubclass(hwnd, texture_panel_proc, 1, 0);
 }
 
@@ -2009,6 +2069,7 @@ void ApplyTextureModePatches()
     texture_paste_hook.install();
     face_properties_do_modal_hook.install();
     texture_map_cylinder_faces_hook.install();
+    texture_map_box_faces_hook.install();
     texture_apply_map_hook.install();
     texture_map_gizmo_draw_injection.install();
     texture_snap_map_hook.install();

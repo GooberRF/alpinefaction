@@ -10,8 +10,10 @@
 #include <unordered_map>
 #include <xlog/xlog.h>
 #include <patch_common/MemUtils.h>
+#include <patch_common/CallHook.h>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/FunHook.h>
+#include "alpine_spinner.h"
 #include "mesh.h"
 #include "mesh_browser.h"
 #include "mfc_types.h"
@@ -96,6 +98,150 @@ bool mesh_v3c_action_finished(EditorVMesh* vmesh)
     return static_cast<const EditorCharacterInstance*>(vmesh->instance)->action_held != 0;
 }
 
+// The editor plays one clip alone, so a bone the clip leaves at weight 0 has nothing to fall back on
+// and collapses onto its parent.
+static CallHook<float __fastcall(EditorAnimSkeleton*, int, int, int, bool)> preview_bone_weight_floor_hook{
+    0x004DB5DA,
+    [](EditorAnimSkeleton* sp, int edx, int bone, int time, bool is_state) FASTCALL_LAMBDA -> float {
+        const float weight = preview_bone_weight_floor_hook.call_target(sp, edx, bone, time, is_state);
+        return weight > 0.0f ? weight : 2.0f;
+    },
+};
+
+// The .vfx load (0x004F8BB0) raises a fatal error for an uncached file it can't find (0x004F8C89), but a null result
+// fails the .vfx vmesh loader (0x004BE4C0) like the .v3m one. The probe repeats its cache lookup, then the one its
+// open (0x004CFE50) makes; File::open's lookup ignores the path id.
+static bool vfx_cached(const char* filename)
+{
+    for (int i = 0; i < vfx_cache_count; ++i) {
+        if (_stricmp(vfx_cache_entries[i], filename) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static FunHook<void*(const char*, int)> vfx_load_missing_file_hook{
+    0x004F8BB0,
+    [](const char* filename, int path_id) -> void* {
+        rf::File file;
+        if (!vfx_cached(filename) && !file.open(filename, path_id)) {
+            xlog::warn("[Mesh] File not found: '{}'", filename);
+            return nullptr;
+        }
+        return vfx_load_missing_file_hook.call_target(filename, path_id);
+    },
+};
+
+// Character load (0x004C2CC0) raises a fatal error when no table slot has the name and the load fails, e.g. when the
+// name with its extension replaced by .v3c doesn't open (0x004C2960, 0x004C23A0). A null result fails the .v3c vmesh
+// loader (0x004BE400).
+static FunHook<EditorCharacter*(const char*, int)> character_load_missing_file_hook{
+    0x004C2CC0,
+    [](const char* filename, int param2) -> EditorCharacter* {
+        if (!character_find(filename)) {
+            const char* ext = std::strrchr(filename, '.');
+            std::string v3c_filename = ext ? std::string{filename, ext} : std::string{filename};
+            v3c_filename += ".v3c";
+            rf::File file;
+            if (!file.open(v3c_filename.c_str())) {
+                xlog::warn("[Mesh] File not found: '{}'", v3c_filename);
+                return nullptr;
+            }
+        }
+        return character_load_missing_file_hook.call_target(filename, param2);
+    },
+};
+
+// The entity mesh loads (0x004844C0, 0x0040E3A0) set up actions and skins on the .v3c loader's result unchecked.
+// For a null one, skip that as the callers' .v3m branches do and clear the mesh type, so the .v3c-only state and
+// action code (0x00450C00, 0x00450DC0, 0x00450E90) passes over the entity as it does one whose class is missing.
+// No trampoline: the jump covers "MOV [ESI+0xC],EAX; CALL 0x004C0FB0" and both paths resume past them.
+static void entity_v3c_load_result(BaseCodeInjection::Regs& regs, uintptr_t continue_addr, uintptr_t skip_addr)
+{
+    auto* entity = reinterpret_cast<DedEntity*>(static_cast<uintptr_t>(regs.esi));
+    auto* vmesh = reinterpret_cast<EditorVMesh*>(static_cast<uintptr_t>(regs.eax));
+    entity->vmesh = vmesh;
+    if (vmesh) {
+        // What 0x004C0FB0 returns
+        regs.eax = reinterpret_cast<uintptr_t>(vmesh->mesh);
+        regs.eip = continue_addr;
+    }
+    else {
+        entity->field_10 = VMESH_TYPE_UNINITIALIZED;
+        // The pending arguments of the name copy, the load and 0x004C0FB0
+        regs.esp += 0x18;
+        regs.eip = skip_addr;
+    }
+}
+
+static CodeInjection entity_mesh_load_v3c_null_injection{
+    0x004844F3,
+    [](auto& regs) { entity_v3c_load_result(regs, 0x004844FB, 0x0048460D); },
+    false,
+};
+
+static CodeInjection entity_multi_edit_v3c_null_injection{
+    0x0040E888,
+    [](auto& regs) { entity_v3c_load_result(regs, 0x0040E890, 0x0040E998); },
+    false,
+};
+
+// The entity skin apply (0x00450B30) reads a null mesh's materials when the entity's skin is one of its class's.
+static FunHook<void(EditorVMesh*, int*, EditorMeshMaterial**)> vmesh_get_materials_null_hook{
+    0x004C0A00,
+    [](EditorVMesh* vmesh, int* num_out, EditorMeshMaterial** materials_out) {
+        if (vmesh) {
+            vmesh_get_materials_null_hook.call_target(vmesh, num_out, materials_out);
+        }
+        else {
+            *num_out = 0;
+            *materials_out = nullptr;
+        }
+    },
+};
+
+// The CTF flag placement (0x00414D30) handles -1, as for a mesh without the tag.
+static FunHook<int(EditorVMesh*, const char*)> vmesh_find_tag_null_hook{
+    0x004C05D0,
+    [](EditorVMesh* vmesh, const char* tag_name) {
+        return vmesh ? vmesh_find_tag_null_hook.call_target(vmesh, tag_name) : -1;
+    },
+};
+
+// The add, reload and copy paths call these on the .vfx loader's result unchecked.
+static FunHook<void(EditorVMesh*, int, float)> vmesh_anim_init_null_hook{
+    0x004C0740,
+    [](EditorVMesh* vmesh, int start_frame, float speed) {
+        if (vmesh) {
+            vmesh_anim_init_null_hook.call_target(vmesh, start_frame, speed);
+        }
+    },
+};
+
+static FunHook<void(EditorVMesh*, float, int, const void*, const void*, int)> vmesh_process_null_hook{
+    0x004C0710,
+    [](EditorVMesh* vmesh, float time, int param3, const void* pos, const void* orient, int param6) {
+        if (vmesh) {
+            vmesh_process_null_hook.call_target(vmesh, time, param3, pos, orient, param6);
+        }
+    },
+};
+
+// Entity resolve (0x00414F00) sizes an entity without a $Movement Radius from its mesh, even one that failed to load.
+static CallHook<void(EditorVMesh*, Vector3*, Vector3*)> entity_resolve_bbox_null_hook{
+    0x004150A9,
+    [](EditorVMesh* vmesh, Vector3* min_out, Vector3* max_out) {
+        if (vmesh) {
+            entity_resolve_bbox_null_hook.call_target(vmesh, min_out, max_out);
+        }
+        else {
+            *min_out = {0.0f, 0.0f, 0.0f};
+            *max_out = {0.0f, 0.0f, 0.0f};
+        }
+    },
+};
+
 EditorVMesh* mesh_load_vmesh_file(const char* filename)
 {
     if (!filename || filename[0] == '\0') return nullptr;
@@ -106,21 +252,11 @@ EditorVMesh* mesh_load_vmesh_file(const char* filename)
     if (string_iequals(ext, "v3m")) {
         vmesh = vmesh_load_v3m(filename, 1, -1);
     }
-    else if (string_iequals(ext, "v3c") || string_iequals(ext, "vfx")) {
-        // Both v3c and vfx loaders can trigger fatal errors if the file is missing.
-        // Use RED's File class to check if the file exists (searches loose files + .vpp archives).
-        rf::File file;
-        if (file.open(filename)) {
-            if (string_iequals(ext, "v3c")) {
-                vmesh = vmesh_load_v3c(filename, 0, 0);
-            }
-            else {
-                vmesh = vmesh_load_vfx(filename, 0x98967f);
-            }
-        }
-        else {
-            xlog::warn("[Mesh] File not found: '{}'", filename);
-        }
+    else if (string_iequals(ext, "vfx")) {
+        vmesh = vmesh_load_vfx(filename, 0x98967f);
+    }
+    else if (string_iequals(ext, "v3c")) {
+        vmesh = vmesh_load_v3c(filename, 0, 0);
     }
 
     if (vmesh) {
@@ -608,6 +744,23 @@ static void mesh_dialog_fix_extension(HWND hdlg, int ctrl_id,
     }
 }
 
+// Damage type factor fields, in MeshClutterProps::damage_type_factors order
+constexpr int mesh_dmg_ids[] = {
+    IDC_MESH_CLUTTER_DMG_BASH, IDC_MESH_CLUTTER_DMG_BULLET,
+    IDC_MESH_CLUTTER_DMG_AP_BULLET, IDC_MESH_CLUTTER_DMG_EXPLOSIVE,
+    IDC_MESH_CLUTTER_DMG_FIRE, IDC_MESH_CLUTTER_DMG_ENERGY,
+    IDC_MESH_CLUTTER_DMG_ELECTRICAL, IDC_MESH_CLUTTER_DMG_ACID,
+    IDC_MESH_CLUTTER_DMG_SCALDING, IDC_MESH_CLUTTER_DMG_CRUSH,
+};
+constexpr int mesh_dmg_spin_ids[] = {
+    IDC_MESH_CLUTTER_DMG_BASH_SPIN, IDC_MESH_CLUTTER_DMG_BULLET_SPIN,
+    IDC_MESH_CLUTTER_DMG_AP_BULLET_SPIN, IDC_MESH_CLUTTER_DMG_EXPLOSIVE_SPIN,
+    IDC_MESH_CLUTTER_DMG_FIRE_SPIN, IDC_MESH_CLUTTER_DMG_ENERGY_SPIN,
+    IDC_MESH_CLUTTER_DMG_ELECTRICAL_SPIN, IDC_MESH_CLUTTER_DMG_ACID_SPIN,
+    IDC_MESH_CLUTTER_DMG_SCALDING_SPIN, IDC_MESH_CLUTTER_DMG_CRUSH_SPIN,
+};
+static_assert(std::size(mesh_dmg_ids) == std::size(mesh_dmg_spin_ids));
+
 // Update dialog controls based on mesh type and material info
 static void mesh_dialog_update_state(HWND hdlg)
 {
@@ -656,6 +809,7 @@ static void mesh_dialog_update_state(HWND hdlg)
     // Material overrides: enable/disable controls based on filename
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_LIST), has_filename);
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_SLOT), has_filename);
+    EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_SLOT_SPIN), has_filename);
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_FILENAME), has_filename);
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_ADD), has_filename);
     EnableWindow(GetDlgItem(hdlg, IDC_MESH_OVERRIDE_REMOVE), has_filename);
@@ -663,21 +817,20 @@ static void mesh_dialog_update_state(HWND hdlg)
     // Clutter properties: enable/disable based on "Is Clutter" checkbox
     bool is_clutter = (IsDlgButtonChecked(hdlg, IDC_MESH_IS_CLUTTER) == BST_CHECKED);
     static const int clutter_controls[] = {
-        IDC_MESH_CLUTTER_LIFE,
+        IDC_MESH_CLUTTER_LIFE, IDC_MESH_CLUTTER_LIFE_SPIN,
         IDC_MESH_CLUTTER_DEBRIS, IDC_MESH_CLUTTER_DEBRIS_SELECT,
-        IDC_MESH_CLUTTER_VCLIP, IDC_MESH_CLUTTER_EXPLODE_RADIUS,
-        IDC_MESH_CLUTTER_DEBRIS_VEL,
+        IDC_MESH_CLUTTER_VCLIP, IDC_MESH_CLUTTER_EXPLODE_RADIUS, IDC_MESH_CLUTTER_EXPLODE_RADIUS_SPIN,
+        IDC_MESH_CLUTTER_DEBRIS_VEL, IDC_MESH_CLUTTER_DEBRIS_VEL_SPIN,
         IDC_MESH_CLUTTER_CORPSE, IDC_MESH_CLUTTER_CORPSE_SELECT,
         IDC_MESH_CLUTTER_CORPSE_STATE_ANIM, IDC_MESH_CLUTTER_CORPSE_COLLISION,
         IDC_MESH_CLUTTER_CORPSE_MATERIAL,
-        IDC_MESH_CLUTTER_DMG_BASH, IDC_MESH_CLUTTER_DMG_BULLET,
-        IDC_MESH_CLUTTER_DMG_AP_BULLET, IDC_MESH_CLUTTER_DMG_EXPLOSIVE,
-        IDC_MESH_CLUTTER_DMG_FIRE, IDC_MESH_CLUTTER_DMG_ENERGY,
-        IDC_MESH_CLUTTER_DMG_ELECTRICAL, IDC_MESH_CLUTTER_DMG_ACID,
-        IDC_MESH_CLUTTER_DMG_SCALDING, IDC_MESH_CLUTTER_DMG_CRUSH,
     };
     for (int id : clutter_controls) {
         EnableWindow(GetDlgItem(hdlg, id), is_clutter);
+    }
+    for (std::size_t di = 0; di < std::size(mesh_dmg_ids); di++) {
+        EnableWindow(GetDlgItem(hdlg, mesh_dmg_ids[di]), is_clutter);
+        EnableWindow(GetDlgItem(hdlg, mesh_dmg_spin_ids[di]), is_clutter);
     }
 
     // Corpse mesh type label and conditional enable/disable of corpse state anim + collision
@@ -896,18 +1049,24 @@ static INT_PTR CALLBACK MeshDialogProc(HWND hdlg, UINT msg, WPARAM wparam, LPARA
             }
 
             // Damage type factor edit fields
-            static const int dmg_ids[] = {
-                IDC_MESH_CLUTTER_DMG_BASH, IDC_MESH_CLUTTER_DMG_BULLET,
-                IDC_MESH_CLUTTER_DMG_AP_BULLET, IDC_MESH_CLUTTER_DMG_EXPLOSIVE,
-                IDC_MESH_CLUTTER_DMG_FIRE, IDC_MESH_CLUTTER_DMG_ENERGY,
-                IDC_MESH_CLUTTER_DMG_ELECTRICAL, IDC_MESH_CLUTTER_DMG_ACID,
-                IDC_MESH_CLUTTER_DMG_SCALDING, IDC_MESH_CLUTTER_DMG_CRUSH,
-            };
-            for (int di = 0; di < 10; di++) {
+            for (std::size_t di = 0; di < std::size(mesh_dmg_ids); di++) {
                 snprintf(buf2, sizeof(buf2), "%.1f", cp.damage_type_factors[di]);
-                SetDlgItemTextA(hdlg, dmg_ids[di], buf2);
+                SetDlgItemTextA(hdlg, mesh_dmg_ids[di], buf2);
+                // The game takes negatives too, but they have no use, so the spinners stop at 0
+                alpine_spinner_init(hdlg, mesh_dmg_ids[di], mesh_dmg_spin_ids[di], 0.1f, 0.0f,
+                                    alpine_spinner_unbounded, 1);
             }
+            // -1 is invulnerable
+            alpine_spinner_init(hdlg, IDC_MESH_CLUTTER_LIFE, IDC_MESH_CLUTTER_LIFE_SPIN, 1.0f, -1.0f,
+                                alpine_spinner_unbounded, 1);
+            alpine_spinner_init(hdlg, IDC_MESH_CLUTTER_EXPLODE_RADIUS, IDC_MESH_CLUTTER_EXPLODE_RADIUS_SPIN, 0.5f,
+                                0.0f, alpine_spinner_unbounded, 1);
+            alpine_spinner_init(hdlg, IDC_MESH_CLUTTER_DEBRIS_VEL, IDC_MESH_CLUTTER_DEBRIS_VEL_SPIN, 0.5f, 0.0f,
+                                alpine_spinner_unbounded, 1);
         }
+        alpine_spinner_init(hdlg, IDC_MESH_DRAW_SCALE, IDC_MESH_DRAW_SCALE_SPIN, 0.05f, alpine_mesh_scale::min_scale,
+                            alpine_mesh_scale::max_scale, 2);
+        alpine_spinner_init_int(hdlg, IDC_MESH_OVERRIDE_SLOT, IDC_MESH_OVERRIDE_SLOT_SPIN, 1, 0, 255);
 
         // Set up the material overrides ListView columns
         {
@@ -1281,15 +1440,8 @@ static INT_PTR CALLBACK MeshDialogProc(HWND hdlg, UINT msg, WPARAM wparam, LPARA
                         ? static_cast<int8_t>(sel - 1) : static_cast<int8_t>(-1);
                 }
 
-                static const int dmg_ids[] = {
-                    IDC_MESH_CLUTTER_DMG_BASH, IDC_MESH_CLUTTER_DMG_BULLET,
-                    IDC_MESH_CLUTTER_DMG_AP_BULLET, IDC_MESH_CLUTTER_DMG_EXPLOSIVE,
-                    IDC_MESH_CLUTTER_DMG_FIRE, IDC_MESH_CLUTTER_DMG_ENERGY,
-                    IDC_MESH_CLUTTER_DMG_ELECTRICAL, IDC_MESH_CLUTTER_DMG_ACID,
-                    IDC_MESH_CLUTTER_DMG_SCALDING, IDC_MESH_CLUTTER_DMG_CRUSH,
-                };
-                for (int di = 0; di < 10; di++) {
-                    GetDlgItemTextA(hdlg, dmg_ids[di], tmp, sizeof(tmp));
+                for (std::size_t di = 0; di < std::size(mesh_dmg_ids); di++) {
+                    GetDlgItemTextA(hdlg, mesh_dmg_ids[di], tmp, sizeof(tmp));
                     new_clutter.damage_type_factors[di] = static_cast<float>(atof(tmp));
                 }
 
@@ -1345,6 +1497,10 @@ static INT_PTR CALLBACK MeshDialogProc(HWND hdlg, UINT msg, WPARAM wparam, LPARA
             EndDialog(hdlg, IDCANCEL);
             return TRUE;
         }
+        break;
+
+    case WM_NOTIFY:
+        if (alpine_spinner_handle_notify(hdlg, lparam)) return TRUE;
         break;
     }
     return FALSE;
@@ -2036,5 +2192,23 @@ void apply_mesh_parser_hardening()
     red_vif_chunk_reader_hook.install();
     red_vif_chunk_tex_count_overflow_fix.install();
     red_vfx_ribbon_vertex_count_overflow_fix.install();
+}
+
+void apply_mesh_missing_file_patches()
+{
+    vfx_load_missing_file_hook.install();
+    character_load_missing_file_hook.install();
+    entity_mesh_load_v3c_null_injection.install();
+    entity_multi_edit_v3c_null_injection.install();
+    vmesh_get_materials_null_hook.install();
+    vmesh_find_tag_null_hook.install();
+    vmesh_anim_init_null_hook.install();
+    vmesh_process_null_hook.install();
+    entity_resolve_bbox_null_hook.install();
+}
+
+void ApplyMeshAnimationPatches()
+{
+    preview_bone_weight_floor_hook.install();
 }
 

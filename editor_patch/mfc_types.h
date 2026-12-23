@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 #include <common/terrain/alpine_terrain.h>
+#include <common/alpine_ambience_region.h>
 #include <common/alpine_dir_light.h>
 #include <common/alpine_waypoint_helper.h>
 #include <common/rope_curve.h>
@@ -73,6 +74,16 @@ struct CComboBox : public CWnd
     int AddString(const char* lpszString)
     {
         return static_cast<int>(SendMessageA(this->_d.m_hWnd, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lpszString)));
+    }
+
+    int GetCurSel()
+    {
+        return static_cast<int>(SendMessageA(this->_d.m_hWnd, CB_GETCURSEL, 0, 0));
+    }
+
+    void SetCurSel(int index)
+    {
+        SendMessageA(this->_d.m_hWnd, CB_SETCURSEL, index, 0);
     }
 };
 
@@ -194,6 +205,7 @@ enum class DedObjectType : int
     DED_DIRECTIONAL_LIGHT = 0x20, // Alpine 1.5
     DED_SUN_ARROW = 0x21, // editor-only viewport handle for the level sun, never serialized
     DED_WAYPOINT_HELPER = 0x22, // Alpine 1.5
+    DED_AMBIENCE_REGION = 0x23, // Alpine 1.5
 };
 
 struct Vector3
@@ -229,6 +241,11 @@ inline Vector3 cross(const Vector3& a, const Vector3& b)
 inline float length(const Vector3& a)
 {
     return std::sqrt(dot(a, a));
+}
+
+inline bool is_finite(const Vector3& a)
+{
+    return std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z);
 }
 
 // Zero for a vector too short to have a direction.
@@ -580,6 +597,14 @@ struct DedClutter : DedObject
 };
 static_assert(offsetof(DedClutter, skin_block) == 0xB8);
 
+// Partial
+struct DedEntity : DedObject
+{
+    char pad_94[0x6B0 - 0x94];
+    int num_skins; // 0x6B0
+};
+static_assert(offsetof(DedEntity, num_skins) == 0x6B0);
+
 struct DedRoomEffect : DedObject
 {
     int effect_type;                   // 0x94 — 2 = Liquid Room, 3 = Ambient Light
@@ -844,6 +869,21 @@ struct DedWaypointHelper : DedObject
     uint8_t flags = 0;
     uint8_t size_class = static_cast<uint8_t>(alpine_waypoint_helper::SizeClass::driller);
     float radius = alpine_waypoint_helper::default_radius;
+};
+
+struct DedAmbienceRegion : DedObject
+{
+    uint8_t shape = static_cast<uint8_t>(alpine_ambience_region::Shape::box);
+    float width = alpine_ambience_region::default_size;
+    float height = alpine_ambience_region::default_size;
+    float depth = alpine_ambience_region::default_size;
+    float radius = alpine_ambience_region::default_radius;
+    std::string sound;
+    float volume = alpine_ambience_region::default_volume;
+    float fade_distance = alpine_ambience_region::default_fade_distance;
+    float fade_time = alpine_ambience_region::default_fade_time;
+    bool initially_enabled = true;
+    bool always_show_range = false;
 };
 
 // flags bits, shared with the game runtime's rope_flag_* constants
@@ -1117,7 +1157,8 @@ struct CCmdUI
 // into `value` only on EN_KILLFOCUS (0x0044B060, message map 0x005569A8), clearing `valid` when it does not parse.
 struct DedFloatSpinner
 {
-    char _pad_00[0xAC];
+    CWnd wnd;           // CDialog base (template 209, ctor 0x0044AD00)
+    char _pad_3C[0xAC - 0x3C];
     CWnd edit;          // +0xAC
     bool modified;      // +0xE8
     bool valid;         // +0xE9 (FUN_0044AE00)
@@ -1134,6 +1175,16 @@ struct DedFloatSpinner
     void set(float v)
     {
         AddrCaller{0x0044B180}.this_call(this, v);
+    }
+
+    // RED has no enable routine for it; disabling the children too makes it look disabled
+    void enable(bool on)
+    {
+        HWND hwnd = wnd._d.m_hWnd;
+        EnableWindow(hwnd, on);
+        for (HWND child = GetWindow(hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+            EnableWindow(child, on);
+        }
     }
 };
 static_assert(offsetof(DedFloatSpinner, edit) == 0xAC);
@@ -1172,6 +1223,55 @@ struct CLevelDialog : CDialog
 };
 static_assert(offsetof(CLevelDialog, fog_near_spinner) == 0x264);
 static_assert(offsetof(CLevelDialog, fog_far_spinner) == 0x268);
+
+// Light Properties (ctor FUN_004684e0, template 152; OnInitDialog 0x00468C30)
+struct CLightDialog : CDialog
+{
+    char _pad_5C[0x390 - 0x5C];
+    int initial_state;                          // +0x390, combo 1082's selection (0x00469440)
+    char _pad_394[0x3B8 - 0x394];
+    DedFloatSpinner* on_intensity_spinner;      // +0x3B8
+    DedFloatSpinner* on_time_spinner;           // +0x3BC
+    DedFloatSpinner* on_time_variance_spinner;  // +0x3C0
+    DedFloatSpinner* off_intensity_spinner;     // +0x3C4
+    DedFloatSpinner* off_time_spinner;          // +0x3C8
+    DedFloatSpinner* off_time_variance_spinner; // +0x3CC
+
+    CWnd* get_dlg_item(int id)
+    {
+        return AddrCaller{0x00532FEC}.this_call<CWnd*>(this, id);
+    }
+
+    // FUN_00483ba0 on CWnd::GetDlgItem(id): destroys that placeholder and creates spinner in its place, after
+    // insert_after in the tab order; returns spinner
+    void* replace_placeholder(int id, DedFloatSpinner* spinner, void* insert_after)
+    {
+        return AddrCaller{0x00483BA0}.c_call<void*>(this, get_dlg_item(id), spinner, insert_after);
+    }
+};
+static_assert(offsetof(CLightDialog, initial_state) == 0x390);
+static_assert(offsetof(CLightDialog, on_intensity_spinner) == 0x3B8);
+static_assert(offsetof(CLightDialog, on_time_spinner) == 0x3BC);
+static_assert(offsetof(CLightDialog, off_time_variance_spinner) == 0x3CC);
+
+// Entity Properties (0x00403510 runs it modally; OnInitDialog 0x0045D870 looks up the class)
+struct CEntityDialog : CDialog
+{
+    char _pad_5C[0xB9C - 0x5C];
+    CString class_name; // +0xB9C
+};
+static_assert(offsetof(CEntityDialog, class_name) == 0xB9C);
+
+// Clutter Properties (0x00405D50 runs it modally; OnInitDialog 0x004582F0 looks up the class)
+struct CClutterDialog : CDialog
+{
+    char _pad_5C[0x110 - 0x5C];
+    CString class_name; // +0x110
+    char _pad_114[0x130 - 0x114];
+    bool same_class;    // +0x130 set when every selected clutter has class_name
+};
+static_assert(offsetof(CClutterDialog, class_name) == 0x110);
+static_assert(offsetof(CClutterDialog, same_class) == 0x130);
 
 struct CEdit : CWnd
 {
@@ -1426,9 +1526,21 @@ static auto& editor_file_default_matrix = *reinterpret_cast<Matrix3*>(0x01642060
 
 struct CFrameWnd : CWnd
 {
-    char padding_frame[0x80]; // 0xBC - 0x3C = 0x80
+    char padding_frame[0xC];
+    // m_hAccelTable: LoadAccelTable (0x005400AC) stores it, GetDefaultAccelerator (0x005400D2) reads it
+    HACCEL accel_table; // +0x48
+    char padding_frame_tail[0x70];
 };
+static_assert(offsetof(CFrameWnd, accel_table) == 0x48);
 static_assert(sizeof(CFrameWnd) == 0xBC);
+
+// The Camera speed list in the top bar (IDD_MAIN_FRAME_TOP_BAR)
+constexpr int editor_camera_speed_combo = 1044;
+// The top bar's Mode list, whose items are the edit modes' names
+constexpr int editor_mode_combo = 1047;
+// The top bar's Grid list, and its hidden unit label
+constexpr int editor_grid_size_combo = 1042;
+constexpr int editor_grid_unit_label = 1380;
 
 struct CMainFrame : CFrameWnd
 {
@@ -1447,6 +1559,7 @@ struct CMainFrame : CFrameWnd
     int texture_grid_size_index;
     float camera_speed_allowed_values[6];
     int camera_speed_index;
+    // Steps down by 0.2 per press of its key, back to 1 past 0; the grid is not drawn below 0.2
     float grid_brightness;
     COLORREF custom_colors[16];
     int favorite_textures[8];
@@ -1469,6 +1582,19 @@ struct CMainFrame : CFrameWnd
         AddrCaller{0x00449680}.this_call(this);
     }
 
+    // The top bar Camera speed (m/s) at camera_speed_index
+    float camera_speed()
+    {
+        return AddrCaller{0x00448A10}.this_call<float>(this);
+    }
+
+    // The Camera speed list's CBN_SELCHANGE: reads its selection into camera_speed_index and gives the four views
+    // that speed
+    void on_camera_speed_changed()
+    {
+        AddrCaller{0x00449790}.this_call(this);
+    }
+
     // The top bar (IDD_MAIN_FRAME_TOP_BAR), created by CMainFrame::OnCreate at 0x00447197
     HWND top_bar_hwnd()
     {
@@ -1486,8 +1612,23 @@ static_assert(offsetof(CMainFrame, doc) == 0xD0);
 static_assert(offsetof(CMainFrame, dialog_bar) == 0xDC);
 static_assert(offsetof(CMainFrame, status_bar) == 0x164);
 static_assert(offsetof(CMainFrame, custom_colors) == 0x4E8, "custom_colors offset mismatch!");
+static_assert(offsetof(CMainFrame, texture_grid_size_available_values) == 0x49C);
+static_assert(offsetof(CMainFrame, grid_size_index) == 0x4BC);
+static_assert(offsetof(CMainFrame, texture_grid_size_index) == 0x4C4);
+static_assert(offsetof(CMainFrame, grid_brightness) == 0x4E4);
 
 static auto& g_main_frame = addr_as_ref<CMainFrame*>(0x006F9E68);
+static auto& g_app_main_wnd = addr_as_ref<CWnd*>(0x006F9DBC); // the app's m_pMainWnd
+
+// CDocument::OnCloseDocument destroys the main frame before deleting the document, and RED never clears
+// g_main_frame; CWnd::OnNcDestroy (0x00530BA4) clears m_pMainWnd first
+inline bool editor_main_frame_alive()
+{
+    return g_app_main_wnd != nullptr;
+}
+
+// The status bar is ANSI: the code page's multiplication sign
+constexpr char status_times_sign = '\xD7';
 
 // Its pane 0 takes SetWindowText
 inline HWND editor_status_bar()

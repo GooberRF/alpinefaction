@@ -6,12 +6,16 @@ set(SRCS
     alpine_obj.h
     alpine_spinner.cpp
     alpine_spinner.h
+    bindings.cpp
+    bindings.h
     brush_import.cpp
     brush_import.h
     command_line.cpp
     command_line.h
     dialog_tooltips.cpp
     dialog_tooltips.h
+    draw_brush.cpp
+    draw_brush.h
     editor_settings.cpp
     editor_settings.h
     event.cpp
@@ -31,11 +35,16 @@ set(SRCS
     graphics/d3d11/gr_d3d11_editor_hooks.h
     graphics/d3d11/gr_d3d11_editor_lightmaps.cpp
     graphics/d3d11/gr_d3d11_editor_lightmaps.h
+    graphics/d3d11/gr_d3d11_editor_terrain.cpp
+    graphics/d3d11/gr_d3d11_editor_terrain.h
+    graphics/d3d11/gr_d3d11_editor_terrain_renderer.h
     graphics/d3d11/engine/gr_d3d11_engine.h
     graphics/d3d11/engine/rf_geometry.h
     graphics/d3d11/engine/rf_gr.h
     graphics/d3d11/engine/rf_math.h
     graphics/d3d11/engine/rf_mesh.h
+    grid_units.cpp
+    grid_units.h
     headless_bake.cpp
     headless_bake.h
     mesh_export.cpp
@@ -54,6 +63,8 @@ set(SRCS
     placement_panel.h
     viewport_input.cpp
     viewport_input.h
+    modern_camera.cpp
+    modern_camera.h
     note.cpp
     note.h
     corona.cpp
@@ -62,6 +73,8 @@ set(SRCS
     bag.h
     weather_region.cpp
     weather_region.h
+    ambience_region.cpp
+    ambience_region.h
     vehicle_factory.cpp
     vehicle_factory.h
     projection_camera.cpp

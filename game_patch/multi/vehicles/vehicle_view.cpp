@@ -763,6 +763,40 @@ namespace
         // A third-person jeep gunner's camera orbits the hull, not along his aim.
         return vehicle_alt_fire_zooms(hull) && !vehicle_physics_camera_local_seat_is_orbit() ? hull : nullptr;
     }
+
+    // The hull's own sounds play at its origin (ESI + 0x3C at every site), off to one side of every seat; stock
+    // pan is direction-only, so a rider hears them hard to the right. The engine rev's start (0x0041F12D), the
+    // per-frame updates of the hull's weapon-on sound (0x0041E585, Entity+0x81C: stock entity_turn_weapon_on starts
+    // it 3D for any hull) and move loop (0x0041F247), and the FlySnd ambient slot's (0x00429737). The move loop's
+    // start is left alone: its update corrects it the next frame.
+    rf::Vector3 vehicle_hull_sound_pos(const rf::Vector3& pos)
+    {
+        auto* hull = reinterpret_cast<rf::Entity*>(
+            reinterpret_cast<std::byte*>(const_cast<rf::Vector3*>(&pos)) - offsetof(rf::Object, pos));
+        return vehicle_cabin_sound_pos(hull, pos);
+    }
+
+    CallHook<int(int, const rf::Vector3&, float, const rf::Vector3&, int)> entity_engine_rev_sound_play_hook{
+        0x0041F12D,
+        [](int handle, const rf::Vector3& pos, float volume, const rf::Vector3& unused, int group) {
+            return entity_engine_rev_sound_play_hook.call_target(handle, vehicle_hull_sound_pos(pos), volume, unused,
+                                                                 group);
+        },
+    };
+
+    CallHook<void(int, const rf::Vector3&, const rf::Vector3&, float)> entity_hull_sound_update_hook{
+        {0x0041E585, 0x0041F247},
+        [](int instance, const rf::Vector3& pos, const rf::Vector3& vel, float volume) {
+            entity_hull_sound_update_hook.call_target(instance, vehicle_hull_sound_pos(pos), vel, volume);
+        },
+    };
+
+    CallHook<void(int, const rf::Vector3&)> entity_fly_sound_set_pos_hook{
+        0x00429737,
+        [](int ambient_slot, const rf::Vector3& pos) {
+            entity_fly_sound_set_pos_hook.call_target(ambient_slot, vehicle_hull_sound_pos(pos));
+        },
+    };
 } // namespace
 
 bool vehicle_apc_minigun_muzzle_pos(rf::Entity* hull, rf::Vector3* out_pos)
@@ -774,6 +808,26 @@ bool vehicle_apc_minigun_muzzle_pos(rf::Entity* hull, rf::Vector3* out_pos)
     rf::Matrix3 tag_orient{};
     rf::vmesh_get_prop_point_transform(hull->vmesh, tag, &hull->orient, &hull->pos, &tag_orient, out_pos);
     return std::isfinite(out_pos->x + out_pos->y + out_pos->z);
+}
+
+rf::Vector3 vehicle_cabin_sound_pos(rf::Entity* hull, const rf::Vector3& pos)
+{
+    rf::Entity* viewer = vehicle_fp_view_entity();
+    // The listener is the camera, at his eye only in first person: a seat's chase view, spectated or not, runs in
+    // third person and a cutscene in its own mode.
+    if (!hull || !hull->vmesh || !viewer || viewer->host_tag_handle < 0 || vehicle_ridden_hull(viewer) != hull
+        || !rf::local_player->cam || rf::local_player->cam->mode != rf::CAMERA_FIRST_PERSON) {
+        return pos;
+    }
+    rf::Matrix3 seat_orient{};
+    rf::Vector3 seat{};
+    rf::vmesh_get_prop_point_transform(hull->vmesh, viewer->host_tag_handle, &hull->orient, &hull->pos,
+                                       &seat_orient, &seat);
+    // His eye as a shift off his seat, so a `view_forward` driver's and a turret operator's are met too.
+    const rf::Vector3 eye = seat + (viewer->eye_pos - viewer->pos);
+    const rf::Vector3& rvec = hull->orient.rvec;
+    const rf::Vector3 cabin_pos = pos + rvec * (eye - pos).dot_prod(rvec);
+    return std::isfinite(cabin_pos.x + cabin_pos.y + cabin_pos.z) ? cabin_pos : pos;
 }
 
 void vehicle_view_level_init()
@@ -1122,6 +1176,9 @@ void vehicle_view_apply_patch()
     obj_render_hidden_hull_glare_injection.install();
     obj_render_apc_muzzle_glare_tag_injection.install();
     player_cockpit_apc_muzzle_flash_pos_injection.install();
+    entity_engine_rev_sound_play_hook.install();
+    entity_hull_sound_update_hook.install();
+    entity_fly_sound_set_pos_hook.install();
 
     // The two seated-state gates in the remote (0x0041F400) and local (0x004A5CD0) state pickers. Per-site
     // retargets, so entity_is_jeep_driver's and entity_is_jeep_gunner's other callers keep stock answers.

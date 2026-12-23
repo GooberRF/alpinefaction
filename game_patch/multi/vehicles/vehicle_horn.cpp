@@ -4,6 +4,7 @@
 #include "vehicle.h"
 #include "vehicle_horn.h"
 #include "vehicle_internal.h"
+#include "vehicle_view.h"
 #include "../alpine_packets.h"
 #include "../../misc/alpine_settings.h"
 #include "../../misc/settings_registry.h"
@@ -145,16 +146,17 @@ namespace
         if (sound_id < 0 || !vehicle_horn_audible(vehicle_handle)) {
             return;
         }
-        const rf::Entity* hull = rf::entity_from_handle(vehicle_handle);
+        rf::Entity* hull = rf::entity_from_handle(vehicle_handle);
+        const rf::Vector3 pos = vehicle_cabin_sound_pos(hull, hull->pos);
         HornSound& sound = g_horn_sounds[vehicle_handle];
         if (snd_instance_is_playing(sound.instance)) {
-            rf::snd_change_3d(sound.instance, hull->pos, hull->p_data.vel, 1.0f);
+            rf::snd_change_3d(sound.instance, pos, hull->p_data.vel, 1.0f);
             return;
         }
         if (sound.retry.valid() && !sound.retry.elapsed()) {
             return;
         }
-        sound.instance = rf::snd_play_3d(sound_id, hull->pos, 1.0f, rf::zero_vector, rf::SOUND_GROUP_EFFECTS);
+        sound.instance = rf::snd_play_3d(sound_id, pos, 1.0f, rf::zero_vector, rf::SOUND_GROUP_EFFECTS);
         if (sound.instance < 0) {
             sound.retry.set(vehicle_horn_retry_ms);
         }

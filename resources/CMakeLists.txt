@@ -29,6 +29,8 @@ add_packfile(alpinefaction.vpp
     tables/alpine_npc_subtitles_en.toml
     tables/alpine_cutscene_subtitles_en.toml
     tables/af_reference.toml
+    tables/af_main_menu.toml
+    tables/af_credits.toml
 
     # waypoint files
     waypoints/dm01.awp
@@ -296,6 +298,9 @@ add_packfile(alpinefaction.vpp
     images/Icon_AFRope.tga
     images/Icon_AFTerrain.tga
     images/Icon_AFDirLight.tga
+    images/Icon_AFAmbience.tga
+    images/Icon_AFMissingClass.tga
+    images/Icon_AFMissingMesh.tga
     images/af_gbrsnowfl01.tga
     images/radar_dish.tga
     images/score_aflogo.tga
@@ -326,6 +331,9 @@ add_packfile(alpinefaction.vpp
     images/af_healthshard1_shell.tga
     images/af_healthshard1_gauze.tga
     images/af_menu_cap.svg
+    images/af_menu_cap_tall.svg
+    images/af_menu_plate.svg
+    images/af_menu_plate_tall.svg
     images/af_connector.svg
     images/af_arrows.svg
     images/af_search_icon.svg
@@ -333,6 +341,8 @@ add_packfile(alpinefaction.vpp
     images/af_revert_icon.svg
     images/af_close_icon.svg
     images/af_padlock_icon.svg
+    images/af_edit_icon.svg
+    images/af_globe_icon.svg
     images/af_scavpumap1.dds
     images/af_jeeptire1.tga
     images/af_apctread1.atx

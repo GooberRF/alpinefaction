@@ -14,10 +14,26 @@ extern bool g_character_meshes_are_fullbright;
 void misc_init();
 // The launcher's "Use deprecated legacy menus", as it was when the game started.
 bool legacy_menus_enabled();
+// The main menu's version label, its clicks, and the easter egg three of them start.
+std::string main_menu_version_text();
+void main_menu_version_clicked();
+// The menus' seasonal effect (snow, and af_main_menu.toml's seasonal level) is on.
+bool main_menu_seasonal_effect_active();
+// The menu music choices; Default is game.tbl's track. New tracks append, as the setting stores the index.
+inline constexpr const char* main_menu_music_labels[] = {
+    "Default", "PS2", "ClockWerk", "Faction", "Ghost in the Machine", "Grinder", "MooGroov", "Neology",
+    "Self Destruct Sequence", "Storm", "Tribes", "Tension", "Zatso", "Trilogy",
+};
+void main_menu_music_on_setting_changed();
+// While set, the menu background draws nothing: a frame run beneath a menu that paints its own over it.
+void main_menu_set_background_hidden(bool hidden);
+void main_menu_render_egg();
 void set_jump_to_multi_server_list(bool jump);
 void set_jump_to_demo_browser(bool jump);
 void start_join_multi_game_sequence(const rf::NetAddr& addr, const std::string& password);
 void start_levelm_load_sequence(std::string filename, std::optional<rf::NetGameType> game_type = std::nullopt);
+// A join, a -levelm load or a demo playback restart is about to take the game out of the main menu.
+bool start_sequence_pending();
 bool multi_join_game(const rf::NetAddr& addr, const std::string& password);
 void ui_get_string_size(int* w, int* h, const char* s, int s_len, int font_num);
 void g_solid_render_ui();

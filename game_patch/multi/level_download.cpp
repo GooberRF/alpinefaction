@@ -38,6 +38,7 @@
 #include "../misc/alpine_settings.h"
 #include "../misc/waypoints.h"
 #include "../misc/settings_registry.h"
+#include "../bmpman/bmpman.h"
 
 // Resolution of the blurred edge-fill bitmap (box-filter downscale of the map image)
 constexpr int edge_fill_blur_size = 64;
@@ -674,27 +675,20 @@ private:
             return -1;
         }
 
-        rf::gr::LockInfo lock_info;
-        if (!rf::gr::lock(bm, 0, &lock_info, rf::gr::LOCK_WRITE_ONLY)) {
+        // RGBA → ARGB swizzle
+        std::vector<unsigned char> argb(static_cast<size_t>(w) * h * 4);
+        for (size_t i = 0; i < argb.size(); i += 4) {
+            argb[i + 0] = rgba_pixels[i + 2]; // B
+            argb[i + 1] = rgba_pixels[i + 1]; // G
+            argb[i + 2] = rgba_pixels[i + 0]; // R
+            argb[i + 3] = rgba_pixels[i + 3]; // A
+        }
+
+        if (!bm_write_argb(bm, argb.data(), w, h, w * 4)) {
+            rf::gr::mark_texture_dirty(bm);
             rf::bm::release(bm);
             return -1;
         }
-
-        // RGBA → ARGB swizzle
-        for (int row = 0; row < h; ++row) {
-            auto* src = rgba_pixels + row * w * 4;
-            auto* dst = lock_info.data + row * lock_info.stride_in_bytes;
-            for (int col = 0; col < w; ++col) {
-                dst[0] = src[2]; // B
-                dst[1] = src[1]; // G
-                dst[2] = src[0]; // R
-                dst[3] = src[3]; // A
-                src += 4;
-                dst += 4;
-            }
-        }
-
-        rf::gr::unlock(&lock_info);
         return bm;
     }
 
@@ -764,27 +758,20 @@ private:
         constexpr int fade_res = 32;
         auto make_avg_fade = [&](bool vertical) -> int {
             auto [er, eg, eb] = avg_edge(vertical);
-            int bm = rf::bm::create(rf::bm::FORMAT_8888_ARGB, fade_res, fade_res);
-            if (bm == -1) return -1;
-            rf::gr::LockInfo li;
-            if (!rf::gr::lock(bm, 0, &li, rf::gr::LOCK_WRITE_ONLY)) {
-                rf::bm::release(bm);
-                return -1;
-            }
+            std::vector<unsigned char> rgba(fade_res * fade_res * 4);
             for (int row = 0; row < fade_res; ++row) {
                 for (int col = 0; col < fade_res; ++col) {
                     int grad_idx = vertical ? row : col;
                     float t = static_cast<float>(grad_idx) / static_cast<float>(fade_res - 1);
                     auto a = static_cast<unsigned char>(255 * (1.0f - t));
-                    auto* dst = li.data + row * li.stride_in_bytes + col * 4;
-                    dst[0] = eb; // B
-                    dst[1] = eg; // G
-                    dst[2] = er; // R
-                    dst[3] = a;  // A
+                    auto* dst = rgba.data() + (row * fade_res + col) * 4;
+                    dst[0] = er;
+                    dst[1] = eg;
+                    dst[2] = eb;
+                    dst[3] = a;
                 }
             }
-            rf::gr::unlock(&li);
-            return bm;
+            return create_game_bitmap(rgba.data(), fade_res, fade_res);
         };
         avg_fade_v_bm_ = make_avg_fade(true);
         avg_fade_h_bm_ = make_avg_fade(false);

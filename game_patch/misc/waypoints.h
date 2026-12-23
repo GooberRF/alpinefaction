@@ -245,9 +245,15 @@ struct WpCacheNode
 // be the floor below; generation keeps the any-hit trace so the graphs it builds stay as they are.
 bool trace_ground_below_point(
     const rf::Vector3& pos, float max_downward_dist, rf::Vector3* out_hit_point = nullptr, bool nearest = false);
+// The highest floor in reach a player can stand on, including clutter and Alpine meshes. Objects on movers are
+// skipped. Not used by generation, whose traces only test level geometry and movers.
+bool trace_floor_below_point_with_objects(
+    const rf::Vector3& pos, float max_downward_dist, rf::Vector3* out_hit_point = nullptr);
 
 void waypoints_init();
 int get_local_awp_revision(const std::string& rfl_filename);
+// An installed waypoint file, on disk or in a packfile, that bots on the level could load.
+bool waypoints_level_has_awp(const std::string& rfl_filename);
 std::optional<std::string> get_waypoint_dir();
 void waypoints_do_frame();
 void waypoints_render_debug();
