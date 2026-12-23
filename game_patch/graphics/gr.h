@@ -6,6 +6,8 @@
 #include "../rf/os/string.h"
 #include <common/lighting/alpine_sun_state.h>
 #include <optional>
+#include <string>
+#include <string_view>
 
 struct DisplayInfo;
 
@@ -45,6 +47,13 @@ float gr_floored_half_width(float px_per_m, float min_half_width, float min_half
 // Rotates a world point into `v` with the colour's RGB; `alpha` (0-1) scales the colour's own alpha
 void gr_set_colored_vertex(rf::gr::Vertex& v, const rf::Vector3& pos, const rf::Color& color, float alpha);
 int gr_fit_string(std::string& text, int max_width, int font_id = -1, std::string_view suffix = "-");
+// Character boundaries as the text renderer decodes them: UTF-8, with Windows-1252 bytes as single characters.
+size_t gr_last_code_point_offset(std::string_view text);
+size_t gr_next_code_point_offset(std::string_view text, size_t pos);
+// Bytes at the start of `word` that a line break may not split
+size_t gr_unbreakable_prefix_length(std::string_view word);
+// True if a mod replaces any of the stock general purpose text fonts (rfpc-*.vf)
+bool gr_is_any_stock_text_font_modded();
 void explosion_flash_light_create(
     const rf::Vector3& pos, float radius, float intensity, float r, float g, float b, int duration_ms, bool fade_only);
 void explosion_flash_lights_level_init();
