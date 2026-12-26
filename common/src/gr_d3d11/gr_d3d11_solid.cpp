@@ -499,7 +499,7 @@ namespace gr::d3d11
         // have sub-detail rooms in Red Faction. After RF2-style geomod, the boolean
         // engine may corrupt the detail_rooms VArray on detail rooms, causing infinite
         // recursion if we iterate it unconditionally.
-        if (!room->is_detail) {
+        if (!room->is_detail && (room->is_sky || !options_.detail_rooms_apart)) {
             for (rf::GRoom* detail_room : room->detail_rooms) {
                 if (detail_room->face_list.empty()) {
                     continue; // skip destroyed breakable detail rooms
@@ -1516,7 +1516,7 @@ namespace gr::d3d11
             }
             for (rf::GRoom* detail_room : room->detail_rooms) {
                 const bool draw = engine::terrain_is_separate_chunk(room, detail_room)
-                    ? terrain_chunk_drawn(detail_room) && claim_terrain_chunk(terrain_decals_drawn_, detail_room)
+                    ? terrain_chunk_drawn(detail_room) && claim_detail_room(terrain_decals_drawn_, detail_room)
                     : detail_room->room_to_render_with == room;
                 if (draw && has_dynamic_decals(detail_room)) {
                     for (rf::GFace& face: detail_room->face_list) {
@@ -1635,8 +1635,8 @@ namespace gr::d3d11
         render_context_.set_pixel_shader(gas ? pixel_shader_ : pixel_shader_no_gas_);
     }
 
-    // True the first time this pass; `room` is a resolved terrain chunk, so its index is valid.
-    bool SolidRenderer::claim_terrain_chunk(std::vector<int>& stamps, const rf::GRoom* room)
+    // True the first time this pass. The index is the room's place in GSolid::all_rooms, which keeps all of them.
+    bool SolidRenderer::claim_detail_room(std::vector<int>& stamps, const rf::GRoom* room)
     {
         const auto idx = static_cast<std::size_t>(room->room_index);
         if (idx >= stamps.size()) {
@@ -1658,7 +1658,7 @@ namespace gr::d3d11
             return;
         }
         if (!rf::gr::cull_bounding_box(chunk->lo_vec(), chunk->hi_vec()) &&
-            claim_terrain_chunk(terrain_decorations_seen_, room)) {
+            claim_detail_room(terrain_decorations_seen_, room)) {
             decoration_chunks_.push_back(*ref);
             decoration_chunk_rooms_.push_back(portal_room);
         }
@@ -1684,7 +1684,7 @@ namespace gr::d3d11
     bool SolidRenderer::terrain_chunk_drawn(const rf::GRoom* room) const
     {
         const auto idx = static_cast<std::size_t>(room->room_index);
-        return idx < terrain_drawn_.size() && terrain_drawn_[idx] == terrain_pass_;
+        return idx < detail_rooms_drawn_.size() && detail_rooms_drawn_[idx] == terrain_pass_;
     }
 
     // Sentinel value stored in room->geo_cache to mark detail rooms that have been checked
@@ -1990,11 +1990,11 @@ namespace gr::d3d11
                     // Happens when a breakable detail brush is destroyed
                     continue;
                 }
-                // room_to_render_with is fixed by the frame's first portal pass (a monitor, say), so
-                // terrain chunks go by this pass's own rooms instead.
-                const bool draw = separate_chunk
+                // room_to_render_with is fixed by the frame's first portal pass (a monitor, say), so what
+                // the rooms' caches don't hold goes by this pass's own rooms instead.
+                const bool draw = separate_chunk || cache_options_.detail_rooms_apart
                     ? !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max) &&
-                          claim_terrain_chunk(terrain_drawn_, detail_room)
+                          claim_detail_room(detail_rooms_drawn_, detail_room)
                     : detail_room->room_to_render_with == room &&
                           !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max);
                 if (draw) {

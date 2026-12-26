@@ -27,6 +27,9 @@ Version 1.6.0 (TBD): Not yet released
 - Make static lights with an alternating initial state bake at their on intensity in the level editor
 - Add `Select All` and `Select None` to the level editor `Tools` menu
 
+[@is-this-c](https://github.com/is-this-c)
+- Speed up drawing levels with many solid detail brushes, which were drawn twice (Direct3D 11 renderer only)
+
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
 - Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)

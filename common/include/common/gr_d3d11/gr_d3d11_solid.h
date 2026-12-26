@@ -27,7 +27,7 @@ namespace gr::d3d11
     // How the level geometry is drawn: the editor's View menu display modes. The game always draws normal.
     enum class SolidDisplayMode { normal, textures_only, room_colors, see_through };
 
-    // What the level caches hold: the editor's View options. The game keeps the defaults.
+    // What the level caches hold: the editor's View options, and detail_rooms_apart, which only the game sets
     struct SolidCacheOptions
     {
         SolidDisplayMode display_mode = SolidDisplayMode::normal;
@@ -39,6 +39,9 @@ namespace gr::d3d11
         // Also kept for SolidRenderer::render_overlay: the edges of the faces, and the portal faces left out
         bool edges_built = false;
         bool portal_planes_built = false;
+        // Leaves the faces of detail rooms out of the caches of normal rooms, as render_solid draws each detail room
+        // from its own. The sky room still holds them: it draws nothing else.
+        bool detail_rooms_apart = false;
 
         bool operator==(const SolidCacheOptions&) const = default;
     };
@@ -134,7 +137,7 @@ namespace gr::d3d11
         RoomRenderCache* get_or_create_normal_room_cache(rf::GSolid* solid, rf::GRoom* room);
         GRenderCache* get_or_create_detail_room_cache(rf::GSolid* solid, rf::GRoom* room);
         GRenderCache* get_or_create_movable_solid_cache(rf::GSolid* solid);
-        bool claim_terrain_chunk(std::vector<int>& stamps, const rf::GRoom* room);
+        bool claim_detail_room(std::vector<int>& stamps, const rf::GRoom* room);
         bool terrain_chunk_drawn(const rf::GRoom* room) const;
         void collect_decoration_chunk(const rf::GRoom* room, const rf::GRoom* portal_room);
 
@@ -149,10 +152,10 @@ namespace gr::d3d11
         // Terrain whose inputs are bound this pass (-1 for none), and the crater texture bound with it
         int bound_terrain_ = -1;
         int bound_crater_texture_ = no_crater_texture;
-        // render_solid pass number, and per room_index the pass that last drew each terrain chunk
-        // and its decals: a chunk is drawn once per pass, whichever room of the pass lists it first.
+        // render_solid pass number, and per room_index the pass that last drew each terrain chunk or other detail room
+        // apart, and a chunk's decals: each is drawn once per pass, whichever room of the pass lists it first.
         int terrain_pass_ = 0;
-        std::vector<int> terrain_drawn_;
+        std::vector<int> detail_rooms_drawn_;
         std::vector<int> terrain_decals_drawn_;
         std::vector<int> terrain_decorations_seen_;
         std::vector<AlpineTerrainRoomRef> decoration_chunks_;
