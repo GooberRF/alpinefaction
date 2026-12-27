@@ -43,6 +43,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix the level editor leaking a hidden window each time Texture mode was entered
 - Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
 - Fix Esc in a level editor Brush panel field disabling the panel
+- Fix vehicles being too dark, and jeep wheels and guns being full bright, with vertex mesh lighting (Direct3D 11 renderer only)
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
