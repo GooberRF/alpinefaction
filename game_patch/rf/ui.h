@@ -197,6 +197,11 @@ namespace rf::ui
             AddrCaller{0x00456C20}.this_call<void>(this, parent, x, y, w, h, text, font);
         }
 
+        void set_text(const char* const text, const int font)
+        {
+            AddrCaller{0x00456DC0}.this_call<void>(this, text, font);
+        }
+
         void render()
         {
             AddrCaller{0x00456ED0}.this_call<void>(this);

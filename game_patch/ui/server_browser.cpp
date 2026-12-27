@@ -17,13 +17,13 @@
 #include "ui_kit.h"
 #include "../misc/alpine_settings.h"
 #include "../misc/settings_registry.h"
-#include "../misc/misc.h"
 #include "../multi/gametype.h"
 #include "../multi/map_thumbnails.h"
 #include "../multi/multi.h"
 #include "../multi/network.h"
 #include "../multi/server_browser_data.h"
 #include "../multi/server_switch.h"
+#include "../multi/timed_out_rejoin.h"
 #include "../multi/alpine_packets.h"
 #include "../rf/gameseq.h"
 #include "../rf/gr/gr.h"
@@ -563,6 +563,10 @@ void ServerBrowserPanel::close()
 
 bool ServerBrowserPanel::back()
 {
+    if (timed_out_rejoin_pending()) {
+        timed_out_rejoin_cancel();
+        return true;
+    }
     close();
     return true;
 }
@@ -573,6 +577,10 @@ void ServerBrowserPanel::frame()
         return;
     }
     server_browser_frame();
+    // The in-game menu's browser has no state to join from.
+    if (rf::gameseq_get_state() == rf::GS_MULTI_SERVER_LIST) {
+        timed_out_rejoin_do_frame(held());
+    }
     // From the end of the last query, paused under a popup or a join; a gap in the frames does not count either.
     const Clock::time_point now = Clock::now();
     const Clock::duration step =
@@ -735,6 +743,14 @@ void ServerBrowserPanel::hints(const UiContext& ctx, std::vector<MenuHint>& hint
 {
     if (ctx.focused_text_id() != 0) {
         return;
+    }
+    // As `back`, unless a dropdown takes Esc.
+    if (timed_out_rejoin_pending() && ctx.popup_id() == 0) {
+        for (MenuHint& hint : hints) {
+            if (hint.key == "ESC") {
+                hint.label = "Cancel re-join";
+            }
+        }
     }
     // As key() and run(): the arrows always move the selection, Enter joins unless a widget the keyboard is on takes
     // it, and the rest need a selection or an idle browser.
@@ -1348,22 +1364,15 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         }
     }
 
-    if (g_timed_out_rejoin_timer.elapsed()) {
-        std::optional target = std::exchange(g_timed_out_rejoin_target, {});
-        if (rf::gameseq_get_state() == rf::GS_MULTI_SERVER_LIST && target) {
-            xlog::info("Re-joining server due to time out");
-            const auto [addr, password] = std::move(*target);
-            multi_join_game(addr, password);
-        }
-        g_timed_out_rejoin_timer.invalidate();
-    }
-
     if (ctx.draw) {
         const ServerBrowserStatus status = server_browser_status();
         std::string text;
         bool progress = false;
         if (rf::gameseq_get_state() == rf::GS_MULTI_SERVER_LIST && rf::multi_join_game_is_connecting()) {
             text = "Joining...";
+        }
+        else if (timed_out_rejoin_pending()) {
+            text = timed_out_rejoin_status();
         }
         else if (tip) {
             text = tip;

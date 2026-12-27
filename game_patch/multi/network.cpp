@@ -37,6 +37,7 @@
 #include <patch_common/StaticBufferResizePatch.h>
 #include "network.h"
 #include "server_query.h"
+#include "timed_out_rejoin.h"
 #include "tracker.h"
 #include "multi.h"
 #include "demo/demo.h"
@@ -1941,6 +1942,12 @@ CallHook<int(const rf::NetAddr*, std::byte*, size_t)> send_join_req_packet_hook{
                 ? static_cast<size_t>(name_end - reinterpret_cast<const char*>(data)) + 1 + sizeof(uint32_t)
                 : len;
             discord_presence_on_join_request(*addr, password_offset >= len || data[password_offset] != std::byte{0});
+            std::string password{};
+            if (password_offset < len) {
+                const char* const text = reinterpret_cast<const char*>(data) + password_offset;
+                password.assign(text, strnlen(text, len - password_offset));
+            }
+            timed_out_rejoin_on_join_request(*addr, std::move(password));
         }
 
         const bool session_client_bot_mode = client_bot_launch_enabled();

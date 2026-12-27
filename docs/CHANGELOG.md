@@ -10,6 +10,8 @@ Version 1.6.0 (TBD): Not yet released
 - Re-join timed out servers automatically
 
 ### Bug fixes
+[@is-this-c](https://github.com/is-this-c)
+- Fix a blank password being sent, when joining a passworded server with `-url`, or by switching servers mid-game
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

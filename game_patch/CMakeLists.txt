@@ -253,6 +253,8 @@ set(SRCS
     multi/server_browser_data.h
     multi/server_switch.cpp
     multi/server_switch.h
+    multi/timed_out_rejoin.cpp
+    multi/timed_out_rejoin.h
     multi/saved_info.cpp
     multi/saved_info.h
     multi/level_download.cpp
