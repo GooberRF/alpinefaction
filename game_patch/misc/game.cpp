@@ -17,6 +17,7 @@
 #include "../rf/level.h"
 #include "../rf/cutscene.h"
 #include "../multi/multi.h"
+#include "../multi/timed_out_rejoin.h"
 #include "../ui/extras_menu.h"
 #include "../ui/create_game_menu.h"
 #include "../ui/game_menu.h"
@@ -182,6 +183,11 @@ static FunHook<void(rf::GameState, bool)> rf_do_state_hook{
             extras_menu_do_frame(paused);
         } else if ((state == rf::GS_MULTI_MENU || state == rf::GS_MULTI_SERVER_LIST) && !legacy_menus_enabled()) {
             multi_menu_do_frame(paused);
+        } else if (state == rf::GS_MULTI_SERVER_LIST) {
+            timed_out_rejoin_do_frame(
+                rf::ui::popup_is_active() || rf::multi_join_game_is_connecting()
+            );
+            rf_do_state_hook.call_target(state, paused);
         } else if (state == rf::GS_MULTI_CREATE_GAME && !legacy_menus_enabled()) {
             create_game_menu_do_frame(paused);
         } else if (state == rf::GS_MAIN_MENU && game_menu_is_active()) {

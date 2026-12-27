@@ -27,6 +27,7 @@
 #include "../multi/listen_server_setup.h"
 #include "../multi/server_browser_data.h"
 #include "../multi/server.h"
+#include "../multi/timed_out_rejoin.h"
 #include "../rf/gr/gr.h"
 #include "../rf/player/player.h"
 #include "../rf/multi.h"
@@ -190,14 +191,13 @@ bool multi_join_game(const rf::NetAddr& addr, const std::string& password)
         return false;
     }
 
-    rf::String password2{password.c_str()};
     g_join_mp_game_seq_data.reset();
     // As stock's JOIN button, so the session has the server's name until its game info answer arrives.
     if (!demo_playback_active()) {
         rf::netgame.name = server_browser_display_name(addr).c_str();
     }
     multi_set_current_server_addr(addr);
-    send_join_req_packet(addr, rf::local_player->name, password2, rf::local_player->net_data->max_update_rate);
+    send_join_req_packet(addr, rf::local_player->name, rf::String{password}, rf::local_player->net_data->max_update_rate);
     return true;
 }
 
@@ -213,6 +213,9 @@ FunHook<void(rf::GameState, rf::GameState, bool)> rf_close_state_hook{
             g_gameseq_defer_new_level = false;
         }
 
+        if (state == rf::GS_MULTI_SERVER_LIST) {
+            timed_out_rejoin_cancel();
+        }
         if (immediately && state == rf::GS_MAIN_MENU && game_menu_is_active()) {
             game_menu_release();
         }
@@ -338,6 +341,11 @@ FunHook<void(rf::GameState, rf::GameState)> rf_init_state_hook{
             }
         }
 
+        // Only the server list runs the countdown, so one that is not on its way there must not wait for a later visit.
+        if (state == rf::GS_MAIN_MENU && !g_jump_to_multi_server_list) {
+            timed_out_rejoin_cancel();
+        }
+
         // After the jumps are known: a jump leaves the main menu within this init.
         if (state == rf::GS_MAIN_MENU) {
             game_menu_on_main_menu_init(g_jump_to_multi_server_list || g_jump_to_demo_browser
@@ -360,10 +368,8 @@ FunHook<void(rf::GameState, rf::GameState)> rf_init_state_hook{
                 set_sound_enabled(true);
 
                 if (g_join_mp_game_seq_data) {
-                    const rf::NetAddr& addr = g_join_mp_game_seq_data->addr;
-                    const std::string& password = g_join_mp_game_seq_data->password;
-                    g_join_mp_game_seq_data.reset();
-                    multi_join_game(addr, password);
+                    const std::optional data = std::exchange(g_join_mp_game_seq_data, {});
+                    multi_join_game(data->addr, data->password);
                 } else if (g_levelm_filename.has_value()) {
                     start_level_in_multi(g_levelm_filename.value(), g_levelm_game_type);
                     g_levelm_filename.reset();

@@ -27,6 +27,9 @@ Version 1.6.0 (TBD): Not yet released
 - Make static lights with an alternating initial state bake at their on intensity in the level editor
 - Add `Select All` and `Select None` to the level editor `Tools` menu
 
+[@is-this-c](https://github.com/is-this-c)
+- Re-join timed out servers automatically
+
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
 - Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
@@ -43,6 +46,9 @@ Version 1.6.0 (TBD): Not yet released
 - Fix the level editor leaking a hidden window each time Texture mode was entered
 - Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
 - Fix Esc in a level editor Brush panel field disabling the panel
+
+[@is-this-c](https://github.com/is-this-c)
+- Fix a blank password being sent, when joining a passworded server with `-url`, or by switching servers mid-game
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

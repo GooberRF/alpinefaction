@@ -24,6 +24,7 @@
 #include "server_internal.h"
 #include "server_browser_data.h"
 #include "server_switch.h"
+#include "timed_out_rejoin.h"
 #include "dedi_cfg.h"
 #include "gametype.h"
 #include "listen_server_setup.h"
@@ -452,7 +453,7 @@ CodeInjection multi_start_injection{
         reset_restricted_cmds_on_init_multi();
         if (g_alpine_game_config.try_disable_textures) {
             evaluate_lightmaps_only();
-        }        
+        }
     },
 };
 
@@ -1692,6 +1693,7 @@ void multi_do_patch()
     level_download_do_patch();
     network_init();
     server_switch_apply_patch();
+    timed_out_rejoin_apply_patch();
     server_browser_apply_patch();
     demo_do_patch();
     multi_tdm_apply_patch();
