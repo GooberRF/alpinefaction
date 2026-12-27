@@ -142,7 +142,7 @@ void vehicle_factory_load_preview(DedVehicleFactory* factory)
         vmesh = vmesh_load_v3m(filename.c_str(), 1, -1);
     }
     else if (string_iequals(ext, "v3c")) {
-        // The v3c loader raises a fatal error for a missing file, so probe first.
+        // Probe first so the warning can name the class.
         rf::File file;
         if (file.open(filename.c_str())) {
             vmesh = vmesh_load_v3c(filename.c_str(), 0, 0);

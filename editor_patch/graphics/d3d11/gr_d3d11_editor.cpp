@@ -716,11 +716,23 @@ namespace gr::d3d11
     void EditorRenderer::line_3d(const rf::gr::Vertex& v0, const rf::gr::Vertex& v1, rf::gr::Mode mode)
     {
         // Direct3D 8 puts pixel centres at whole screen coordinates, Direct3D 11 half a pixel further on, so a
-        // line drawn twice at the same x would cover two pixel columns
+        // line drawn twice at the same x would cover two pixel columns. In the perspective view a shifted line no
+        // longer lies over its face and loses the depth test where the face slopes on screen, so there it keeps
+        // its position and is pulled toward the eye like the face edges.
+        const Projection& proj = render_context_->projection();
+        const bool ortho = proj.is_orthographic();
+        const Projection pulled = pulled_toward_eye(proj);
         rf::gr::Vertex centred[2] = {v0, v1};
         for (rf::gr::Vertex& v : centred) {
-            v.sx = snap_to_d3d8_subpixel(v.sx) + 0.5f;
-            v.sy = snap_to_d3d8_subpixel(v.sy) + 0.5f;
+            v.sx = snap_to_d3d8_subpixel(v.sx);
+            v.sy = snap_to_d3d8_subpixel(v.sy);
+            if (ortho) {
+                v.sx += 0.5f;
+                v.sy += 0.5f;
+            }
+            else {
+                v.sw = pulled.project_z(proj.unproject_z(v.sw));
+            }
         }
         dyn_geo_renderer_->line_3d(centred[0], centred[1], prepare_draw(mode, true));
     }

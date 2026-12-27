@@ -108,6 +108,140 @@ static CallHook<float __fastcall(EditorAnimSkeleton*, int, int, int, bool)> prev
     },
 };
 
+// The .vfx load (0x004F8BB0) raises a fatal error for an uncached file it can't find (0x004F8C89), but a null result
+// fails the .vfx vmesh loader (0x004BE4C0) like the .v3m one. The probe repeats its cache lookup, then the one its
+// open (0x004CFE50) makes; File::open's lookup ignores the path id.
+static bool vfx_cached(const char* filename)
+{
+    for (int i = 0; i < vfx_cache_count; ++i) {
+        if (_stricmp(vfx_cache_entries[i], filename) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static FunHook<void*(const char*, int)> vfx_load_missing_file_hook{
+    0x004F8BB0,
+    [](const char* filename, int path_id) -> void* {
+        rf::File file;
+        if (!vfx_cached(filename) && !file.open(filename, path_id)) {
+            xlog::warn("[Mesh] File not found: '{}'", filename);
+            return nullptr;
+        }
+        return vfx_load_missing_file_hook.call_target(filename, path_id);
+    },
+};
+
+// Character load (0x004C2CC0) raises a fatal error when no table slot has the name and the load fails, e.g. when the
+// name with its extension replaced by .v3c doesn't open (0x004C2960, 0x004C23A0). A null result fails the .v3c vmesh
+// loader (0x004BE400).
+static FunHook<EditorCharacter*(const char*, int)> character_load_missing_file_hook{
+    0x004C2CC0,
+    [](const char* filename, int param2) -> EditorCharacter* {
+        if (!character_find(filename)) {
+            const char* ext = std::strrchr(filename, '.');
+            std::string v3c_filename = ext ? std::string{filename, ext} : std::string{filename};
+            v3c_filename += ".v3c";
+            rf::File file;
+            if (!file.open(v3c_filename.c_str())) {
+                xlog::warn("[Mesh] File not found: '{}'", v3c_filename);
+                return nullptr;
+            }
+        }
+        return character_load_missing_file_hook.call_target(filename, param2);
+    },
+};
+
+// The entity mesh loads (0x004844C0, 0x0040E3A0) set up actions and skins on the .v3c loader's result unchecked.
+// For a null one, skip that as the callers' .v3m branches do and clear the mesh type, so the .v3c-only state and
+// action code (0x00450C00, 0x00450DC0, 0x00450E90) passes over the entity as it does one whose class is missing.
+// No trampoline: the jump covers "MOV [ESI+0xC],EAX; CALL 0x004C0FB0" and both paths resume past them.
+static void entity_v3c_load_result(BaseCodeInjection::Regs& regs, uintptr_t continue_addr, uintptr_t skip_addr)
+{
+    auto* entity = reinterpret_cast<DedEntity*>(static_cast<uintptr_t>(regs.esi));
+    auto* vmesh = reinterpret_cast<EditorVMesh*>(static_cast<uintptr_t>(regs.eax));
+    entity->vmesh = vmesh;
+    if (vmesh) {
+        // What 0x004C0FB0 returns
+        regs.eax = reinterpret_cast<uintptr_t>(vmesh->mesh);
+        regs.eip = continue_addr;
+    }
+    else {
+        entity->field_10 = VMESH_TYPE_UNINITIALIZED;
+        // The pending arguments of the name copy, the load and 0x004C0FB0
+        regs.esp += 0x18;
+        regs.eip = skip_addr;
+    }
+}
+
+static CodeInjection entity_mesh_load_v3c_null_injection{
+    0x004844F3,
+    [](auto& regs) { entity_v3c_load_result(regs, 0x004844FB, 0x0048460D); },
+    false,
+};
+
+static CodeInjection entity_multi_edit_v3c_null_injection{
+    0x0040E888,
+    [](auto& regs) { entity_v3c_load_result(regs, 0x0040E890, 0x0040E998); },
+    false,
+};
+
+// The entity skin apply (0x00450B30) reads a null mesh's materials when the entity's skin is one of its class's.
+static FunHook<void(EditorVMesh*, int*, EditorMeshMaterial**)> vmesh_get_materials_null_hook{
+    0x004C0A00,
+    [](EditorVMesh* vmesh, int* num_out, EditorMeshMaterial** materials_out) {
+        if (vmesh) {
+            vmesh_get_materials_null_hook.call_target(vmesh, num_out, materials_out);
+        }
+        else {
+            *num_out = 0;
+            *materials_out = nullptr;
+        }
+    },
+};
+
+// The CTF flag placement (0x00414D30) handles -1, as for a mesh without the tag.
+static FunHook<int(EditorVMesh*, const char*)> vmesh_find_tag_null_hook{
+    0x004C05D0,
+    [](EditorVMesh* vmesh, const char* tag_name) {
+        return vmesh ? vmesh_find_tag_null_hook.call_target(vmesh, tag_name) : -1;
+    },
+};
+
+// The add, reload and copy paths call these on the .vfx loader's result unchecked.
+static FunHook<void(EditorVMesh*, int, float)> vmesh_anim_init_null_hook{
+    0x004C0740,
+    [](EditorVMesh* vmesh, int start_frame, float speed) {
+        if (vmesh) {
+            vmesh_anim_init_null_hook.call_target(vmesh, start_frame, speed);
+        }
+    },
+};
+
+static FunHook<void(EditorVMesh*, float, int, const void*, const void*, int)> vmesh_process_null_hook{
+    0x004C0710,
+    [](EditorVMesh* vmesh, float time, int param3, const void* pos, const void* orient, int param6) {
+        if (vmesh) {
+            vmesh_process_null_hook.call_target(vmesh, time, param3, pos, orient, param6);
+        }
+    },
+};
+
+// Entity resolve (0x00414F00) sizes an entity without a $Movement Radius from its mesh, even one that failed to load.
+static CallHook<void(EditorVMesh*, Vector3*, Vector3*)> entity_resolve_bbox_null_hook{
+    0x004150A9,
+    [](EditorVMesh* vmesh, Vector3* min_out, Vector3* max_out) {
+        if (vmesh) {
+            entity_resolve_bbox_null_hook.call_target(vmesh, min_out, max_out);
+        }
+        else {
+            *min_out = {0.0f, 0.0f, 0.0f};
+            *max_out = {0.0f, 0.0f, 0.0f};
+        }
+    },
+};
+
 EditorVMesh* mesh_load_vmesh_file(const char* filename)
 {
     if (!filename || filename[0] == '\0') return nullptr;
@@ -118,21 +252,11 @@ EditorVMesh* mesh_load_vmesh_file(const char* filename)
     if (string_iequals(ext, "v3m")) {
         vmesh = vmesh_load_v3m(filename, 1, -1);
     }
-    else if (string_iequals(ext, "v3c") || string_iequals(ext, "vfx")) {
-        // Both v3c and vfx loaders can trigger fatal errors if the file is missing.
-        // Use RED's File class to check if the file exists (searches loose files + .vpp archives).
-        rf::File file;
-        if (file.open(filename)) {
-            if (string_iequals(ext, "v3c")) {
-                vmesh = vmesh_load_v3c(filename, 0, 0);
-            }
-            else {
-                vmesh = vmesh_load_vfx(filename, 0x98967f);
-            }
-        }
-        else {
-            xlog::warn("[Mesh] File not found: '{}'", filename);
-        }
+    else if (string_iequals(ext, "vfx")) {
+        vmesh = vmesh_load_vfx(filename, 0x98967f);
+    }
+    else if (string_iequals(ext, "v3c")) {
+        vmesh = vmesh_load_v3c(filename, 0, 0);
     }
 
     if (vmesh) {
@@ -2068,6 +2192,19 @@ void apply_mesh_parser_hardening()
     red_vif_chunk_reader_hook.install();
     red_vif_chunk_tex_count_overflow_fix.install();
     red_vfx_ribbon_vertex_count_overflow_fix.install();
+}
+
+void apply_mesh_missing_file_patches()
+{
+    vfx_load_missing_file_hook.install();
+    character_load_missing_file_hook.install();
+    entity_mesh_load_v3c_null_injection.install();
+    entity_multi_edit_v3c_null_injection.install();
+    vmesh_get_materials_null_hook.install();
+    vmesh_find_tag_null_hook.install();
+    vmesh_anim_init_null_hook.install();
+    vmesh_process_null_hook.install();
+    entity_resolve_bbox_null_hook.install();
 }
 
 void ApplyMeshAnimationPatches()

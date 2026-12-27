@@ -1632,6 +1632,37 @@ CodeInjection alpine_create_object_patch{
     },
 };
 
+// Ctrl + middle click (0x00414250) and the held P click (0x00414410) also call the factory, then write the new
+// object's class name (+0x50) with no NULL check: an Alpine type crashed them. They skip to their epilogues instead,
+// whose stack depth and unwind state match these sites.
+static void alpine_type_not_placed()
+{
+    g_alpine_create_type = 0;
+    if (const HWND bar = editor_status_bar()) {
+        SetWindowTextA(bar, "Double-click this object type in the tree to place it.");
+    }
+}
+
+CodeInjection alpine_middle_click_place_patch{
+    0x004142ff,
+    [](auto& regs) {
+        if (regs.eax == 0) {
+            alpine_type_not_placed();
+            regs.eip = 0x004143f7;
+        }
+    },
+};
+
+CodeInjection alpine_hold_place_patch{
+    0x00414500,
+    [](auto& regs) {
+        if (regs.eax == 0) {
+            alpine_type_not_placed();
+            regs.eip = 0x0041461c;
+        }
+    },
+};
+
 // ─── Rendering ──────────────────────────────────────────────────────────────
 
 // Terrain goes into the depth buffer before the level's own faces, so liquid and alpha faces blend over it as in
@@ -1727,6 +1758,31 @@ FunHook<void __fastcall(EditorVfxPart*, int, float, Vector3*, Matrix3*)> vfx_par
         Matrix3 unit_orient = alpine_mesh_scale::scale_orient(*orient, 1.0f / scale);
         alpine_mesh_scale::ScopedVfxPartScale scaled_part{*part, scale};
         vfx_part_render_hook.call_target(part, edx, frame, pos, &unit_orient);
+    },
+};
+
+static int g_missing_class_icon_handle = -1;
+static int g_missing_mesh_icon_handle = -1;
+
+// Clutter, entities and items without a mesh would otherwise be invisible.
+FunHook<int __fastcall(CDedLevel*, int, DedObject*)> object_icon_hook{
+    0x0041FD50,
+    [](CDedLevel* level, int edx, DedObject* obj) FASTCALL_LAMBDA {
+        if (obj->vmesh
+            || (obj->type != DedObjectType::DED_CLUTTER && obj->type != DedObjectType::DED_ENTITY
+                && obj->type != DedObjectType::DED_ITEM)) {
+            return object_icon_hook.call_target(level, edx, obj);
+        }
+        if (level_has_object_class(level, obj->class_name, obj->type)) {
+            if (g_missing_mesh_icon_handle < 0) {
+                g_missing_mesh_icon_handle = bm_load("Icon_AFMissingMesh.tga", -1, 1);
+            }
+            return g_missing_mesh_icon_handle;
+        }
+        if (g_missing_class_icon_handle < 0) {
+            g_missing_class_icon_handle = bm_load("Icon_AFMissingClass.tga", -1, 1);
+        }
+        return g_missing_class_icon_handle;
     },
 };
 
@@ -3799,6 +3855,8 @@ void ApplyAlpineObjectPatches()
     alpine_object_tree_patch.install();
     alpine_factory_hook.install();
     alpine_create_object_patch.install();
+    alpine_middle_click_place_patch.install();
+    alpine_hold_place_patch.install();
     alpine_render_surfaces_3d_patch.install();
     alpine_render_surfaces_portal_hook.install();
     alpine_render_surfaces_patch.install();
@@ -3806,6 +3864,7 @@ void ApplyAlpineObjectPatches()
     stock_vmesh_pass_render_hook.install();
     stock_vmesh_pass_selection_sphere_hook.install();
     vfx_part_render_hook.install();
+    object_icon_hook.install();
     alpine_group_save_clear_hook.install();
     group_write_hook.install();
     group_duplicate_temp_open_hook.install();
