@@ -32,7 +32,6 @@
 #include <bit>
 #include <cctype>
 #include <cstring>
-#include <filesystem>
 #include <span>
 #include <vector>
 #include <fstream>
@@ -98,15 +97,15 @@ static int16_t bind_field_from_ini(const std::string& text, bool allow_inherit, 
 }
 
 // Controller input field of a Bind line. An absent field in a context line says nothing, so it
-// inherits; '~' does too. Anything that is not a controller code is treated as unbound.
+// inherits; '~' does too. Anything that is not a bindable controller input is treated as unbound.
 static int16_t pad_field_from_ini(const std::string& text, bool allow_inherit)
 {
     if (text == "~" || text.empty()) {
         return allow_inherit ? bind_inherit : static_cast<int16_t>(-1);
     }
     const int value = std::stoi(text);
-    if (value != -1 && (value < CTRL_GAMEPAD_SCAN_BASE || value > CTRL_GAMEPAD_RIGHT_TRIGGER)) {
-        xlog::warn("[Settings] Controller bind field '{}' is out of range, treating as unbound", text);
+    if (value != -1 && !gamepad_is_bindable_code(value)) {
+        xlog::warn("[Settings] Controller bind field '{}' is not a bindable input, treating as unbound", text);
         return -1;
     }
     return static_cast<int16_t>(value);
@@ -354,30 +353,6 @@ static int find_binding_by_name(const rf::ControlConfig& cc, const std::string& 
     return -1;
 }
 
-static bool apply_import_context_defaults(const rf::ControlConfig& controls)
-{
-    if (alpine_control_start_index() < 0) {
-        xlog::warn("[Settings] Imported controller context defaults are waiting for Alpine controls.");
-        return false;
-    }
-    const std::array<std::pair<rf::AlpineControlConfigAction, const char*>, 4> actions{{
-        {rf::AF_ACTION_SPECTATE_CHANGE_VIEW, "Change View"},
-        {rf::AF_ACTION_SPECTATE_ATTACH, "Attach Spectate Camera"},
-        {rf::AF_ACTION_SPECTATE_TOGGLE, "Toggle Spectate"},
-        {rf::AF_ACTION_SPECTATE_MENU, "Spectate Mode Menu"},
-    }};
-    for (const auto& [action, name] : actions) {
-        const int index = static_cast<int>(get_af_control(action));
-        if (index < 0 || index >= controls.num_bindings || index >= bind_context_max_bindings
-            || !(controls.bindings[index].name == name)) {
-            xlog::warn("[Settings] Imported controller context defaults are waiting for action '{}'.", name);
-            return false;
-        }
-    }
-    gamepad_set_context_defaults(controls);
-    return true;
-}
-
 bool alpine_player_settings_load(rf::Player* player)
 {
     // Nothing may be applied over the live table while it is being rewritten, and a reload
@@ -508,23 +483,6 @@ bool alpine_player_settings_load(rf::Player* player)
         }
     }
 
-    // Per-button gamepad bindings
-    for (int b = 0; b < gamepad_get_button_count(); ++b) {
-        std::string key = "GamepadBtn_" + std::to_string(b);
-        if (settings.count(key)) {
-            gamepad_set_button_binding(b, std::stoi(settings[key]));
-            processed_keys.insert(key);
-        }
-    }
-    if (settings.count("GamepadLTAction")) {
-        gamepad_set_trigger_action(0, std::stoi(settings["GamepadLTAction"]));
-        processed_keys.insert("GamepadLTAction");
-    }
-    if (settings.count("GamepadRTAction")) {
-        gamepad_set_trigger_action(1, std::stoi(settings["GamepadRTAction"]));
-        processed_keys.insert("GamepadRTAction");
-    }
-
     // Load binds. Three accepted forms, each with optional trailing {ControllerButton},{ControllerAlt}
     // fields:
     //   Bind:{Name}={ID},{ScanCode0},{ScanCode1},{MouseButtonID}                 (legacy, keyed by ID)
@@ -591,10 +549,11 @@ bool alpine_player_settings_load(rf::Player* player)
                     const int16_t s0 = bind_field_from_ini(scan1, ctx_line, false);
                     const int16_t s1 = bind_field_from_ini(scan2, ctx_line, false);
                     const int16_t mb = bind_field_from_ini(mouse_btn, ctx_line, true);
-                    // Optional 5th and 6th fields: the BUTTON and ALT controller inputs.
                     std::string pad_str1, pad_str2;
                     std::getline(bind_values, pad_str1, ',');
                     std::getline(bind_values, pad_str2, ',');
+                    const int16_t p0 = pad_field_from_ini(pad_str1, ctx_line);
+                    const int16_t p1 = pad_field_from_ini(pad_str2, ctx_line);
                     if (bind_ctx == BindContextId::Global) {
                         // Note action_name is not loaded for stock rows because the game uses
                         // localized strings for those; they are tracked by bind ID instead
@@ -603,21 +562,19 @@ bool alpine_player_settings_load(rf::Player* player)
                         player->settings.controls.bindings[bind_id].mouse_btn_id = mb;
                         // A line without them leaves the controller defaults in place.
                         if (!pad_str1.empty()) {
-                            gamepad_bind_action(bind_id, 0, pad_field_from_ini(pad_str1, false));
+                            gamepad_set_action_code(bind_id, 0, p0);
                         }
                         if (!pad_str2.empty()) {
-                            gamepad_bind_action(bind_id, 1, pad_field_from_ini(pad_str2, false));
+                            gamepad_set_action_code(bind_id, 1, p1);
                         }
                     }
                     else {
-                        bind_context_set_override(
-                            bind_ctx, bind_id,
-                            BindOverride{{s0, s1}, mb,
-                                         {pad_field_from_ini(pad_str1, true), pad_field_from_ini(pad_str2, true)}});
+                        bind_context_set_override(bind_ctx, bind_id, BindOverride{{s0, s1}, mb, {p0, p1}});
                     }
 
-                    xlog::info("[Settings] Loaded Bind:{}: {} = {}, {}, {}, {}", bind_context_ini_name(bind_ctx),
-                               action_name, bind_id, scan1, scan2, mouse_btn);
+                    xlog::info("[Settings] Loaded Bind:{}: {} = {}, {}, {}, {}, {}, {}",
+                               bind_context_ini_name(bind_ctx), action_name, bind_id, scan1, scan2, mouse_btn, pad_str1,
+                               pad_str2);
                     processed_keys.insert(key);
                 }
                 else {
@@ -762,9 +719,11 @@ bool alpine_player_settings_load(rf::Player* player)
     // Earlier bind takes priority when conflicts occur
     resolve_scan_code_conflicts(player->settings.controls);
     resolve_mouse_button_conflicts(player->settings.controls);
+    gamepad_resolve_conflicts();
 
-    if (g_pending_import_context_defaults && apply_import_context_defaults(player->settings.controls)) {
-        g_pending_import_context_defaults = false;
+    // Files from before AFS v15 predate the controller context defaults.
+    if (g_pending_import_context_defaults || loaded_afs_version < 15) {
+        g_pending_import_context_defaults = !gamepad_set_context_defaults(player->settings.controls);
     }
 
     // Context overrides are loaded before the Global table has settled, so dedupe them now.
@@ -879,7 +838,6 @@ void alpine_control_config_serialize(std::ostream& file, rf::Player* player)
     for (int i = 0; i < cc.num_bindings; ++i) {
         // Never the live item: a context applied right now has its overrides written into it.
         const BindOverride global = bind_context_global_binding(i);
-
         xlog::info("[Settings] Saving Bind: {} = {}, {}, {}, {}, {}, {}",
                    cc.bindings[i].name,
                    i,
@@ -1111,27 +1069,20 @@ CallHook<void(rf::Player*)> player_settings_load_hook{
             settings_file_found = true;
         }
         if (!settings_file_found) {
-            std::error_code file_error;
-            const bool settings_file_exists = std::filesystem::exists(alpine_get_settings_filename(), file_error);
-            if (file_error) {
-                xlog::warn("[Settings] Could not check whether the settings file exists: {}", file_error.message());
-            }
             xlog::warn("Alpine Faction settings file not found. Attempting to import legacy RF settings file.");
             player_settings_load_hook.call_target(player); // load players.cfg
 
             set_alpine_config_defaults();
-            gamepad_reset_to_defaults(!settings_file_exists && !file_error && !g_loaded_players_cfg_file
-                                          ? &player->settings.controls : nullptr);
+            gamepad_reset_to_defaults();
+            // players.cfg leaves the Alpine actions out of the table until the restart below, so the
+            // context defaults are saved as pending and applied on the next load.
+            g_pending_import_context_defaults =
+                g_loaded_players_cfg_file || !gamepad_set_context_defaults(player->settings.controls);
 
             // Display restart popup due to players.cfg import
             // players.cfg from legacy client version will import fine on first load, apart from Alpine controls
             // Restart cleanly loads game without baggage from players.cfg, and adds Alpine controls without issue
             if (g_loaded_players_cfg_file) {
-                if (!settings_file_exists && !file_error) {
-                    // Legacy imports may not have registered Alpine actions until after restart.
-                    g_pending_import_context_defaults = true;
-                    apply_import_context_defaults(player->settings.controls);
-                }
                 ff_link_prompt = false; // do not display both ff link popup and config migration popup
 
                 const char* choices[1] = {"RESTART GAME"};
@@ -1148,7 +1099,6 @@ CallHook<void(rf::Player*)> player_settings_load_hook{
             }
         }
 
-        // Re-apply gyro calibration system
         gyro_update_calibration_mode();
 
         // HACKFIX.  We need to load our settings earlier.

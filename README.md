@@ -43,9 +43,8 @@ Key Features
 * Skippable cutscenes
 * Restored water/lava rising in Geothermal Plant
 * Player headlamp (flashlight)
-* Support for any resolution and aspect ratio
-* Fullscreen, windowed, borderless window modes
-* Controller Support
+* Gibs from explosive kills, and ragdoll deaths
+* Controller support
 * Enhanced mouse input with selectable sensitivity scaling
 * In-game reference screen describing weapons, vehicles, game types, and powerups
 
@@ -143,6 +142,7 @@ Alpine Faction adds many new console commands, command line options, and dedicat
 * [Console commands](docs/reference/CONSOLE_COMMANDS.md)
 * [Command line switches](docs/reference/COMMAND_LINE.md)
 * [Dedicated server configuration](docs/reference/DEDICATED_SERVER_CONFIG.md)
+* [Controller support](docs/reference/CONTROLLER.md)
 
 Pass command line switches to `AlpineFactionLauncher.exe`, which forwards them to the game or level editor.
 

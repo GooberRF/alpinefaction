@@ -1,11 +1,19 @@
-#include "glyph.h"
+#include <iterator>
 #include <SDL3/SDL.h>
+#include "glyph.h"
 
-
-struct ButtonOverride {
+namespace
+{
+struct ButtonOverride
+{
     int         button_idx;
     const char* name;
 };
+} // namespace
+
+// Trigger pseudo-buttons follow SDL's buttons.
+static constexpr int left_trigger_button = SDL_GAMEPAD_BUTTON_COUNT;
+static constexpr int right_trigger_button = SDL_GAMEPAD_BUTTON_COUNT + 1;
 
 template<int N>
 static const char* search_overrides(const ButtonOverride (&table)[N], int button_idx)
@@ -16,8 +24,6 @@ static const char* search_overrides(const ButtonOverride (&table)[N], int button
     return nullptr;
 }
 
-// Maps SDL face-button glyphs to display names.
-// Face button glyphs takes priority
 static const char* get_label_name(SDL_GamepadButtonLabel label)
 {
     switch (label) {
@@ -33,155 +39,150 @@ static const char* get_label_name(SDL_GamepadButtonLabel label)
     }
 }
 
-// shared glyphs
-// Provides L1/R1/L2/R2/L3/R3/L4/R4/L5/R5 and misc button names for buttons
-// not covered by a family-specific override table.
 static const ButtonOverride shared_glyphs[] = {
-    {  7, "L3"        },  // Left stick click
-    {  8, "R3"        },  // Right stick click
-    {  9, "L1"        },  // Left shoulder
-    { 10, "R1"        },  // Right shoulder
-    { 15, "M1"        },
-    { 16, "R4"        },  // Right Paddle 1
-    { 17, "L4"        },  // Left Paddle 1
-    { 18, "R5"        },  // Right Paddle 2
-    { 19, "L5"        },  // Left Paddle 2
-    { 21, "M2"        },
-    { 22, "M3"        },
-    { 23, "M4"        },
-    { 26, "L2"        },
-    { 27, "R2"        },
+    {SDL_GAMEPAD_BUTTON_LEFT_STICK, "L3"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_STICK, "R3"},
+    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "L1"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "R1"},
+    {SDL_GAMEPAD_BUTTON_MISC1, "M1"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "R4"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "L4"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "R5"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "L5"},
+    {SDL_GAMEPAD_BUTTON_MISC2, "M2"},
+    {SDL_GAMEPAD_BUTTON_MISC3, "M3"},
+    {SDL_GAMEPAD_BUTTON_MISC4, "M4"},
+    {left_trigger_button, "L2"},
+    {right_trigger_button, "R2"},
 };
 
-// Xbox 360-specific overrides (Back/Start differ from Xbox One's View/Menu)
 static const ButtonOverride xbox360_overrides[] = {
-    {  4, "Back"  },
-    {  6, "Start" },
+    {SDL_GAMEPAD_BUTTON_BACK, "Back"},
+    {SDL_GAMEPAD_BUTTON_START, "Start"},
 };
 
-// Xbox One/Series overrides
-// also used as fallback for Xbox 360
 static const ButtonOverride xboxone_overrides[] = {
-    {  4, "View"     },
-    {  5, "Xbox"     },
-    {  6, "Menu"     },
-    {  7, "LS"       },
-    {  8, "RS"       },
-    {  9, "LB"       },
-    { 10, "RB"       },
-    { 15, "Share"    },
-    { 16, "Paddle 1" },
-    { 17, "Paddle 2" },
-    { 18, "Paddle 3" },
-    { 19, "Paddle 4" },
-    { 26, "LT"       },
-    { 27, "RT"       },
+    {SDL_GAMEPAD_BUTTON_BACK, "View"},
+    {SDL_GAMEPAD_BUTTON_GUIDE, "Xbox"},
+    {SDL_GAMEPAD_BUTTON_START, "Menu"},
+    {SDL_GAMEPAD_BUTTON_LEFT_STICK, "LS"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_STICK, "RS"},
+    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "LB"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "RB"},
+    {SDL_GAMEPAD_BUTTON_MISC1, "Share"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "Paddle 1"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "Paddle 2"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "Paddle 3"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "Paddle 4"},
+    {left_trigger_button, "LT"},
+    {right_trigger_button, "RT"},
 };
 
 static const ButtonOverride ps3_overrides[] = {
-    {  4, "Select" },
-    {  5, "PS"     },
-    {  6, "Start"  },
+    {SDL_GAMEPAD_BUTTON_BACK, "Select"},
+    {SDL_GAMEPAD_BUTTON_GUIDE, "PS"},
+    {SDL_GAMEPAD_BUTTON_START, "Start"},
 };
 
 static const ButtonOverride ps4_overrides[] = {
-    {  4, "Share"          },
-    {  5, "PS"             },
-    {  6, "Options"        },
-    { 20, "Touchpad Click" },
+    {SDL_GAMEPAD_BUTTON_BACK, "Share"},
+    {SDL_GAMEPAD_BUTTON_GUIDE, "PS"},
+    {SDL_GAMEPAD_BUTTON_START, "Options"},
+    {SDL_GAMEPAD_BUTTON_TOUCHPAD, "Touchpad Click"},
 };
 
 static const ButtonOverride ps5_overrides[] = {
-    {  4, "Create"    },
-    {  5, "PS"        },
-    {  6, "Options"   },
-    { 15, "Mic"       },
-    { 16, "RB Paddle" },
-    { 17, "LB Paddle" },
-    { 18, "Right Fn"        },
-    { 19, "Left Fn"          },
-    { 20, "Touchpad Click"   },
+    {SDL_GAMEPAD_BUTTON_BACK, "Create"},
+    {SDL_GAMEPAD_BUTTON_GUIDE, "PS"},
+    {SDL_GAMEPAD_BUTTON_START, "Options"},
+    {SDL_GAMEPAD_BUTTON_MISC1, "Mic"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "RB Paddle"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "LB Paddle"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "Right Fn"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "Left Fn"},
+    {SDL_GAMEPAD_BUTTON_TOUCHPAD, "Touchpad Click"},
 };
 
+// SDL maps the Switch 2 Pro's C button to MISC2 and its GR/GL grips to the first paddles.
 static const ButtonOverride switchpro_overrides[] = {
-    {  4, "-"       },
-    {  5, "Home"    },
-    {  6, "+"       },
-    {  9, "L"       },
-    { 10, "R"       },
-    { 12, "C"       },
-    { 15, "Capture" },
-    { 16, "GR"      },
-    { 19, "GL"      },
-    { 26, "ZL"      },
-    { 27, "ZR"      },
+    {SDL_GAMEPAD_BUTTON_BACK, "-"},
+    {SDL_GAMEPAD_BUTTON_GUIDE, "Home"},
+    {SDL_GAMEPAD_BUTTON_START, "+"},
+    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "L"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "R"},
+    {SDL_GAMEPAD_BUTTON_MISC1, "Capture"},
+    {SDL_GAMEPAD_BUTTON_MISC2, "C"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "GR"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "GL"},
+    {left_trigger_button, "ZL"},
+    {right_trigger_button, "ZR"},
 };
 
 static const ButtonOverride joycon_overrides[] = {
-    { 16, "Right SR" },
-    { 17, "Left SL"  },
-    { 18, "Right SL" },
-    { 19, "Left SR"  },
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "Right SR"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "Left SL"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "Right SL"},
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "Left SR"},
 };
 
 static const ButtonOverride gamecube_overrides[] = {
-    {  9, "Z"       },  // SDL_GAMEPAD_BUTTON_LEFT_SHOULDER  → Z
-    { 10, "R"       },  // SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER → R
-    { 22, "L Click" },  // SDL_GAMEPAD_BUTTON_MISC3          → L trigger digital
-    { 23, "R Click" },  // SDL_GAMEPAD_BUTTON_MISC4          → R trigger digital
-    { 26, "L"       },
-    { 27, "R"       },
+    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, "Z"},
+    {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "R"},
+    {SDL_GAMEPAD_BUTTON_MISC3, "L Click"},
+    {SDL_GAMEPAD_BUTTON_MISC4, "R Click"},
+    {left_trigger_button, "L"},
+    {right_trigger_button, "R"},
 };
 
 static const ButtonOverride steam_overrides[] = {
-    {  4, "View"               },
-    {  5, "Steam"              },
-    {  6, "Menu"               },
-    { 15, "Quick Access"       },  // QAM button 
-    { 20, "Left Trackpad Click"    },  // Left touchpad 
-    { 21, "Right Trackpad Click"     },  // Right touchpad 
+    {SDL_GAMEPAD_BUTTON_BACK, "View"},
+    {SDL_GAMEPAD_BUTTON_GUIDE, "Steam"},
+    {SDL_GAMEPAD_BUTTON_START, "Menu"},
+    {SDL_GAMEPAD_BUTTON_MISC1, "Quick Access"},
+    {SDL_GAMEPAD_BUTTON_TOUCHPAD, "Left Trackpad Click"},
+    {SDL_GAMEPAD_BUTTON_MISC2, "Right Trackpad Click"},
+    {SDL_GAMEPAD_BUTTON_MISC3, "L2 Click"},
+    {SDL_GAMEPAD_BUTTON_MISC4, "R2 Click"},
 };
 
-const char* gamepad_get_button_name(int button_idx)
+static const char* gamepad_get_button_name(int button_idx)
 {
     static const char* names[] = {
-        "South",              // SDL_GAMEPAD_BUTTON_SOUTH          0
-        "East",               // SDL_GAMEPAD_BUTTON_EAST           1
-        "West",               // SDL_GAMEPAD_BUTTON_WEST           2
-        "North",              // SDL_GAMEPAD_BUTTON_NORTH          3
-        "Back",               // SDL_GAMEPAD_BUTTON_BACK           4
-        "Guide",              // SDL_GAMEPAD_BUTTON_GUIDE          5
-        "Start",              // SDL_GAMEPAD_BUTTON_START          6
-        "Left Stick Click",   // SDL_GAMEPAD_BUTTON_LEFT_STICK     7
-        "Right Stick Click",  // SDL_GAMEPAD_BUTTON_RIGHT_STICK    8
-        "Left Shoulder",      // SDL_GAMEPAD_BUTTON_LEFT_SHOULDER  9
-        "Right Shoulder",     // SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER 10
-        "D-Pad Up",           // SDL_GAMEPAD_BUTTON_DPAD_UP        11
-        "D-Pad Down",         // SDL_GAMEPAD_BUTTON_DPAD_DOWN      12
-        "D-Pad Left",         // SDL_GAMEPAD_BUTTON_DPAD_LEFT      13
-        "D-Pad Right",        // SDL_GAMEPAD_BUTTON_DPAD_RIGHT     14
-        "Misc 1",             // SDL_GAMEPAD_BUTTON_MISC1          15
-        "Right Paddle 1",     // SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1  16
-        "Left Paddle 1",      // SDL_GAMEPAD_BUTTON_LEFT_PADDLE1   17
-        "Right Paddle 2",     // SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2  18
-        "Left Paddle 2",      // SDL_GAMEPAD_BUTTON_LEFT_PADDLE2   19
-        "Touchpad",           // SDL_GAMEPAD_BUTTON_TOUCHPAD       20
-        "Misc 2",             // SDL_GAMEPAD_BUTTON_MISC2          21
-        "Misc 3",             // SDL_GAMEPAD_BUTTON_MISC3          22
-        "Misc 4",             // SDL_GAMEPAD_BUTTON_MISC4          23
-        "Misc 5",             // SDL_GAMEPAD_BUTTON_MISC5          24
-        "Misc 6",             // SDL_GAMEPAD_BUTTON_MISC6          25
-        "Left Trigger",       // Left Trigger                      26
-        "Right Trigger",      // Right Trigger                     27
+        "South",
+        "East",
+        "West",
+        "North",
+        "Back",
+        "Guide",
+        "Start",
+        "Left Stick Click",
+        "Right Stick Click",
+        "Left Shoulder",
+        "Right Shoulder",
+        "D-Pad Up",
+        "D-Pad Down",
+        "D-Pad Left",
+        "D-Pad Right",
+        "Misc 1",
+        "Right Paddle 1",
+        "Left Paddle 1",
+        "Right Paddle 2",
+        "Left Paddle 2",
+        "Touchpad",
+        "Misc 2",
+        "Misc 3",
+        "Misc 4",
+        "Misc 5",
+        "Misc 6",
+        "Left Trigger",
+        "Right Trigger",
     };
-    static_assert(sizeof(names) / sizeof(names[0]) == SDL_GAMEPAD_BUTTON_COUNT + 2,
-        "Input name table size mismatch — update when SDL_GAMEPAD_BUTTON_COUNT changes");
-    if (button_idx < 0 || button_idx >= static_cast<int>(sizeof(names) / sizeof(names[0])))
+    static_assert(std::size(names) == right_trigger_button + 1, "Update when SDL_GAMEPAD_BUTTON_COUNT changes");
+    if (button_idx < 0 || button_idx >= static_cast<int>(std::size(names)))
         return "<none>";
     return names[button_idx];
 }
 
-// Maps ControllerIconType to SDL_GamepadType for face-button label lookup.
 static SDL_GamepadType icon_type_to_sdl(ControllerIconType icon)
 {
     switch (icon) {
@@ -197,7 +198,6 @@ static SDL_GamepadType icon_type_to_sdl(ControllerIconType icon)
     }
 }
 
-// Maps SDL_GamepadType to ControllerIconType for auto-detection.
 static ControllerIconType sdl_type_to_icon(SDL_GamepadType type)
 {
     switch (type) {
@@ -226,8 +226,6 @@ static bool is_joycon_controller(SDL_Gamepad* ctrl)
         || type == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR;
 }
 
-// Returns true for controller families that use shared naming as their shared standard tier
-// (L1/R1/L2/R2/L3/R3 etc.) for buttons not covered by a platform-specific override.
 static bool uses_shared_glyphs(ControllerIconType type)
 {
     switch (type) {
@@ -241,11 +239,9 @@ static bool uses_shared_glyphs(ControllerIconType type)
     }
 }
 
-const char* gamepad_get_button_display_name(ControllerIconType type, int button_idx)
+static const char* gamepad_get_button_display_name(ControllerIconType type, int button_idx)
 {
-    // Tier 1: SDL face-button label (buttons 0–3).
-    // SDL's A/B/X/Y glyphs, including Nintendo layout swap.
-    if (button_idx >= 0 && button_idx < 4) {
+    if (button_idx >= SDL_GAMEPAD_BUTTON_SOUTH && button_idx <= SDL_GAMEPAD_BUTTON_NORTH) {
         SDL_GamepadType sdl_type = icon_type_to_sdl(type);
         if (sdl_type != SDL_GAMEPAD_TYPE_UNKNOWN) {
             const char* label = get_label_name(
@@ -255,13 +251,13 @@ const char* gamepad_get_button_display_name(ControllerIconType type, int button_
         }
     }
 
-    // Tier 2: Family-specific override table.
     const char* result = nullptr;
     switch (type) {
         case ControllerIconType::Xbox360:
             result = search_overrides(xbox360_overrides, button_idx);
-            if (result) return result;
-            result = search_overrides(xboxone_overrides, button_idx);  // LB/RB/LS/RS/LT/RT/etc.
+            if (!result) {
+                result = search_overrides(xboxone_overrides, button_idx);
+            }
             break;
         case ControllerIconType::XboxOne:
             result = search_overrides(xboxone_overrides, button_idx);
@@ -291,15 +287,12 @@ const char* gamepad_get_button_display_name(ControllerIconType type, int button_
     if (result)
         return result;
 
-    // Tier 3: Apple MFi shared standard (L1/R1/L2/R2/L3/R3 etc.)
-    // Covers stick clicks, shoulders, and paddles for PlayStation and Steam Deck families.
     if (uses_shared_glyphs(type)) {
         const char* mfi = search_overrides(shared_glyphs, button_idx);
         if (mfi)
             return mfi;
     }
 
-    // Tier 4: SDL positional fallback — always defined for every button index.
     return gamepad_get_button_name(button_idx);
 }
 
@@ -309,7 +302,8 @@ const char* gamepad_get_effective_display_name(ControllerIconType icon_pref, SDL
     if (icon_pref == ControllerIconType::Auto) {
         SDL_GamepadType sdl_type = ctrl ? SDL_GetGamepadType(ctrl) : SDL_GAMEPAD_TYPE_UNKNOWN;
         type = sdl_type_to_icon(sdl_type);
-    } else {
+    }
+    else {
         type = icon_pref;
     }
 

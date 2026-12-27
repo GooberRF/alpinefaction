@@ -563,7 +563,6 @@ target_include_directories(AlpineFaction PRIVATE
     ${CMAKE_SOURCE_DIR}/vendor/stb
     ${CMAKE_SOURCE_DIR}/vendor/freetype/include
     ${CMAKE_CURRENT_SOURCE_DIR}/graphics/d3d11/engine
-    ${CMAKE_SOURCE_DIR}/vendor/gamepadmotionhelpers
 )
 
 if(NOT MSVC)

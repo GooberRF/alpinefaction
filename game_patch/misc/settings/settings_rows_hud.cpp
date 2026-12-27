@@ -1,7 +1,6 @@
 #include <array>
 #include "../../hud/hud.h"
 #include "../../rf/hud.h"
-#include "../misc.h"
 #include "../waypoints.h"
 #include "settings_rows.h"
 
@@ -139,7 +138,7 @@ const char* const labels_damage_flash[] = {"Off", "Screen flash", "Edge vignette
 const char* const labels_scope_glass[] = {"Off", "Light", "Heavy"};
 const char* const labels_gamepad_icons[] = {"Auto", "Generic", "Xbox 360", "Xbox One", "DualShock 3", "DualShock 4",
                                             "DualSense", "Nintendo Switch", "GameCube", "Steam"};
-const char* const labels_input_prompts[] = {"Auto", "Controller", "Keyboard / Mouse"};
+const char* const labels_input_prompts[] = {"Auto", "Controller", "Keyboard and mouse"};
 
 bool big_hud_shown()
 {
@@ -422,27 +421,25 @@ const SettingRow rows[] = {
         .id = "input_prompt_override",
         .key = "InputPromptMode",
         .label = "Input prompts",
-        .tooltip = "Whether prompts show controller or keyboard/mouse glyphs on-screen. Auto detects the last device used.",
+        .tooltip = "Which device HUD prompts show inputs for. Auto follows the last device used.",
         .category = Cat::Hud,
-        .subcategory = "Input Prompts",
+        .subcategory = "Input prompts",
         .widget = Wid::Enum,
         .access = AccInt{&AGS::input_prompt_override, nullptr, 0, 2},
-        .apply = hud_mark_bindings_dirty,
         ENUM_LABELS(labels_input_prompts),
-        .console_cmd = "input_prompts",
+        .console_cmd = "ui_input_prompts",
     },
     {
         .id = "gamepad_icon_override",
         .key = "GamepadIconOverride",
-        .label = "Controller glyphs",
-        .tooltip = "What type of Controller glyph styles should be shown on-screen.",
+        .label = "Controller button names",
+        .tooltip = "Button name style for controller prompts.",
         .category = Cat::Hud,
-        .subcategory = "Input Prompts",
+        .subcategory = "Input prompts",
         .widget = Wid::Enum,
         .access = AccInt{&AGS::gamepad_icon_override, nullptr, 0, 9},
-        .apply = hud_mark_bindings_dirty,
         ENUM_LABELS(labels_gamepad_icons),
-        .console_cmd = "gamepad_prompts",
+        .console_cmd = "ui_gamepad_prompts",
     },
     {
         .id = "verbose_time_left_display",

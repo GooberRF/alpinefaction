@@ -2404,9 +2404,8 @@ FunHook<float(rf::Entity*, float, int, int, int)> entity_damage_hook{
             achievement_player_killed_entity(damaged_ep, damage_type, damaged_ep->killer_handle);
         }
 
-        // Rumble feedback for local player being hit by melee or explosions
         if (damaged_ep == rf::local_player_entity && real_damage > 0.0f) {
-            rumble_on_player_hit(damage, damage_type);
+            rumble_on_player_hit(effective_damage, damage_type);
         }
 
         return real_damage;

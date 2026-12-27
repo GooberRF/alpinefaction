@@ -46,16 +46,11 @@ constexpr float freelook_accel_scroll_step = 0.25f;
 
 bool server_side_restrict_disable_ss = false;
 
-static bool is_freelook_camera()
-{
-    return rf::local_player && rf::local_player->cam
-        && rf::camera_get_mode(*rf::local_player->cam) == rf::CameraMode::CAMERA_FREELOOK;
-}
-
-static bool s_camera_resetting = false;
-static bool s_camera_reset_prev_down = false;
-static float s_camera_reset_start_pitch = 0.0f;
-static float s_camera_reset_elapsed = 0.0f;
+static bool g_camera_resetting = false;
+static bool g_camera_reset_prev_down = false;
+static float g_camera_reset_start_pitch = 0.0f;
+static float g_camera_reset_elapsed = 0.0f;
+static int g_camera_reset_handle = -1;
 
 FunHook<void(rf::Camera*)> camera_update_shake_hook{
     0x0040DB70,
@@ -418,7 +413,7 @@ static float convert_pitch_delta_to_non_linear_space(
     const float pitch_delta,
     const float yaw_delta
 ) {
-    // Convert to linear space. See `physics_make_orient`.
+    // Convert to linear space.  See `physics_make_orient`.
     const rf::Vector3 fvec =
         fw_vector_from_non_linear_yaw_pitch(current_yaw, current_pitch_non_lin);
     const float current_pitch_lin = linear_pitch_from_forward_vector(fvec);
@@ -436,55 +431,50 @@ static float convert_pitch_delta_to_non_linear_space(
 
     // Update non-linear pitch delta.
     const float new_pitch_delta = new_pitch_non_lin - current_pitch_non_lin;
-    xlog::trace(
-        "non-lin {} lin {} delta {} new {}",
-        current_pitch_non_lin,
-        current_pitch_lin,
-        pitch_delta,
-        new_pitch_delta
-    );
 
     return new_pitch_delta;
 }
 
 static void apply_camera_reset_to_horizon(rf::Entity* entity, float& pitch_delta)
 {
-    if (rf::game_paused || rf::gameseq_get_state() != rf::GS_GAMEPLAY ||
-        rf::console::console_is_visible() || rf::multi_chat_is_say_visible()) {
-        s_camera_resetting = false;
-        s_camera_reset_prev_down = true;
+    // The multiplayer world keeps running under the pause menu. A button still held on return must be
+    // released before it starts a reset.
+    if (rf::game_paused || rf::gameseq_get_state() != rf::GS_GAMEPLAY || rf::console::console_is_visible()
+        || rf::multi_chat_is_say_visible()) {
+        g_camera_resetting = false;
+        g_camera_reset_prev_down = true;
         return;
     }
+    if (entity->handle != g_camera_reset_handle)
+        g_camera_resetting = false;
 
     // Track button state every frame so a held button doesn't re-arm after completion.
     if (rf::local_player) {
         const auto action = get_af_control(rf::AlpineControlConfigAction::AF_ACTION_CENTER_VIEW);
         const bool down = rf::control_is_control_down(&rf::local_player->settings.controls, action);
 
-        if (!s_camera_resetting && down && !s_camera_reset_prev_down) {
-            // Rising edge: capture the starting pitch and begin the animation.
-            s_camera_resetting = true;
-            s_camera_reset_start_pitch = entity->control_data.eye_phb.x;
-            s_camera_reset_elapsed = 0.0f;
+        if (!g_camera_resetting && down && !g_camera_reset_prev_down) {
+            g_camera_resetting = true;
+            g_camera_reset_start_pitch = entity->control_data.eye_phb.x;
+            g_camera_reset_handle = entity->handle;
+            g_camera_reset_elapsed = 0.0f;
         }
 
-        s_camera_reset_prev_down = down;
+        g_camera_reset_prev_down = down;
     }
 
-    if (!s_camera_resetting)
+    if (!g_camera_resetting)
         return;
 
-    // Advance time and compute a smoothstep [0,1] parameter.
-    // Smoothstep has zero first-derivative at both endpoints, giving a natural ease-in/out feel.
     constexpr float duration = 0.3f;
-    s_camera_reset_elapsed += rf::frametime;
-    const float t = std::min(s_camera_reset_elapsed / duration, 1.0f);
+    g_camera_reset_elapsed += rf::frametime;
+    const float t = std::min(g_camera_reset_elapsed / duration, 1.0f);
     const float t_smooth = t * t * (3.0f - 2.0f * t);
-    const float target_pitch = s_camera_reset_start_pitch * (1.0f - t_smooth);
+    const float target_pitch = g_camera_reset_start_pitch * (1.0f - t_smooth);
     pitch_delta = target_pitch - entity->control_data.eye_phb.x;
 
     if (t >= 1.0f)
-        s_camera_resetting = false;
+        g_camera_resetting = false;
 }
 
 // Applies raw/modern mouse and gamepad camera deltas and linear pitch correction at the entity
@@ -515,9 +505,9 @@ CodeInjection linear_pitch_patch{
             yaw_delta += mouse_yaw;
         }
 
-        // Consumes accumulated raw gamepad deltas
-        if (!is_freelook_camera()
-            && (rf::is_multi || !lpe || !rf::entity_is_jeep_gunner(lpe) || entity == lpe)) {
+        // A single-player jeep gunner's own entity takes the input, not the jeep's.
+        if (drives_local_look && !is_freelook_camera()
+            && (rf::is_multi || !rf::entity_is_jeep_gunner(lpe) || entity == lpe)) {
             float gamepad_pitch = 0.0f, gamepad_yaw = 0.0f;
             consume_raw_gamepad_deltas(gamepad_pitch, gamepad_yaw);
             pitch_delta += gamepad_pitch;
@@ -539,8 +529,7 @@ CodeInjection linear_pitch_patch{
                 yaw_delta
             );
         }
-        
-        // Apply camera reset to horizon if Center View action is pressed
+
         if (drives_local_look) {
             apply_camera_reset_to_horizon(entity, pitch_delta);
         }
@@ -793,7 +782,7 @@ void camera_do_patch()
     // Improve freelook spectate logic after level transition.
     multi_get_state_info_camera_enter_fixed_patch.install();
 
-    // linear pitch correction
+    // Linear pitch correction
     linear_pitch_patch.install();
     linear_pitch_cmd.register_cmd();
 

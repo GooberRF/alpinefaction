@@ -258,6 +258,8 @@ int menu_build_column(UiContext& ctx, const MenuLayout& lay, int x, int y, std::
                       MenuButtonSize size = MenuButtonSize::Small);
 
 void menu_ui_reset(UiContext& ctx);
+// The controller's scroll stick and touchpad, for the hit-test pass after begin_frame.
+void menu_take_gamepad_scroll(UiContext& ctx);
 // A frame's hit-test pass: the keys go to `key_callback`, the mouse to the context, then `build` runs. A text box
 // lets go once the keys have opened the console, before they reach it. A null `key_callback` leaves the keys to a
 // host that feeds them itself.

@@ -58,6 +58,8 @@ struct FormRow
     // The amber lamp and a lit label, and while enabled the reset icon `reset_id`, if any.
     bool modified = false;
     UiId reset_id = 0;
+    // Shows the reset icon on a disabled row too.
+    bool resettable_while_disabled = false;
     std::span<const FormBadge> badges;
     // Hovering or focusing the row shows it in ctx.description(), and a click pins it; -1 for none.
     int desc_id = -1;

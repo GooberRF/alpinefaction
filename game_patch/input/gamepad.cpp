@@ -1,53 +1,58 @@
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <numbers>
+#include <optional>
+#include <set>
+#include <tuple>
+#include <vector>
+#include <SDL3/SDL.h>
+#include <patch_common/FunHook.h>
+#include <patch_common/CodeInjection.h>
+#include <common/utils/math-utils.h>
+#include <xlog/xlog.h>
 #include "gamepad.h"
-#include "gyro.h"
-#include "rumble.h"
-#include "input.h"
 #include "bind_context.h"
+#include "control_input_filter.h"
 #include "glyph.h"
+#include "gyro.h"
+#include "input.h"
+#include "mouse.h"
+#include "rumble.h"
 #include "../hud/multi_spectate.h"
+#include "../main/main.h"
+#include "../misc/alpine_settings.h"
+#include "../misc/misc.h"
+#include "../misc/settings_registry.h"
+#include "../multi/multi.h"
 #include "../multi/vehicles/vehicle.h"
 #include "../multi/vehicles/vehicle_physics.h"
 #include "../multi/vehicles/vehicle_view.h"
-#include <algorithm>
-#include <cmath>
-#include <format>
-#include <optional>
-#include <patch_common/FunHook.h>
-#include <patch_common/CodeInjection.h>
-#include <xlog/xlog.h>
 #include "../os/console.h"
+#include "../rf/entity.h"
+#include "../rf/gameseq.h"
 #include "../rf/input.h"
-#include "../rf/ui.h"
-#include "../rf/player/player.h"
+#include "../rf/multi.h"
+#include "../rf/os/frametime.h"
+#include "../rf/os/os.h"
 #include "../rf/player/camera.h"
 #include "../rf/player/control_config.h"
+#include "../rf/player/player.h"
 #include "../rf/player/player_fpgun.h"
-#include "../rf/weapon.h"
+#include "../rf/ui.h"
 #include "../rf/vmesh.h"
-#include "../rf/entity.h"
-#include "../rf/os/frametime.h"
-#include "../rf/gameseq.h"
-#include "../misc/alpine_settings.h"
-#include "../misc/settings_registry.h"
-#include "../misc/misc.h"
-#include "../main/main.h"
+#include "../rf/weapon.h"
 #include "../ui/menu_shell.h"
 #include "../ui/settings_menu.h"
 #include "../ui/settings_skin.h"
-#include <common/utils/os-utils.h>
-#include <SDL3/SDL.h>
-#include "../rf/os/os.h"
 
 static SDL_Gamepad* g_gamepads[k_max_gamepads] = {};
 static bool g_motion_sensors_supported = false;
 static bool g_rumble_supported         = false;
 static bool g_trigger_rumble_supported = false;
 static bool g_led_supported            = false;
-static bool g_touchpad_supported        = false;
-static bool g_has_dual_touchpads        = false; // 2+ touchpads (Steam Controller, Steam Deck): one steers the camera, the other scrolls menus
-
-static float g_camera_gamepad_dx = 0.0f;
-static float g_camera_gamepad_dy = 0.0f;
+static bool g_motion_sensors_enabled   = false;
+static int g_led_rgb = -1; // last color written as 0xRRGGBB, -1 when the LED is not driven
 
 static float g_gamepad_scope_sensitivity_value = 0.25f;
 static float g_gamepad_scanner_sensitivity_value = 0.25f;
@@ -60,26 +65,28 @@ static float g_gamepad_scanner_touchpad_sensitivity_value = 0.25f;
 static float g_gamepad_scope_touchpad_applied_dynamic_sensitivity_value = 1.0f;
 
 static int g_button_map[SDL_GAMEPAD_BUTTON_COUNT];
-static int g_trigger_action[2] = {rf::CC_ACTION_CROUCH, rf::CC_ACTION_SECONDARY_ATTACK}; // [0] = LT, [1] = RT
+static int g_trigger_action[2]; // [0] = LT, [1] = RT
 
-// Menu-only maps for context-sensitive AF actions (spectate, vote, menus) that share buttons with gameplay.
+// Menu-only actions (spectate, vote, menus) may share buttons with gameplay actions.
 static int g_menu_button_map[SDL_GAMEPAD_BUTTON_COUNT];
-static int g_menu_trigger_action[2] = {-1, -1};
+static int g_menu_trigger_action[2];
 
 // Multiplayer-only actions take priority over gameplay bindings while in multiplayer.
 static int g_multiplayer_button_map[SDL_GAMEPAD_BUTTON_COUNT];
-static int g_multiplayer_trigger_action[2] = {-1, -1};
+static int g_multiplayer_trigger_action[2];
 static std::array<int, SDL_GAMEPAD_BUTTON_COUNT> g_button_action_on_press = [] {
     std::array<int, SDL_GAMEPAD_BUTTON_COUNT> actions{};
     actions.fill(-1);
     return actions;
 }();
 static int g_trigger_action_on_press[2] = {-1, -1};
+static std::array<int, SDL_GAMEPAD_BUTTON_COUNT> g_menu_button_action_on_press = g_button_action_on_press;
+static int g_menu_trigger_action_on_press[2] = {-1, -1};
 
-// Set while the settings menu waits for a controller input to bind. The next button or trigger
-// press is held in g_bind_capture_code instead of acting, and ends the wait.
 static bool g_bind_capture_active = false;
 static int g_bind_capture_code = -1;
+
+static_assert(CTRL_GAMEPAD_LEFT_TRIGGER == CTRL_GAMEPAD_SCAN_BASE + SDL_GAMEPAD_BUTTON_COUNT);
 
 static bool g_lt_was_down = false;
 static bool g_rt_was_down = false;
@@ -88,8 +95,7 @@ static constexpr int k_action_count = 128;
 static bool g_action_prev[k_action_count] = {};
 static bool g_action_curr[k_action_count] = {};
 
-// The controller inputs bound to each action, two slots (BUTTON and ALT), -1 for none. This is
-// the source of truth; the button and trigger tables above are rebuilt from it.
+// Two controller codes per action, -1 for none. The button and trigger tables are rebuilt from it.
 static int g_action_pad[k_action_count][2];
 
 static float g_message_log_close_cooldown = 0.0f;
@@ -98,24 +104,27 @@ static float g_menu_cursor_accum_y = 0.0f;
 static bool g_gyro_menu_cursor_active = false;
 static UiContext g_gyro_cursor_toasts;
 
-struct MenuNavState {
-    int   deferred_btn_down  = -1;   // SDL button queued from poll for button-down
-    int   deferred_btn_up    = -1;   // SDL button queued from poll for button-up
+namespace
+{
+struct MenuNavState
+{
+    int   deferred_btn_down  = -1;
+    int   deferred_btn_up    = -1;
+    int   repeat_btn         = -1;
+    float repeat_timer       = 0.0f; // seconds
+    float scroll_timer       = 0.0f; // seconds
+    bool  lclick_held        = false; // WM_LBUTTONUP still owed
+    bool  last_nav_was_dpad  = true;
     SDL_JoystickID deferred_btn_down_device = 0;
     SDL_JoystickID deferred_btn_up_device = 0;
     int   camera_click_btn = -1;
     SDL_JoystickID camera_click_device = 0;
-    int   repeat_btn         = -1;   // D-pad button held for auto-repeat, -1 = none
-    float repeat_timer       = 0.0f; // seconds until next repeat tick
-    float scroll_timer       = 0.0f; // cooldown between stick scroll ticks
-    bool  lclick_held        = false; // WM_LBUTTONDOWN sent, WM_LBUTTONUP awaiting release
-    bool  last_nav_was_dpad  = true;  // true = D-pad drove focus; false = cursor moved
 };
-static MenuNavState g_menu_nav;
 
 // 1€ Filter
 // https://github.com/casiez/OneEuroFilter - https://gery.casiez.net/1euro/
-struct OneEuroFilter {
+struct OneEuroFilter
+{
     static constexpr float default_mincutoff = 1.5f;
     static constexpr float default_beta = 15.0f;
     float mincutoff = default_mincutoff;
@@ -157,7 +166,8 @@ private:
     }
 };
 
-struct TouchpadState {
+struct TouchpadState
+{
     bool  active            = false;
     bool  skip_first_motion = false;
     SDL_JoystickID which = 0;
@@ -181,7 +191,9 @@ struct TouchpadState {
         return true;
     }
 };
+} // namespace
 
+static MenuNavState g_menu_nav;
 static TouchpadState g_touchpad;       // camera pad (dual-touchpad) or the only pad (single-touchpad)
 static TouchpadState g_touchpad_camera_filtered;
 static TouchpadState g_touchpad_left;  // scroll pad, dual-touchpad devices only
@@ -197,7 +209,6 @@ static bool g_touchpad_filter_active = false;
 static Uint64        g_touchpad_cam_last_ts = 0;
 static Uint64        g_touchpad_scroll_last_ts = 0;
 static float         g_touchpad_scroll_last_y = 0.0f;
-static bool is_gamepad_controls_rebind_active();
 
 // Physical touchpad index for camera (1) vs scroll (0), flipped by gamepad_swap_touchpads.
 static int  dual_cam_pad_idx()    { return g_alpine_game_config.gamepad_swap_touchpads ? 0 : 1; }
@@ -224,28 +235,25 @@ static void reset_touchpad_camera_delta()
     g_touchpad_cam_dy = 0.0f;
 }
 
-// Capacitive sense state (stick touch / grip touch, e.g. Steam Controller 2, Steam Deck)
-static bool g_capsense_left_stick  = false;
-static bool g_capsense_right_stick = false;
-static bool g_capsense_left_grip   = false;
-static bool g_capsense_right_grip  = false;
-static bool g_capsense_grip_supported  = false; // true if any connected controller has grip capsense
-static bool g_capsense_stick_supported = false; // true if any connected controller has stick capsense
-
 static float g_move_lx = 0.0f, g_move_ly = 0.0f;
 static float g_move_mag = 0.0f;
+// The stock control read (0x00430720) is skipped in some states and would leave the last stick
+// value in ci.move, so what the stick wrote is cleared once it stops driving.
+static bool g_stick_wrote_move = false;
 
-static bool  g_flickstick_was_in_flick_zone = false; // stick was past the flick deadzone last frame
-static float g_flickstick_flick_progress    = 0.0f;  // seconds into the current flick animation
-static float g_flickstick_flick_size        = 0.0f;  // yaw to output over the flick animation (rad)
-static float g_flickstick_prev_stick_angle  = 0.0f;  // stick angle from the previous frame
-static constexpr int k_turn_smooth_buf_size = 5;     // ring buffer size for turn smoothing
+static bool  g_flickstick_was_in_flick_zone = false;
+static float g_flickstick_flick_progress    = 0.0f; // seconds
+static float g_flickstick_flick_size        = 0.0f; // radians
+static float g_flickstick_prev_stick_angle  = 0.0f;
+static constexpr int k_turn_smooth_buf_size = 5;
 static float g_flickstick_turn_smooth_buf[k_turn_smooth_buf_size] = {};
 static int   g_flickstick_turn_smooth_idx   = 0;
 
 static rf::VMesh* g_local_player_body_vmesh = nullptr;
+// player_fpgun_process animates more than weapon_mesh_handle, so the hook marks its whole call.
 static bool g_scaling_fpgun_vmesh = false;
 
+static SDL_JoystickID g_sensor_gamepad_id = 0;
 static Uint64 g_sensor_last_gyro_ts  = 0;
 static Uint64 g_sensor_last_accel_ts = 0;
 static float  g_sensor_accel[3]      = {};
@@ -253,23 +261,22 @@ static float  g_sensor_gyro[3]       = {};
 
 bool gamepad_any_open()
 {
-    for (auto* gp : g_gamepads) if (gp) return true;
+    for (auto* gp : g_gamepads) {
+        if (gp)
+            return true;
+    }
     return false;
 }
 
 SDL_Gamepad* gamepad_get_primary()
 {
-    for (auto* gp : g_gamepads) if (gp) return gp;
+    for (auto* gp : g_gamepads) {
+        if (gp)
+            return gp;
+    }
     return nullptr;
 }
 
-SDL_Gamepad* gamepad_get_slot(int idx)
-{
-    if (idx < 0 || idx >= k_max_gamepads) return nullptr;
-    return g_gamepads[idx];
-}
-
-// Returns the gamepad that most recently produced input, falling back to primary.
 SDL_Gamepad* gamepad_get_last_active()
 {
     SDL_JoystickID last_id = input_recent_gamepad_id();
@@ -283,18 +290,24 @@ SDL_Gamepad* gamepad_get_last_active()
 
 static bool is_open_gamepad_id(SDL_JoystickID id)
 {
-    for (auto* gp : g_gamepads)
-        if (gp && SDL_GetGamepadID(gp) == id) return true;
+    for (auto* gp : g_gamepads) {
+        if (gp && SDL_GetGamepadID(gp) == id)
+            return true;
+    }
     return false;
 }
 
-static void add_to_gamepad_list(SDL_Gamepad* gp)
+static bool add_to_gamepad_list(SDL_Gamepad* gp)
 {
     for (auto*& slot : g_gamepads) {
-        if (!slot) { slot = gp; return; }
+        if (!slot) {
+            slot = gp;
+            return true;
+        }
     }
-    xlog::warn("Gamepad list full, closing excess: {}", SDL_GetGamepadName(gp));
+    xlog::warn("[Gamepad] Gamepad list full, closing {}", SDL_GetGamepadName(gp));
     SDL_CloseGamepad(gp);
+    return false;
 }
 
 static void remove_from_gamepad_list(SDL_JoystickID id)
@@ -308,87 +321,80 @@ static void remove_from_gamepad_list(SDL_JoystickID id)
     }
 }
 
-static bool try_enable_gamepad_sensors(SDL_Gamepad* gp)
+static bool gamepad_has_motion_sensors(SDL_Gamepad* gp)
 {
-    if (!gp) return false;
-
-    if (!SDL_GamepadHasSensor(gp, SDL_SENSOR_GYRO) ||
-        !SDL_GamepadHasSensor(gp, SDL_SENSOR_ACCEL)) {
-        xlog::info("Motion sensors is not supported");
-        return false;
-    }
-
-    if (!SDL_SetGamepadSensorEnabled(gp, SDL_SENSOR_GYRO,  true) ||
-        !SDL_SetGamepadSensorEnabled(gp, SDL_SENSOR_ACCEL, true)) {
-        xlog::warn("Failed to enable motion sensors: {}", SDL_GetError());
-        return false;
-    }
-
-    xlog::info("Motion sensors is supported");
-    if (!g_motion_sensors_supported) {
-        g_motion_sensors_supported = true;
-        gyro_reset_full();
-    }
-    return true;
+    return SDL_GamepadHasSensor(gp, SDL_SENSOR_GYRO) && SDL_GamepadHasSensor(gp, SDL_SENSOR_ACCEL);
 }
 
-// Shared boolean probe for  gamepad capabilities (rumble, trigger rumble, LED).
-static bool try_enable_gamepad_capability(SDL_Gamepad* gp, const char* prop_name, const char* label, bool& out_supported)
+static void reset_sensor_integration()
 {
-    if (!gp) return false;
-
-    if (!SDL_GetBooleanProperty(SDL_GetGamepadProperties(gp), prop_name, false)) {
-        xlog::info("{} is not supported", label);
-        return false;
-    }
-
-    xlog::info("{} is supported", label);
-    out_supported = true;
-    return true;
+    g_sensor_gamepad_id    = 0;
+    g_sensor_last_gyro_ts  = 0;
+    g_sensor_last_accel_ts = 0;
+    memset(g_sensor_accel, 0, sizeof(g_sensor_accel));
+    memset(g_sensor_gyro,  0, sizeof(g_sensor_gyro));
+    gyro_clear_output();
 }
 
-static bool try_enable_gamepad_touchpad(SDL_Gamepad* gp, bool& out_supported)
+static void set_gamepad_sensors_enabled(SDL_Gamepad* gp, bool enabled)
 {
-    if (!gp) return false;
-
-    if (SDL_GetNumGamepadTouchpads(gp) <= 0) {
-        xlog::info("Touchpad is not supported");
-        return false;
+    if (!gamepad_has_motion_sensors(gp))
+        return;
+    if (!SDL_SetGamepadSensorEnabled(gp, SDL_SENSOR_GYRO, enabled)
+        || !SDL_SetGamepadSensorEnabled(gp, SDL_SENSOR_ACCEL, enabled)) {
+        xlog::warn("[Gamepad] Failed to {} motion sensors: {}", enabled ? "enable" : "disable", SDL_GetError());
     }
+}
 
-    xlog::info("Touchpad is supported");
-    out_supported = true;
-    return true;
+// Sensors report at hundreds of Hz, so they only run while a gyro feature reads them.
+static void update_gamepad_sensors()
+{
+    const bool wanted = g_motion_sensors_supported
+        && (g_alpine_game_config.gamepad_gyro_enabled
+            || (g_gyro_menu_cursor_active && g_alpine_game_config.gamepad_gyro_menu_cursor_sensitivity > 0.0f));
+    if (wanted == g_motion_sensors_enabled)
+        return;
+    g_motion_sensors_enabled = wanted;
+    for (auto* gp : g_gamepads) {
+        if (gp)
+            set_gamepad_sensors_enabled(gp, wanted);
+    }
+    reset_sensor_integration();
+}
+
+static bool gamepad_has_capability(SDL_Gamepad* gp, const char* prop_name)
+{
+    return SDL_GetBooleanProperty(SDL_GetGamepadProperties(gp), prop_name, false);
 }
 
 static void try_open_gamepad(SDL_JoystickID id)
 {
     SDL_Gamepad* gp = SDL_OpenGamepad(id);
     if (!gp) {
-        xlog::warn("Failed to open gamepad: {}", SDL_GetError());
+        xlog::warn("[Gamepad] Failed to open gamepad: {}", SDL_GetError());
         return;
     }
+    if (!add_to_gamepad_list(gp))
+        return;
 
-    xlog::info("Gamepad connected: {}", SDL_GetGamepadName(gp));
-    add_to_gamepad_list(gp);
-    if (!g_rumble_supported)
-        try_enable_gamepad_capability(gp, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, "Rumble", g_rumble_supported);
-    if (!g_trigger_rumble_supported)
-        try_enable_gamepad_capability(gp, SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN, "Trigger rumble", g_trigger_rumble_supported);
-    if (!g_led_supported)
-        try_enable_gamepad_capability(gp, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN, "Lightbar", g_led_supported);
-    if (!g_touchpad_supported)
-        try_enable_gamepad_touchpad(gp, g_touchpad_supported);
-    try_enable_gamepad_sensors(gp);
-    int num_touchpads = SDL_GetNumGamepadTouchpads(gp);
-    g_has_dual_touchpads |= (num_touchpads >= 2);
-    xlog::info("Gamepad touchpad count: {}", num_touchpads);
-    g_capsense_grip_supported  |= SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_GRIP)
-                               || SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP);
-    g_capsense_stick_supported |= SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_STICK)
-                               || SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK);
-    xlog::info("Gamepad capsense grip supported: {}", g_capsense_grip_supported);
-    xlog::info("Gamepad capsense stick supported: {}", g_capsense_stick_supported);
+    const bool rumble = gamepad_has_capability(gp, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN);
+    const bool trigger_rumble = gamepad_has_capability(gp, SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN);
+    const bool led = gamepad_has_capability(gp, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN);
+    const bool motion_sensors = gamepad_has_motion_sensors(gp);
+    xlog::info("[Gamepad] Connected {} (rumble: {}, trigger rumble: {}, LED: {}, motion sensors: {})",
+               SDL_GetGamepadName(gp), rumble, trigger_rumble, led, motion_sensors);
+    g_rumble_supported = g_rumble_supported || rumble;
+    g_trigger_rumble_supported = g_trigger_rumble_supported || trigger_rumble;
+    g_led_supported = g_led_supported || led;
+    g_led_rgb = -1;
+
+    if (motion_sensors) {
+        if (!g_motion_sensors_supported) {
+            g_motion_sensors_supported = true;
+            gyro_reset_full();
+        }
+        set_gamepad_sensors_enabled(gp, g_motion_sensors_enabled);
+    }
 }
 
 void gamepad_rumble(uint16_t low_freq, uint16_t high_freq, uint32_t duration_ms, bool ignore_filter)
@@ -402,20 +408,25 @@ void gamepad_rumble(uint16_t low_freq, uint16_t high_freq, uint32_t duration_ms,
     low_freq = static_cast<uint16_t>(low_freq * g_alpine_game_config.gamepad_rumble_intensity);
     high_freq = static_cast<uint16_t>(high_freq * g_alpine_game_config.gamepad_rumble_intensity);
     if (!ignore_filter) {
-        int filter_mode = g_alpine_game_config.gamepad_rumble_vibration_filter;
-        if (filter_mode == 2 || (filter_mode == 1 && g_motion_sensors_supported && g_alpine_game_config.gamepad_gyro_enabled))
+        const auto filter = static_cast<RumbleVibrationFilter>(g_alpine_game_config.gamepad_rumble_vibration_filter);
+        if (filter == RumbleVibrationFilter::On
+            || (filter == RumbleVibrationFilter::Auto && g_motion_sensors_supported
+                && g_alpine_game_config.gamepad_gyro_enabled))
             low_freq = static_cast<uint16_t>(low_freq * 0.02f);
     }
-    for (auto* gp : g_gamepads)
-        if (gp) SDL_RumbleGamepad(gp, low_freq, high_freq, duration_ms);
+    for (auto* gp : g_gamepads) {
+        if (gp)
+            SDL_RumbleGamepad(gp, low_freq, high_freq, duration_ms);
+    }
 }
 
 void gamepad_play_rumble(const RumbleEffect& effect, bool is_alt_fire)
 {
     if (!gamepad_any_open())
         return;
+    if (g_alpine_game_config.gamepad_rumble_when_primary && input_active_device() != InputDevice::Gamepad)
+        return;
 
-    // No trigger motor requested — plain body rumble.
     if (!effect.trigger_motor || g_alpine_game_config.gamepad_trigger_rumble_intensity <= 0.0f) {
         gamepad_rumble(effect.lo_motor, effect.hi_motor, effect.duration_ms);
         return;
@@ -424,36 +435,35 @@ void gamepad_play_rumble(const RumbleEffect& effect, bool is_alt_fire)
     constexpr int primary_idx   = static_cast<int>(rf::CC_ACTION_PRIMARY_ATTACK);
     constexpr int secondary_idx = static_cast<int>(rf::CC_ACTION_SECONDARY_ATTACK);
 
-    // Resolve which trigger (if any) each fire action is bound to.
-    // g_trigger_action[0] = Left Trigger,  g_trigger_action[1] = Right Trigger.
     bool primary_on_lt   = g_trigger_action[0] == primary_idx;
     bool primary_on_rt   = g_trigger_action[1] == primary_idx;
     bool secondary_on_lt = g_trigger_action[0] == secondary_idx;
     bool secondary_on_rt = g_trigger_action[1] == secondary_idx;
 
-    // Check which fire action is active this frame or was active last frame.
-    bool primary_active   = primary_idx   < k_action_count && (g_action_curr[primary_idx]   || g_action_prev[primary_idx]);
+    bool primary_active   = primary_idx < k_action_count
+        && (g_action_curr[primary_idx] || g_action_prev[primary_idx]);
     bool secondary_active;
     if (is_alt_fire && (secondary_on_lt || secondary_on_rt)) {
-        // Alt-fire confirmed by next_fire_secondary advancement: the secondary attack action
-        // is responsible regardless of current button state.
+        // The weapon saw the alt fire; the button may already be released.
         secondary_active = true;
-    } else {
-        secondary_active = secondary_idx < k_action_count && (g_action_curr[secondary_idx] || g_action_prev[secondary_idx]);
+    }
+    else {
+        secondary_active = secondary_idx < k_action_count
+            && (g_action_curr[secondary_idx] || g_action_prev[secondary_idx]);
     }
 
     bool use_lt = (primary_active && primary_on_lt) || (secondary_active && secondary_on_lt);
     bool use_rt = (primary_active && primary_on_rt) || (secondary_active && secondary_on_rt);
 
     if (!use_lt && !use_rt) {
-        // No fire action is bound to a trigger — fall back to standard body rumble.
         gamepad_rumble(effect.lo_motor, effect.hi_motor, effect.duration_ms);
         return;
     }
 
-    // Route to the trigger motor(s) matching the active fire binding.
-    uint16_t lt_motor = use_lt ? static_cast<uint16_t>(effect.trigger_motor * g_alpine_game_config.gamepad_trigger_rumble_intensity) : 0;
-    uint16_t rt_motor = use_rt ? static_cast<uint16_t>(effect.trigger_motor * g_alpine_game_config.gamepad_trigger_rumble_intensity) : 0;
+    const auto trigger_motor =
+        static_cast<uint16_t>(effect.trigger_motor * g_alpine_game_config.gamepad_trigger_rumble_intensity);
+    uint16_t lt_motor = use_lt ? trigger_motor : 0;
+    uint16_t rt_motor = use_rt ? trigger_motor : 0;
     bool triggered = false;
     for (auto* gp : g_gamepads)
         if (gp && SDL_RumbleGamepadTriggers(gp, lt_motor, rt_motor, effect.duration_ms))
@@ -477,12 +487,6 @@ static bool is_gamepad_input_active()
     return gamepad_any_open() && rf::is_main_wnd_active;
 }
 
-static bool is_freelook_camera()
-{
-    return rf::local_player && rf::local_player->cam
-        && rf::camera_get_mode(*rf::local_player->cam) == rf::CameraMode::CAMERA_FREELOOK;
-}
-
 static void update_gamepad_scoped_sensitivities()
 {
     g_gamepad_scope_sensitivity_value = g_alpine_game_config.gamepad_scope_sensitivity_modifier;
@@ -499,7 +503,7 @@ static void update_gamepad_scoped_sensitivities()
         (1.0f / (4.0f * g_alpine_game_config.gamepad_scope_touchpad_sensitivity_modifier)) * rf::scope_sensitivity_constant;
 }
 
-static bool is_menu_only_action(int action_idx)
+bool gamepad_is_menu_only_action(int action_idx)
 {
     if (action_idx < 0) return false;
     if (action_idx == static_cast<int>(rf::CC_ACTION_CHAT)
@@ -521,7 +525,7 @@ static bool is_menu_only_action(int action_idx)
         || action_idx == static_cast<int>(get_af_control(AlpineControlConfigAction::AF_ACTION_SPECTATE_TOGGLE));
 }
 
-static bool is_multiplayer_actions(int action_idx)
+bool gamepad_is_multiplayer_action(int action_idx)
 {
     if (action_idx < 0) return false;
     return action_idx == static_cast<int>(
@@ -568,8 +572,6 @@ static void force_release_action_key(int action)
 
 static void reset_gamepad_camera_state()
 {
-    g_camera_gamepad_dx = 0.0f;
-    g_camera_gamepad_dy = 0.0f;
     g_flickstick_was_in_flick_zone = false;
     g_flickstick_flick_progress    = 0.0f;
     g_flickstick_flick_size        = 0.0f;
@@ -598,23 +600,26 @@ static float gamepad_get_axis(SDL_Gamepad* gp, SDL_GamepadAxis axis)
     return SDL_GetGamepadAxis(gp, axis) / static_cast<float>(SDL_JOYSTICK_AXIS_MAX);
 }
 
-// Normalize an axis value, strip the deadzone band, and rescale the remainder to [-1, 1].
-// Per-axis (cross-shaped) deadzone: each axis is independently deadzoned and rescaled.
+// Per-axis (cross-shaped) deadzone, rescaled to [-1, 1].
 static float get_axis(SDL_GamepadAxis axis, float deadzone)
 {
     float best = 0.0f;
     for (auto* gp : g_gamepads) {
         if (!gp) continue;
         float v = gamepad_get_axis(gp, axis);
-        if (v >  deadzone) v = (v - deadzone) / (1.0f - deadzone);
-        else if (v < -deadzone) v = (v + deadzone) / (1.0f - deadzone);
-        else v = 0.0f;
-        if (std::abs(v) > std::abs(best)) best = v;
+        if (v > deadzone)
+            v = (v - deadzone) / (1.0f - deadzone);
+        else if (v < -deadzone)
+            v = (v + deadzone) / (1.0f - deadzone);
+        else
+            v = 0.0f;
+        if (std::abs(v) > std::abs(best))
+            best = v;
     }
     return best;
 }
 
-// Radial (circular) deadzone: deadzone applied to stick magnitude; preserves direction.
+// Radial deadzone, which keeps the stick direction.
 static void get_axis_circular(SDL_GamepadAxis axis_x, SDL_GamepadAxis axis_y, float deadzone,
                               float& out_x, float& out_y)
 {
@@ -636,7 +641,6 @@ static void get_axis_circular(SDL_GamepadAxis axis_x, SDL_GamepadAxis axis_y, fl
     out_y = best_y;
 }
 
-// Get the appropriate stick axes and deadzone based on whether it's the camera stick or not.
 static void get_stick_axes(bool is_camera_stick, SDL_GamepadAxis& out_x, SDL_GamepadAxis& out_y, float& out_deadzone)
 {
     bool swap = g_alpine_game_config.gamepad_swap_sticks;
@@ -646,16 +650,9 @@ static void get_stick_axes(bool is_camera_stick, SDL_GamepadAxis& out_x, SDL_Gam
     out_deadzone = use_right ? g_alpine_game_config.gamepad_look_deadzone : g_alpine_game_config.gamepad_move_deadzone;
 }
 
-static float wrap_angle_pi(float a)
-{
-    while (a > 3.14159265f) a -= 2.0f * 3.14159265f;
-    while (a <= -3.14159265f) a += 2.0f * 3.14159265f;
-    return a;
-}
-
 static float angle_diff(float target, float current)
 {
-    return wrap_angle_pi(target - current);
+    return wrap_pi(target - current);
 }
 
 static bool action_is_down(rf::ControlConfigAction action)
@@ -671,8 +668,6 @@ static void menu_nav_inject_key(int key)
     rf::key_process_event(key, 0, 0);
 }
 
-// Returns true if `state` is a UI overlay where Cancel should be handled by the gamepad menu
-// system (close/escape) rather than injecting a raw ESC into gameplay.
 static bool is_gamepad_cancellable_menu_state(rf::GameState state)
 {
     return state == rf::GS_MESSAGE_LOG
@@ -697,7 +692,8 @@ static void menu_nav_handle_confirm()
 
     if (g_menu_nav.last_nav_was_dpad) {
         menu_nav_inject_key(rf::KEY_ENTER);
-    } else {
+    }
+    else {
         POINT pt;
         GetCursorPos(&pt);
         ScreenToClient(rf::main_wnd, &pt);
@@ -713,10 +709,8 @@ static void menu_nav_handle_cancel()
         if (current_state == rf::GS_MESSAGE_LOG) {
             rf::gameseq_set_state(rf::GS_GAMEPLAY, false);
             g_message_log_close_cooldown = 0.2f;
-        } else if (current_state == rf::GS_MULTI_LIMBO
-                || current_state == rf::GS_LEVEL_TRANSITION
-                || current_state == rf::GS_NEW_LEVEL) {
-        } else {
+        }
+        else if (current_state != rf::GS_MULTI_LIMBO && current_state != rf::GS_LEVEL_TRANSITION) {
             menu_nav_inject_key(rf::KEY_ESC);
         }
         return;
@@ -787,17 +781,6 @@ static int dpad_btn_to_navkey(int btn)
     }
 }
 
-static void sync_extra_actions_for_scancode(int16_t sc, bool down, int primary_action)
-{
-    if (!rf::local_player) return;
-    auto& cc = rf::local_player->settings.controls;
-    for (int i = 0; i < cc.num_bindings && i < k_action_count; ++i) {
-        if (i == primary_action) continue;
-        if (cc.bindings[i].scan_codes[0] == sc || cc.bindings[i].scan_codes[1] == sc)
-            g_action_curr[i] = down;
-    }
-}
-
 static void gamepad_capture_bind_input(int16_t code)
 {
     g_bind_capture_code = code;
@@ -806,8 +789,10 @@ static void gamepad_capture_bind_input(int16_t code)
 
 static void handle_trigger_down(int trigger_idx, SDL_JoystickID which)
 {
-    if (trigger_idx == 0) g_lt_was_down = true;
-    else g_rt_was_down = true;
+    if (trigger_idx == 0)
+        g_lt_was_down = true;
+    else
+        g_rt_was_down = true;
 
     input_record_activity(InputDevice::Gamepad, which);
     if (g_message_log_close_cooldown > 0.0f) return;
@@ -821,6 +806,8 @@ static void handle_trigger_down(int trigger_idx, SDL_JoystickID which)
 
     if (trigger_idx == 1 && is_gamepad_menu_navigation_state()) {
         menu_nav_handle_confirm();
+        // The click it sends counts as mouse activity.
+        input_record_activity(InputDevice::Gamepad, which);
         return;
     }
 
@@ -832,31 +819,30 @@ static void handle_trigger_down(int trigger_idx, SDL_JoystickID which)
     if (action >= 0 && action < k_action_count)
         g_action_curr[action] = true;
     int menu_action = g_menu_trigger_action[trigger_idx];
+    g_menu_trigger_action_on_press[trigger_idx] = menu_action;
     if (menu_action >= 0 && menu_action < k_action_count)
         g_action_curr[menu_action] = true;
-    sync_extra_actions_for_scancode(gp_sc, true, action);
 }
 
 static void handle_trigger_up(int trigger_idx)
 {
-    if (trigger_idx == 0) g_lt_was_down = false;
-    else g_rt_was_down = false;
-    if (g_message_log_close_cooldown > 0.0f) return;
+    if (trigger_idx == 0)
+        g_lt_was_down = false;
+    else
+        g_rt_was_down = false;
 
     if (trigger_idx == 1)
         menu_nav_release_click();
 
-    int16_t gp_sc = (trigger_idx == 0) ? static_cast<int16_t>(CTRL_GAMEPAD_LEFT_TRIGGER)
-                                        : static_cast<int16_t>(CTRL_GAMEPAD_RIGHT_TRIGGER);
     int action = g_trigger_action_on_press[trigger_idx];
     force_release_action_key(action);
     if (action >= 0 && action < k_action_count)
         g_action_curr[action] = false;
     g_trigger_action_on_press[trigger_idx] = -1;
-    int menu_action = g_menu_trigger_action[trigger_idx];
+    int menu_action = g_menu_trigger_action_on_press[trigger_idx];
     if (menu_action >= 0 && menu_action < k_action_count)
         g_action_curr[menu_action] = false;
-    sync_extra_actions_for_scancode(gp_sc, false, action);
+    g_menu_trigger_action_on_press[trigger_idx] = -1;
 }
 
 static SDL_GamepadButton get_menu_confirm_button()
@@ -893,10 +879,7 @@ static bool menu_nav_on_button_down(int btn, SDL_JoystickID which)
     if (btn == gyro_cursor_btn) {
         if (g_motion_sensors_supported && g_alpine_game_config.gamepad_gyro_menu_cursor_sensitivity > 0.0f) {
             g_gyro_menu_cursor_active = !g_gyro_menu_cursor_active;
-            const std::string text = g_gyro_menu_cursor_active
-                ? std::format("Gyro Cursor is enabled. Press {} to disable Gyro Cursor.",
-                    gamepad_get_scan_code_name(CTRL_GAMEPAD_SCAN_BASE + static_cast<int>(gyro_cursor_btn)))
-                : "Gyro Cursor is disabled.";
+            const std::string text = g_gyro_menu_cursor_active ? "GYRO CURSOR ON" : "GYRO CURSOR OFF";
             if (rf::gameseq_get_state() == rf::GS_OPTIONS_MENU && !legacy_menus_enabled())
                 settings_menu_push_toast(text.c_str());
             else
@@ -959,8 +942,7 @@ static bool is_action_held_by_button(int action_idx)
     return false;
 }
 
-// Vehicles and freelook have no analog movement path (physics hook skips ai.ci.move for
-// both), so they drive off the real key-down state instead — we're injecting key events.
+// The physics hook leaves ai.ci.move alone in vehicles and freelook, so the stick drives keys there.
 static bool movement_uses_digital_fallback()
 {
     return (rf::local_player_entity && rf::entity_in_vehicle(rf::local_player_entity))
@@ -970,7 +952,6 @@ static bool movement_uses_digital_fallback()
 static void set_movement_key(rf::ControlConfigAction action, bool down)
 {
     int idx = static_cast<int>(action);
-    // A digital button binding takes priority: don't clear the action while a button holds it.
     bool in_gameplay = rf::gameseq_in_gameplay();
     if (in_gameplay)
         down = down || is_action_held_by_button(idx);
@@ -1028,7 +1009,6 @@ static void update_stick_movement()
         }
     }
 
-    // Suppress movement input while viewing a security camera
     if (rf::local_player && rf::local_player->view_from_handle != -1) {
         release_movement_keys();
         return;
@@ -1038,7 +1018,7 @@ static void update_stick_movement()
     float mov_dz;
     get_stick_axes(false, mov_x, mov_y, mov_dz);
 
-    // Cross-shaped deadzone for movement; slightly enlarged to tighten the neutral zone.
+    // Slightly enlarged so a resting stick does not move the player.
     constexpr float k_movement_dz_multiplier = 1.1f;
     float lx = get_axis(mov_x, mov_dz * k_movement_dz_multiplier);
     float ly = get_axis(mov_y, mov_dz * k_movement_dz_multiplier);
@@ -1057,14 +1037,18 @@ static void release_all_gamepad_inputs()
 {
     release_movement_keys();
     for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
-        inject_action_key(g_button_action_on_press[b], false);
+        force_release_action_key(g_button_action_on_press[b]);
         g_button_action_on_press[b] = -1;
     }
-    inject_action_key(g_trigger_action_on_press[0], false);
-    inject_action_key(g_trigger_action_on_press[1], false);
+    force_release_action_key(g_trigger_action_on_press[0]);
+    force_release_action_key(g_trigger_action_on_press[1]);
     g_trigger_action_on_press[0] = g_trigger_action_on_press[1] = -1;
+    g_menu_button_action_on_press.fill(-1);
+    g_menu_trigger_action_on_press[0] = g_menu_trigger_action_on_press[1] = -1;
+    g_lt_was_down = g_rt_was_down = false;
     menu_nav_release_click();
     g_touchpad = {};
+    reset_sensor_integration();
     g_touchpad_camera_filtered = {};
     g_touchpad_left = {};
     g_touchpad_left_scroll_accum = 0.0f;
@@ -1076,36 +1060,41 @@ static void release_all_gamepad_inputs()
     g_touchpad_scroll_filter.reset();
     g_touchpad_cam_last_ts = 0;
     g_touchpad_scroll_last_ts = 0;
-    g_capsense_left_stick  = false;
-    g_capsense_right_stick = false;
-    g_capsense_left_grip   = false;
-    g_capsense_right_grip  = false;
-    g_sensor_last_gyro_ts  = 0;
-    g_sensor_last_accel_ts = 0;
-    memset(g_sensor_accel, 0, sizeof(g_sensor_accel));
-    memset(g_sensor_gyro,  0, sizeof(g_sensor_gyro));
     reset_gamepad_input_state();
 }
 
 static void reset_gamepad_capability_flags()
 {
     g_motion_sensors_supported = false;
+    g_motion_sensors_enabled   = false;
     g_rumble_supported         = false;
     g_trigger_rumble_supported = false;
     g_led_supported            = false;
-    g_touchpad_supported       = false;
-    g_has_dual_touchpads       = false;
-    g_capsense_grip_supported  = false;
-    g_capsense_stick_supported = false;
 }
 
 static void disconnect_all_gamepads()
 {
     for (auto*& slot : g_gamepads) {
-        if (slot) { SDL_CloseGamepad(slot); slot = nullptr; }
+        if (slot) {
+            SDL_CloseGamepad(slot);
+            slot = nullptr;
+        }
     }
     reset_gamepad_capability_flags();
     release_all_gamepad_inputs();
+}
+
+static void open_connected_gamepads()
+{
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetGamepads(&count);
+    if (!ids)
+        return;
+    for (int i = 0; i < count; ++i) {
+        if (!is_open_gamepad_id(ids[i]))
+            try_open_gamepad(ids[i]);
+    }
+    SDL_free(ids);
 }
 
 static void handle_gamepad_added(const SDL_GamepadDeviceEvent& ev)
@@ -1120,35 +1109,27 @@ static void handle_gamepad_removed(const SDL_GamepadDeviceEvent& ev)
     if (!is_open_gamepad_id(ev.which))
         return;
 
-    xlog::info("Gamepad disconnected");
+    xlog::info("[Gamepad] Disconnected");
     remove_from_gamepad_list(ev.which);
     release_all_gamepad_inputs();
+    g_led_rgb = -1;
 
-    if (!gamepad_any_open()) {
-        reset_gamepad_capability_flags();
-        return;
-    }
-
-    // Clear sensor flag if no remaining controller has sensors enabled
-    bool any_sensor = false, any_capsense_grip = false, any_capsense_stick = false;
-    bool any_touchpad = false, any_dual_touchpad = false;
+    const bool motion_sensors_enabled = g_motion_sensors_enabled;
+    reset_gamepad_capability_flags();
+    g_motion_sensors_enabled = motion_sensors_enabled;
     for (auto* gp : g_gamepads) {
-        if (!gp) continue;
-        const int touchpads = SDL_GetNumGamepadTouchpads(gp);
-        if (touchpads >= 1) any_touchpad = true;
-        if (touchpads >= 2) any_dual_touchpad = true;
-        if (SDL_GamepadSensorEnabled(gp, SDL_SENSOR_GYRO)) any_sensor = true;
-        if (SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_GRIP)
-         || SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP))   any_capsense_grip = true;
-        if (SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_STICK)
-         || SDL_GamepadHasCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK))  any_capsense_stick = true;
+        if (!gp)
+            continue;
+        g_rumble_supported = g_rumble_supported || gamepad_has_capability(gp, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN);
+        g_trigger_rumble_supported = g_trigger_rumble_supported
+            || gamepad_has_capability(gp, SDL_PROP_GAMEPAD_CAP_TRIGGER_RUMBLE_BOOLEAN);
+        g_led_supported = g_led_supported || gamepad_has_capability(gp, SDL_PROP_GAMEPAD_CAP_RGB_LED_BOOLEAN);
+        g_motion_sensors_supported = g_motion_sensors_supported || gamepad_has_motion_sensors(gp);
     }
-    if (!any_sensor)         g_motion_sensors_supported = false;
-    if (!any_capsense_grip)  g_capsense_grip_supported  = false;
-    if (!any_capsense_stick) g_capsense_stick_supported = false;
-    if (!any_touchpad)       g_touchpad_supported        = false;
-    if (!any_dual_touchpad)  g_has_dual_touchpads       = false;
-    xlog::info("Remaining gamepad: '{}'", SDL_GetGamepadName(gamepad_get_primary()));
+    open_connected_gamepads(); // one that found the list full can take the free slot
+    if (!gamepad_any_open())
+        return;
+    xlog::info("[Gamepad] Remaining gamepad: {}", SDL_GetGamepadName(gamepad_get_primary()));
 }
 
 static void handle_gamepad_button_down(const SDL_GamepadButtonEvent& ev)
@@ -1161,15 +1142,15 @@ static void handle_gamepad_button_down(const SDL_GamepadButtonEvent& ev)
     if (g_bind_capture_active) {
         if (ev.button == SDL_GAMEPAD_BUTTON_START || ev.button == SDL_GAMEPAD_BUTTON_GUIDE) {
             menu_nav_inject_key(rf::KEY_ESC);
-        } else {
+        }
+        else {
             gamepad_capture_bind_input(static_cast<int16_t>(CTRL_GAMEPAD_SCAN_BASE + ev.button));
         }
         return;
     }
 
     if (ev.button == SDL_GAMEPAD_BUTTON_START) {
-        // START always behaves exactly like ESC — unconditionally, in any state.
-        // The Cancel face button has its own restricted logic via menu_nav_handle_cancel().
+        // Unlike the cancel button, Start acts as Esc in every state.
         menu_nav_inject_key(rf::KEY_ESC);
     }
 
@@ -1196,10 +1177,9 @@ static void handle_gamepad_button_down(const SDL_GamepadButtonEvent& ev)
             g_action_curr[mapped] = true;
         }
         int menu_mapped = g_menu_button_map[ev.button];
+        g_menu_button_action_on_press[ev.button] = menu_mapped;
         if (menu_mapped >= 0)
             g_action_curr[menu_mapped] = true;
-        int16_t gp_sc = static_cast<int16_t>(CTRL_GAMEPAD_SCAN_BASE + ev.button);
-        sync_extra_actions_for_scancode(gp_sc, true, mapped);
     }
 }
 
@@ -1207,9 +1187,13 @@ static void handle_gamepad_button_up(const SDL_GamepadButtonEvent& ev)
 {
     if (!is_gamepad_input_active() || !is_open_gamepad_id(ev.which)) return;
 
-    if (is_gamepad_menu_navigation_state()) {
+    // The release may come after the menu has closed. One that shares a poll with its press waits for it.
+    if (ev.button == g_menu_nav.deferred_btn_down) {
         g_menu_nav.deferred_btn_up = ev.button;
         g_menu_nav.deferred_btn_up_device = ev.which;
+    }
+    else {
+        menu_nav_on_button_up(ev.button, ev.which);
     }
 
     if (ev.button < SDL_GAMEPAD_BUTTON_COUNT) {
@@ -1219,11 +1203,10 @@ static void handle_gamepad_button_up(const SDL_GamepadButtonEvent& ev)
             g_action_curr[mapped] = false;
         }
         g_button_action_on_press[ev.button] = -1;
-        int menu_mapped = g_menu_button_map[ev.button];
+        int menu_mapped = g_menu_button_action_on_press[ev.button];
         if (menu_mapped >= 0)
             g_action_curr[menu_mapped] = false;
-        int16_t gp_sc = static_cast<int16_t>(CTRL_GAMEPAD_SCAN_BASE + ev.button);
-        sync_extra_actions_for_scancode(gp_sc, false, mapped);
+        g_menu_button_action_on_press[ev.button] = -1;
     }
 }
 
@@ -1258,7 +1241,7 @@ static void handle_gamepad_axis_motion(const SDL_GamepadAxisEvent& ev)
 
 static bool touchpad_input_blocked()
 {
-    if (!is_gamepad_controls_rebind_active()) return false;
+    if (!g_bind_capture_active) return false;
     g_touchpad.active = false;
     g_touchpad_left.active = false;
     reset_touchpad_camera_delta();
@@ -1269,9 +1252,14 @@ static bool touchpad_input_blocked()
 // Vertical swipe on the scroll pad scrolls menus (dual-touchpad devices only).
 static void handle_touchpad_left_scroll(const SDL_GamepadTouchpadEvent& ev)
 {
-    if (g_message_log_close_cooldown > 0.0f) return;
-    if (!is_gamepad_menu_navigation_state()) return;
-    if (rf::gameseq_get_state() == rf::GS_OPTIONS_MENU && !legacy_menus_enabled()) {
+    if (g_message_log_close_cooldown > 0.0f || !is_gamepad_menu_navigation_state()) {
+        // Keep up with the finger, so a menu that opens under it does not jump.
+        g_touchpad_left.last_y = ev.y;
+        g_touchpad_scroll_filter.reset();
+        g_touchpad_scroll_last_y = g_touchpad_scroll_filter.filter(ev.y, 125.0f);
+        return;
+    }
+    if (!legacy_menus_enabled()) {
         float rate = 125.0f;
         if (g_touchpad_scroll_last_ts > 0 && ev.timestamp > g_touchpad_scroll_last_ts) {
             float dt = static_cast<float>(ev.timestamp - g_touchpad_scroll_last_ts) * 1e-9f;
@@ -1293,7 +1281,8 @@ static void handle_touchpad_left_scroll(const SDL_GamepadTouchpadEvent& ev)
         rf::mouse_dz = -1;
         if (rf::gameseq_get_state() == rf::GS_MESSAGE_LOG)
             rf::ui::message_log_down_on_click(-1, -1);
-    } else if (g_touchpad_left_scroll_accum <= -k_touchpad_scroll_step) {
+    }
+    else if (g_touchpad_left_scroll_accum <= -k_touchpad_scroll_step) {
         g_touchpad_left_scroll_accum += k_touchpad_scroll_step;
         rf::mouse_dz = 1;
         if (rf::gameseq_get_state() == rf::GS_MESSAGE_LOG)
@@ -1422,46 +1411,69 @@ static void handle_gamepad_touchpad_up(const SDL_GamepadTouchpadEvent& ev)
         g_touchpad.active = false;
 }
 
-static void handle_gamepad_capsense(const SDL_GamepadCapSenseEvent& ev)
+static bool is_capsense_touched(SDL_GamepadCapSenseType type)
 {
-    if (!is_gamepad_input_active() || !is_open_gamepad_id(ev.which)) return;
-    g_capsense_left_stick = g_capsense_right_stick = false;
-    g_capsense_left_grip = g_capsense_right_grip = false;
     for (auto* gp : g_gamepads) {
-        if (!gp) continue;
-        g_capsense_left_stick |= SDL_GetGamepadCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_STICK);
-        g_capsense_right_stick |= SDL_GetGamepadCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK);
-        g_capsense_left_grip |= SDL_GetGamepadCapSense(gp, SDL_GAMEPAD_CAPSENSE_LEFT_GRIP);
-        g_capsense_right_grip |= SDL_GetGamepadCapSense(gp, SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP);
+        if (gp && SDL_GetGamepadCapSense(gp, type))
+            return true;
     }
+    return false;
 }
 
 bool gamepad_is_grip_held()
 {
-    switch (g_alpine_game_config.gamepad_gyro_gripsense) {
-    case 1: return g_capsense_left_grip || g_capsense_right_grip; // Any
-    case 2: return g_capsense_left_grip && g_capsense_right_grip; // Both
-    case 3: return g_capsense_left_grip;                          // Left
-    case 4: return g_capsense_right_grip;                         // Right
-    default: return false;                                        // Off
+    const bool left = is_capsense_touched(SDL_GAMEPAD_CAPSENSE_LEFT_GRIP);
+    const bool right = is_capsense_touched(SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP);
+    switch (static_cast<GyroGripSensors>(g_alpine_game_config.gamepad_gyro_gripsense)) {
+    case GyroGripSensors::Both: return left && right;
+    case GyroGripSensors::Left: return left;
+    case GyroGripSensors::Right: return right;
+    default: return left || right;
     }
 }
 
-bool gamepad_is_touchpad_touched()
+static bool is_camera_touchpad_touched()
 {
-    // Camera stick is the right stick unless sticks are swapped
-    bool cam_stick_capsense = g_alpine_game_config.gamepad_swap_sticks
-        ? g_capsense_left_stick
-        : g_capsense_right_stick;
-    return g_touchpad.active || cam_stick_capsense || gamepad_is_grip_held();
+    for (auto* gp : g_gamepads) {
+        const int touchpads = gp ? SDL_GetNumGamepadTouchpads(gp) : 0;
+        bool down = false;
+        if (touchpads > 0
+            && SDL_GetGamepadTouchpadFinger(gp, touchpads >= 2 ? dual_cam_pad_idx() : 0, 0, &down, nullptr, nullptr, nullptr)
+            && down) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool gamepad_is_gyro_touch_active()
+{
+    if (is_camera_touchpad_touched()
+        || is_capsense_touched(g_alpine_game_config.gamepad_swap_sticks ? SDL_GAMEPAD_CAPSENSE_LEFT_STICK
+                                                                        : SDL_GAMEPAD_CAPSENSE_RIGHT_STICK)) {
+        return true;
+    }
+    // The grips are always held in normal use, so they only count here when picked explicitly.
+    return static_cast<GyroGripSensors>(g_alpine_game_config.gamepad_gyro_gripsense) != GyroGripSensors::Auto
+        && gamepad_is_grip_held();
 }
 
 static void handle_gamepad_sensor_update(const SDL_GamepadSensorEvent& ev)
 {
     if (!g_motion_sensors_supported) return;
-    if (!is_open_gamepad_id(ev.which)) return;
+    // One integrator serves the pad in use; a second pad's samples would corrupt it.
+    SDL_Gamepad* active_gp = gamepad_get_last_active();
+    if (!active_gp || SDL_GetGamepadID(active_gp) != ev.which) {
+        if (g_sensor_gamepad_id == ev.which)
+            reset_sensor_integration();
+        return;
+    }
+    if (g_sensor_gamepad_id != ev.which) {
+        reset_sensor_integration();
+        g_sensor_gamepad_id = ev.which;
+    }
 
-    constexpr float rad2deg = 180.0f / 3.14159265f;
+    constexpr float rad2deg = 180.0f / std::numbers::pi_v<float>;
 
     switch (ev.sensor) {
     case SDL_SENSOR_GYRO:
@@ -1493,7 +1505,7 @@ static void handle_gamepad_sensor_update(const SDL_GamepadSensorEvent& ev)
         g_sensor_last_gyro_ts = ev.sensor_timestamp;
 }
 
-void process_gamepad_event(const SDL_Event& ev)
+static void process_gamepad_event(const SDL_Event& ev)
 {
     switch (ev.type) {
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -1522,10 +1534,6 @@ void process_gamepad_event(const SDL_Event& ev)
         break;
     case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
         handle_gamepad_sensor_update(ev.gsensor);
-        break;
-    case SDL_EVENT_GAMEPAD_CAPSENSE_TOUCH:
-    case SDL_EVENT_GAMEPAD_CAPSENSE_RELEASE:
-        handle_gamepad_capsense(ev.gcapsense);
         break;
     default:
         break;
@@ -1589,10 +1597,9 @@ static float menu_nav_scroll_axis()
 static void menu_nav_tick_scroll()
 {
     if (dual_camera_touch_active()) return;
-    if (rf::gameseq_get_state() == rf::GS_OPTIONS_MENU && !legacy_menus_enabled()) {
-        g_menu_nav.scroll_timer = 0.0f;
+    // The other menus read gamepad_consume_menu_scroll: their poll overwrites mouse_dz before they see it.
+    if (!legacy_menus_enabled())
         return;
-    }
     float ry = menu_nav_scroll_axis();
     if (ry == 0.0f) {
         g_menu_nav.scroll_timer = 0.0f;
@@ -1624,10 +1631,6 @@ float gamepad_consume_touchpad_menu_scroll_steps()
 {
     const float scroll_steps = g_touchpad_menu_scroll_steps;
     g_touchpad_menu_scroll_steps = 0.0f;
-    if (g_message_log_close_cooldown > 0.0f || !is_gamepad_input_active()
-        || rf::gameseq_get_state() != rf::GS_OPTIONS_MENU || legacy_menus_enabled()) {
-        return 0.0f;
-    }
     return scroll_steps;
 }
 
@@ -1667,21 +1670,38 @@ static void gamepad_do_menu_frame()
     menu_nav_tick_scroll();
 }
 
-// Health-indicator LED thresholds/colors, expressed as a percentage of max life.
-static constexpr float k_led_red_threshold    = 20.0f; // at/below -> red
-static constexpr float k_led_orange_threshold = 30.0f; // at/below -> orange
-// Rust-orange used while a menu/pause overlay is up, matching the game's Mars color palette.
+// Percent of max life.
+static constexpr float k_led_red_threshold    = 20.0f;
+static constexpr float k_led_orange_threshold = 30.0f;
 static constexpr uint8_t k_led_menu_color[3] = {180, 60, 0};
+// SDL has no call that hands the LED back to its own color, so this writes SDL's player 1 color.
+static constexpr uint8_t k_led_default_color[3] = {0, 0, 64};
 
+// Each write is an output report on Bluetooth DualShock 4 / DualSense, so only changes are sent.
 static void gamepad_set_led(uint8_t r, uint8_t g, uint8_t b)
 {
-    if (!g_led_supported)
+    const int rgb = (r << 16) | (g << 8) | b;
+    if (!g_led_supported || rgb == g_led_rgb)
         return;
-    for (auto* gp : g_gamepads)
-        if (gp) SDL_SetGamepadLED(gp, r, g, b);
+    g_led_rgb = rgb;
+    for (auto* gp : g_gamepads) {
+        if (gp)
+            SDL_SetGamepadLED(gp, r, g, b);
+    }
 }
 
-// Returns current health as a percentage of max life, or -1.0f if unavailable.
+static void gamepad_restore_led()
+{
+    if (g_led_rgb < 0)
+        return;
+    for (auto* gp : g_gamepads) {
+        if (gp)
+            SDL_SetGamepadLED(gp, k_led_default_color[0], k_led_default_color[1], k_led_default_color[2]);
+    }
+    g_led_rgb = -1;
+}
+
+// -1 when unavailable.
 static float get_local_player_health_pct()
 {
     auto* ep = rf::local_player_entity;
@@ -1690,13 +1710,14 @@ static float get_local_player_health_pct()
     return std::clamp(ep->life / ep->info->max_life * 100.0f, 0.0f, 100.0f);
 }
 
-// Drives the gamepad LED from local player health while in gameplay:
-// green (>30%), orange (21-30%), red (1-20%), off (0% / dead, until a menu appears).
-// Outside of active gameplay (menus, limbo, etc.) the LED shows the menu color instead.
 static void gamepad_led_do_frame()
 {
-    if (!g_led_supported || !g_alpine_game_config.gamepad_lightbar_effects)
+    if (!g_led_supported)
         return;
+    if (!g_alpine_game_config.gamepad_lightbar_effects) {
+        gamepad_restore_led();
+        return;
+    }
 
     if (rf::gameseq_get_state() != rf::GS_GAMEPLAY || !rf::keep_mouse_centered) {
         gamepad_set_led(k_led_menu_color[0], k_led_menu_color[1], k_led_menu_color[2]);
@@ -1725,8 +1746,19 @@ static void gamepad_led_do_frame()
 
 void gamepad_do_frame()
 {
+    if (!SDL_WasInit(SDL_INIT_GAMEPAD))
+        return;
+
     memcpy(g_action_prev, g_action_curr, sizeof(g_action_curr));
-    sdl_input_poll();
+    g_touchpad_menu_scroll_steps = 0.0f; // swipes no menu took last frame
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev))
+        process_gamepad_event(ev);
+    // Nothing reads the look while dead, so swipes would pile up and turn the view on respawn.
+    if (is_gamepad_menu_state())
+        reset_touchpad_camera_delta();
+    update_gamepad_sensors();
+    gyro_update_smoothing(rf::frametime);
 
     if (g_message_log_close_cooldown > 0.0f) {
         g_message_log_close_cooldown -= rf::frametime;
@@ -1753,18 +1785,17 @@ void gamepad_do_frame()
     }
 }
 
-// Flick stick is based on GyroWiki documents
-// http://gyrowiki.jibbsmart.com/blog:good-gyro-controls-part-2:the-flick-stick
+// See http://gyrowiki.jibbsmart.com/blog:good-gyro-controls-part-2:the-flick-stick
 static void gamepad_apply_flickstick(SDL_GamepadAxis cam_x, SDL_GamepadAxis cam_y,
                                     float& yaw_delta, float& pitch_delta)
 {
     yaw_delta = 0.0f;
     pitch_delta = 0.0f;
 
-    // Raw axes — no deadzone remapping to avoid quadrant snapping in the angle math.
-    auto* primary_gp = gamepad_get_primary();
-    float rx = primary_gp ? gamepad_get_axis(primary_gp, cam_x) : 0.0f;
-    float ry = primary_gp ? gamepad_get_axis(primary_gp, cam_y) : 0.0f;
+    // Raw axes: deadzone remapping would snap the angle toward the quadrants.
+    auto* active_gp = gamepad_get_last_active();
+    float rx = active_gp ? gamepad_get_axis(active_gp, cam_x) : 0.0f;
+    float ry = active_gp ? gamepad_get_axis(active_gp, cam_y) : 0.0f;
 
     float stick_mag      = std::hypot(rx, ry);
     bool  in_flick_zone  = stick_mag >  g_alpine_game_config.gamepad_flickstick_deadzone;
@@ -1778,24 +1809,28 @@ static void gamepad_apply_flickstick(SDL_GamepadAxis cam_x, SDL_GamepadAxis cam_
         if (!g_flickstick_was_in_flick_zone) {
             g_flickstick_flick_progress = 0.0f;
             g_flickstick_flick_size     = flick_angle * sweep;
-        } else {
+        }
+        else {
             float turn_delta = angle_diff(flick_angle, g_flickstick_prev_stick_angle) * sweep;
 
             if (smooth > 0.0f) {
                 constexpr float k_max_threshold = 0.3f;
                 float threshold2 = smooth * k_max_threshold;
                 float threshold1 = threshold2 * 0.5f;
-                float direct_weight = std::clamp((std::abs(turn_delta) - threshold1) / (threshold2 - threshold1), 0.0f, 1.0f);
+                float direct_weight =
+                    std::clamp((std::abs(turn_delta) - threshold1) / (threshold2 - threshold1), 0.0f, 1.0f);
                 g_flickstick_turn_smooth_idx = (g_flickstick_turn_smooth_idx + 1) % k_turn_smooth_buf_size;
                 g_flickstick_turn_smooth_buf[g_flickstick_turn_smooth_idx] = turn_delta * (1.0f - direct_weight);
                 float avg = 0.0f;
-                for (int i = 0; i < k_turn_smooth_buf_size; ++i) avg += g_flickstick_turn_smooth_buf[i];
+                for (int i = 0; i < k_turn_smooth_buf_size; ++i)
+                    avg += g_flickstick_turn_smooth_buf[i];
                 turn_delta = turn_delta * direct_weight + avg / k_turn_smooth_buf_size;
             }
 
             yaw_delta += turn_delta;
         }
-    } else if (fully_released && g_flickstick_was_in_flick_zone) {
+    }
+    else if (fully_released && g_flickstick_was_in_flick_zone) {
         memset(g_flickstick_turn_smooth_buf, 0, sizeof(g_flickstick_turn_smooth_buf));
         g_flickstick_turn_smooth_idx = 0;
     }
@@ -1833,7 +1868,6 @@ static void gamepad_apply_joystick(SDL_GamepadAxis cam_x, SDL_GamepadAxis cam_y,
     pitch_delta = joy_pitch_sign * rf::frametime * g_alpine_game_config.gamepad_joy_sensitivity * ry * zoom_sens;
 }
 
-// Shared zoom-based sensitivity scaling for scanning/scoped weapons (joystick and gyro camera input).
 static float compute_zoom_sensitivity_scale(bool has_player_entity, float scanner_sens_value,
                                             float scope_sens_value, float scope_dynamic_sens_value)
 {
@@ -1859,13 +1893,11 @@ static float compute_zoom_sensitivity_scale(bool has_player_entity, float scanne
 static void gamepad_apply_gyro(bool has_player_entity, float& yaw_delta, float& pitch_delta)
 {
     float gyro_pitch, gyro_yaw;
-    gyro_get_axis_orientation(gyro_pitch, gyro_yaw);
-    float gyro_sensitivity = gyro_get_acceleration(gyro_pitch, gyro_yaw);
-    gyro_apply_smoothing(gyro_pitch, gyro_yaw);
+    gyro_get_smoothed_orientation(gyro_pitch, gyro_yaw);
     gyro_apply_tightening(gyro_pitch, gyro_yaw);
 
-    constexpr float deg2rad = 3.14159265f / 180.0f;
-    float sens = gyro_sensitivity * deg2rad * rf::frametime;
+    constexpr float deg2rad = std::numbers::pi_v<float> / 180.0f;
+    float sens = gyro_get_sensitivity() * deg2rad * rf::frametime;
 
     float gyro_zoom_sens = compute_zoom_sensitivity_scale(has_player_entity,
         g_gamepad_scanner_gyro_sensitivity_value, g_gamepad_scope_gyro_sensitivity_value,
@@ -1919,8 +1951,8 @@ static bool gamepad_driver_steers_hull()
         && !vehicle_rider_keeps_own_orient(rf::local_player_entity);
 }
 
-// Gyro look. The vehicle camera (hull-steering and orbit seats) is opt-in via gyro_vehicle_camera; a gunner's
-// turret aim and everything on the entity route follow the normal gyro settings.
+// The vehicle camera (hull-steering and orbit seats) takes gyro only with cl_gyro_vehicle_camera; a
+// gunner's turret aim follows the normal gyro settings.
 static bool gyro_look_allowed(bool vehicle_camera)
 {
     return g_motion_sensors_supported
@@ -1943,15 +1975,13 @@ void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta)
     const bool has_player_entity = rf::local_player_entity && !rf::entity_is_dying(rf::local_player_entity);
     const bool freelook_camera_active = is_freelook_camera();
     const bool is_freelook = !has_player_entity && freelook_camera_active;
-    
-    // Early exit: clear camera state when not in active gameplay
+
     if (!is_gamepad_input_active() || !rf::keep_mouse_centered || (!has_player_entity && !is_freelook)) {
         reset_gamepad_camera_state();
         reset_touchpad_camera_delta();
         return;
     }
 
-    // Suppress camera input while viewing a security camera
     if (rf::local_player && rf::local_player->view_from_handle != -1) {
         release_movement_keys();
         reset_gamepad_camera_state();
@@ -1989,12 +2019,13 @@ void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta)
             gamepad_apply_flickstick(cam_x, cam_y, yaw_delta, pitch_delta);
             yaw_delta   *= gamepad_zoom_sens;
             pitch_delta *= gamepad_zoom_sens;
-        } else {
+        }
+        else {
             gamepad_apply_joystick(cam_x, cam_y, cam_dz, gamepad_zoom_sens, yaw_delta, pitch_delta);
         }
     }
 
-    // A jeep gunners keeps the camera, turret aim also follows gyro camera.
+    // A jeep gunner keeps his own camera.
     const bool sp_vehicle = !rf::is_multi && has_player_entity && rf::entity_in_vehicle(rf::local_player_entity)
         && !rf::entity_is_jeep_gunner(rf::local_player_entity);
     if (!freelook_camera_active && gyro_look_allowed(sp_vehicle))
@@ -2007,17 +2038,10 @@ void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta)
         else
             reset_touchpad_camera_delta();
     }
-
-    g_camera_gamepad_dx += pitch_delta;
-    g_camera_gamepad_dy += yaw_delta;
-    pitch_delta = g_camera_gamepad_dx;
-    yaw_delta = g_camera_gamepad_dy;
-    g_camera_gamepad_dx = 0.0f;
-    g_camera_gamepad_dy = 0.0f;
 }
 
 // Orbit-view vehicle driver's look: its own read, like consume_vehicle_orbit_mouse_deltas, so no
-// flick stick or scope scaling. Gyro follows gyro_vehicle_camera.
+// flick stick or scope scaling. Gyro follows cl_gyro_vehicle_camera.
 void consume_vehicle_orbit_gamepad_deltas(float& pitch_delta, float& yaw_delta)
 {
     pitch_delta = 0.0f;
@@ -2058,36 +2082,24 @@ void flush_freelook_gamepad_deltas()
     cam_entity->control_data.phb.y += gamepad_yaw;
 }
 
-static bool is_gamepad_controls_rebind_active()
+static bool is_local_controls(rf::ControlConfig* ccp)
 {
-    return g_bind_capture_active;
+    return rf::local_player && ccp == &rf::local_player->settings.controls;
 }
 
-FunHook<bool(rf::ControlConfig*, rf::ControlConfigAction)> control_is_control_down_hook{
-    0x00430F40,
-    [](rf::ControlConfig* ccp, rf::ControlConfigAction action) -> bool {
-        return control_is_control_down_hook.call_target(ccp, action) || action_is_down(action);
-    },
-};
+static bool gamepad_down_injection(rf::ControlConfig* ccp, rf::ControlConfigAction action)
+{
+    return is_local_controls(ccp) && action_is_down(action);
+}
 
-FunHook<bool(rf::ControlConfig*, rf::ControlConfigAction, bool*)> control_config_check_pressed_hook{
-    0x0043D4F0,
-    [](rf::ControlConfig* ccp, rf::ControlConfigAction action, bool* just_pressed) -> bool {
-        bool result = control_config_check_pressed_hook.call_target(ccp, action, just_pressed);
-        if (result) return true;
-
-        int idx = static_cast<int>(action);
-        if (idx < 0 || idx >= k_action_count || !g_action_curr[idx])
-            return false;
-
-        bool is_just_pressed = !g_action_prev[idx];
-        if (ccp->bindings[idx].press_mode != 0 || is_just_pressed) {
-            if (just_pressed) *just_pressed = is_just_pressed;
-            return true;
-        }
-        return false;
-    },
-};
+static ControlInputInjection gamepad_press_injection(rf::ControlConfig* ccp, rf::ControlConfigAction action)
+{
+    if (!is_local_controls(ccp) || !action_is_down(action))
+        return {};
+    const int idx = static_cast<int>(action);
+    const bool just_pressed = !g_action_prev[idx];
+    return {ccp->bindings[idx].press_mode != 0 || just_pressed, just_pressed};
+}
 
 static bool is_local_player_vehicle(rf::Entity* entity)
 {
@@ -2117,8 +2129,8 @@ static void apply_vehicle_touchpad_input(rf::Entity* entity, float pitch_scale)
     reset_touchpad_camera_delta();
 }
 
-// Inject stick + gyro into vehicle rotation (ci.rot, range ±1.0 like keyboard input).
-// pitch_scale maps the pitch axis into the range the consumer expects of ci.rot.x.
+// ci.rot takes -1..1 like keys. pitch_scale converts pitch to the range the consumer expects of ci.rot.x.
+// With flight_tuning, the stick and gyro turn the hull at the on-foot rate, capped at the hull's own.
 static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1.0f,
                                        const VehicleFlightTuning* flight_tuning = nullptr)
 {
@@ -2130,7 +2142,7 @@ static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1
     float ry = get_axis(rot_y, rot_dz * k_vehicle_dz_multiplier);
     float joy_yaw_sign   = g_alpine_game_config.gamepad_joy_invert_x ? -1.0f : 1.0f;
     float joy_pitch_sign = g_alpine_game_config.gamepad_joy_invert_y ? 1.0f : -1.0f;
-    // Without flight tuning, default sensitivity (2.5) will scale vehicle input to match expected scale.
+    // Normalize so that the default sensitivity (2.5) produces 1:1 vehicle scale.
     constexpr float k_default_sens = 2.5f;
     float joy_sens = g_alpine_game_config.gamepad_joy_sensitivity / k_default_sens;
     float joy_yaw_scale = 1.0f;
@@ -2142,17 +2154,15 @@ static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1
     entity->ai.ci.rot.y += std::clamp(joy_yaw_sign * rx * joy_sens * joy_yaw_scale, -1.0f, 1.0f);
     entity->ai.ci.rot.x += std::clamp(joy_pitch_sign * ry * joy_sens * joy_pitch_scale, -1.0f, 1.0f) * pitch_scale;
 
-    // Normalized by k_default_sens so input method's camera sensitivity values are equalized.
+    // At default sensitivity, 90 deg/s of gyro is a full key deflection.
     if (gyro_look_allowed(true)) {
         float gyro_pitch, gyro_yaw;
-        gyro_get_axis_orientation(gyro_pitch, gyro_yaw);
-        float gyro_sensitivity = gyro_get_acceleration(gyro_pitch, gyro_yaw);
-        gyro_apply_smoothing(gyro_pitch, gyro_yaw);
+        gyro_get_smoothed_orientation(gyro_pitch, gyro_yaw);
         gyro_apply_tightening(gyro_pitch, gyro_yaw);
         gyro_apply_vh_mixer(gyro_pitch, gyro_yaw);
 
         constexpr float gyro_to_rot = 1.0f / 90.0f;
-        float sens = gyro_sensitivity / k_default_sens;
+        float sens = gyro_get_sensitivity() / k_default_sens;
         float yaw_sign = g_alpine_game_config.gamepad_gyro_invert_x ? -1.0f : 1.0f;
         float pitch_sign = g_alpine_game_config.gamepad_gyro_invert_y ? -1.0f : 1.0f;
         float gyro_yaw_scale = 1.0f;
@@ -2166,8 +2176,7 @@ static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1
         entity->ai.ci.rot.x += std::clamp(pitch_sign * gyro_pitch * gyro_to_rot * sens * gyro_pitch_scale, -1.0f, 1.0f) * pitch_scale;
     }
 
-    if (rf::is_multi || !rf::entity_is_jeep_gunner(rf::local_player_entity))
-        apply_vehicle_touchpad_input(entity, pitch_scale);
+    apply_vehicle_touchpad_input(entity, pitch_scale);
 }
 
 // Multiplayer vphys hulls skip physics_simulate_entity, so the seat that steers one gets its stick and
@@ -2177,39 +2186,47 @@ void gamepad_apply_vehicle_driver_input(rf::Entity* vehicle)
     // The engine halves the pitch axis (0x00430BE8) before it lands in ci.rot.x, and the multiplayer
     // flight model doubles it back; mouse and keys arrive halved, so the stick and gyro must too.
     constexpr float engine_pitch_axis_scale = 0.5f;
-    if (is_gamepad_input_active() && is_local_player_vehicle(vehicle)
-        && gamepad_driver_steers_hull() && !vehicle_physics_camera_owns_driver_look()) {
+    if (is_gamepad_input_active() && is_local_player_vehicle(vehicle) && gamepad_driver_steers_hull()
+        && !(rf::keep_mouse_centered && vehicle_physics_camera_owns_driver_look())) {
         VehicleFlightTuning tuning;
         if (vehicle_damage_class(vehicle) == VDC_FIGHTER && vehicle->info->name == "Fighter01"
             && vehicle_physics_class_flight_tuning(VDC_FIGHTER, tuning)) {
             apply_vehicle_camera_input(vehicle, engine_pitch_axis_scale, &tuning);
-        } else {
+        }
+        else {
             apply_vehicle_camera_input(vehicle, engine_pitch_axis_scale);
         }
     }
 }
 
-FunHook<void(rf::Entity*)> physics_simulate_entity_hook{
+static FunHook<void(rf::Entity*)> physics_simulate_entity_hook{
     0x0049F3C0,
     [](rf::Entity* entity) {
-        if (entity == rf::local_player_entity && (rf::entity_is_dying(entity) || is_gamepad_menu_state())) {
-            entity->ai.ci.move.x = 0.0f;
-            entity->ai.ci.move.z = 0.0f;
-        } else if (is_gamepad_input_active() && entity == rf::local_player_entity
-            && g_move_mag > 0.001f && !is_freelook_camera()) {
-            if (rf::is_multi) {
-                float inv_mag = 1.0f / g_move_mag;
-                entity->ai.ci.move.x = g_move_lx * inv_mag;
-                entity->ai.ci.move.z = -g_move_ly * inv_mag;
-            } else {
-                entity->ai.ci.move.x = g_move_lx;
-                entity->ai.ci.move.z = -g_move_ly;
+        if (entity == rf::local_player_entity) {
+            if (g_stick_wrote_move && (rf::entity_is_dying(entity) || is_gamepad_menu_state())) {
+                entity->ai.ci.move.x = 0.0f;
+                entity->ai.ci.move.z = 0.0f;
+                g_stick_wrote_move = false;
+            }
+            else if (is_gamepad_input_active() && g_move_mag > 0.001f && !is_freelook_camera()) {
+                g_stick_wrote_move = true;
+                if (rf::is_multi) {
+                    float inv_mag = 1.0f / g_move_mag;
+                    entity->ai.ci.move.x = g_move_lx * inv_mag;
+                    entity->ai.ci.move.z = -g_move_ly * inv_mag;
+                }
+                else {
+                    entity->ai.ci.move.x = g_move_lx;
+                    entity->ai.ci.move.z = -g_move_ly;
+                }
             }
         }
-
-        if (is_gamepad_input_active() && is_local_player_vehicle(entity)
-            && (!rf::is_multi || !vehicle_physics_camera_owns_driver_look()))
+        else if (rf::local_player_entity && entity->handle == rf::local_player_entity->host_handle
+            && is_gamepad_input_active() && is_local_player_vehicle(entity)
+            && (rf::is_multi || !rf::entity_is_jeep_gunner(rf::local_player_entity))
+            && !(rf::keep_mouse_centered && vehicle_physics_camera_owns_driver_look())) {
             apply_vehicle_camera_input(entity);
+        }
 
         physics_simulate_entity_hook.call_target(entity);
     },
@@ -2267,471 +2284,520 @@ static FunHook<void(rf::VMesh*, float, int, rf::Vector3*, rf::Matrix3*, int)> vm
 };
 
 ConsoleCommand2 joy_sens_cmd{
-    "joy_sens",
+    "cl_joy_sens",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_joy_sensitivity = std::max(0.0f, val.value());
-        rf::console::print("Gamepad sensitivity: {:.4f}", g_alpine_game_config.gamepad_joy_sensitivity);
+        if (val) {
+            setting_console_set("gamepad_joy_sensitivity", std::to_string(*val));
+        }
+        rf::console::print("Stick camera sensitivity is {:.4f}", g_alpine_game_config.gamepad_joy_sensitivity);
     },
-    "Set gamepad look sensitivity",
-    "joy_sens <value>",
+    "Set controller stick camera sensitivity",
+    "cl_joy_sens <value> (valid range: 0.0 - 100.0)",
 };
 
 ConsoleCommand2 joy_camera_invert_x_cmd{
-    "joy_camera_invert_x",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_joy_invert_x = val.value() != 0;
-        rf::console::print("Joy invert X: {}", g_alpine_game_config.gamepad_joy_invert_x ? "on" : "off");
+    "cl_joy_camera_invert_x",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_joy_invert_x", enabled);
+        rf::console::print("Stick camera X inversion is {}",
+                           g_alpine_game_config.gamepad_joy_invert_x ? "enabled" : "disabled");
     },
-    "Toggle Joystick Camera X-axis invert",
-    "joy_camera_invert_x <0|1>",
+    "Invert horizontal stick camera movement",
+    "cl_joy_camera_invert_x [bool]",
 };
 
 ConsoleCommand2 joy_camera_invert_y_cmd{
-    "joy_camera_invert_y",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_joy_invert_y = val.value() != 0;
-        rf::console::print("Joy invert Y: {}", g_alpine_game_config.gamepad_joy_invert_y ? "on" : "off");
+    "cl_joy_camera_invert_y",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_joy_invert_y", enabled);
+        rf::console::print("Stick camera Y inversion is {}",
+                           g_alpine_game_config.gamepad_joy_invert_y ? "enabled" : "disabled");
     },
-    "Toggle Joystick Camera Y-axis invert",
-    "joy_camera_invert_y <0|1>",
+    "Invert vertical stick camera movement",
+    "cl_joy_camera_invert_y [bool]",
 };
 
 ConsoleCommand2 swap_sticks_cmd{
-    "joy_swap_sticks",
-    [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_swap_sticks = *val != 0;
-        rf::console::print("Swap sticks: {}", g_alpine_game_config.gamepad_swap_sticks ? "enabled" : "disabled");
+    "cl_joy_swap_sticks",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_swap_sticks", enabled);
+        rf::console::print("Stick swap is {}", g_alpine_game_config.gamepad_swap_sticks ? "enabled" : "disabled");
     },
-    "Swap left and right analog sticks",
-    "joy_swap_sticks <0|1>",
+    "Swap the left and right sticks",
+    "cl_joy_swap_sticks [bool]",
 };
 
 ConsoleCommand2 joy_move_deadzone_cmd{
-    "joy_move_deadzone",
+    "cl_joy_move_deadzone",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_move_deadzone = std::clamp(val.value(), 0.0f, 0.9f);
-        rf::console::print("Gamepad move deadzone: {:.2f}", g_alpine_game_config.gamepad_move_deadzone);
+        if (val) {
+            setting_console_set("gamepad_move_deadzone", std::to_string(*val));
+        }
+        rf::console::print("Move stick deadzone is {:.2f}", g_alpine_game_config.gamepad_move_deadzone);
     },
-    "Set movement stick deadzone",
-    "joy_move_deadzone <value> (valid range: 0.0 - 0.9)",
+    "Set the move stick deadzone",
+    "cl_joy_move_deadzone <value> (valid range: 0.0 - 0.9)",
 };
 
 ConsoleCommand2 joy_camera_deadzone_cmd{
-    "joy_camera_deadzone",
+    "cl_joy_camera_deadzone",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_look_deadzone = std::clamp(val.value(), 0.0f, 0.9f);
-        rf::console::print("Gamepad look deadzone: {:.2f}", g_alpine_game_config.gamepad_look_deadzone);
+        if (val) {
+            setting_console_set("gamepad_look_deadzone", std::to_string(*val));
+        }
+        rf::console::print("Camera stick deadzone is {:.2f}", g_alpine_game_config.gamepad_look_deadzone);
     },
-    "Set camera stick deadzone",
-    "joy_camera_deadzone <value> (valid range: 0.0 - 0.9)",
+    "Set the camera stick deadzone",
+    "cl_joy_camera_deadzone <value> (valid range: 0.0 - 0.9)",
 };
 
 ConsoleCommand2 joy_scope_sens_cmd{
-    "joy_scope_sens",
+    "cl_joy_scope_sens",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.set_gamepad_scope_sens_mod(val.value());
-        rf::console::print("Gamepad scope sensitivity modifier: {:.4f}", g_alpine_game_config.gamepad_scope_sensitivity_modifier);
+        if (val) {
+            setting_console_set("gamepad_joy_scope_sens", std::to_string(*val));
+        }
+        rf::console::print("Stick camera scope sensitivity is {:.4f}",
+                           g_alpine_game_config.gamepad_scope_sensitivity_modifier);
     },
-    "Set gamepad scope sensitivity modifier",
-    "joy_scope_sens <value>",
+    "Set the stick camera sensitivity multiplier while zoomed",
+    "cl_joy_scope_sens <value> (valid range: 0.01 - 10.0)",
 };
 
 ConsoleCommand2 joy_scanner_sens_cmd{
-    "joy_scanner_sens",
+    "cl_joy_scanner_sens",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.set_gamepad_scanner_sens_mod(val.value());
-        rf::console::print("Gamepad scanner sensitivity modifier: {:.4f}", g_alpine_game_config.gamepad_scanner_sensitivity_modifier);
+        if (val) {
+            setting_console_set("gamepad_joy_scanner_sens", std::to_string(*val));
+        }
+        rf::console::print("Stick camera scanner sensitivity is {:.4f}",
+                           g_alpine_game_config.gamepad_scanner_sensitivity_modifier);
     },
-    "Set gamepad scanner sensitivity modifier",
-    "joy_scanner_sens <value>",
+    "Set the stick camera sensitivity multiplier in the Rail Driver scanner",
+    "cl_joy_scanner_sens <value> (valid range: 0.01 - 10.0)",
 };
 
 ConsoleCommand2 joy_flickstick_cmd{
-    "joy_flickstick",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_joy_camera = val.value() != 0;
-        rf::console::print("Joy flick-stick: {}", g_alpine_game_config.gamepad_joy_camera ? "enabled" : "disabled");
+    "cl_joy_flickstick",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_joy_camera", enabled);
+        rf::console::print("Flick stick is {}", g_alpine_game_config.gamepad_joy_camera ? "enabled" : "disabled");
     },
-    "Enable/disable flick stick for on-foot camera",
-    "joy_flickstick <0|1>",
+    "Use flick stick for the camera on foot",
+    "cl_joy_flickstick [bool]",
 };
 
 ConsoleCommand2 joy_flickstick_sweep_cmd{
-    "joy_flickstick_sweep",
+    "cl_joy_flickstick_sweep",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_flickstick_sweep = std::clamp(val.value(), 0.01f, 6.0f);
-        rf::console::print("Gamepad flickstick sweep: {:.2f}", g_alpine_game_config.gamepad_flickstick_sweep);
+        if (val) {
+            setting_console_set("gamepad_flickstick_sweep", std::to_string(*val));
+        }
+        rf::console::print("Flick stick sweep is {:.2f}", g_alpine_game_config.gamepad_flickstick_sweep);
     },
-    "Set flick stick sweep sensitivity",
-    "joy_flickstick_sweep <value> (valid range: 0.01 - 6.0)",
+    "Set how fast rotating the stick turns the camera with flick stick",
+    "cl_joy_flickstick_sweep <value> (valid range: 0.01 - 6.0)",
 };
 
 ConsoleCommand2 joy_flickstick_invert_cmd{
-    "joy_flickstick_invert",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_flickstick_invert = val.value() != 0;
-        rf::console::print("Flickstick invert: {}", g_alpine_game_config.gamepad_flickstick_invert ? "on" : "off");
+    "cl_joy_flickstick_invert",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_flickstick_invert", enabled);
+        rf::console::print("Flick stick inversion is {}",
+                           g_alpine_game_config.gamepad_flickstick_invert ? "enabled" : "disabled");
     },
-    "Toggle flick stick invert",
-    "joy_flickstick_invert <0|1>",
+    "Invert flick stick turning",
+    "cl_joy_flickstick_invert [bool]",
 };
 
 ConsoleCommand2 joy_flickstick_smoothing_cmd{
-    "joy_flickstick_smoothing",
+    "cl_joy_flickstick_smoothing",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_flickstick_smoothing = std::clamp(val.value(), 0.0f, 1.0f);
-        rf::console::print("Gamepad flickstick smoothing: {:.2f}", g_alpine_game_config.gamepad_flickstick_smoothing);
+        if (val) {
+            setting_console_set("gamepad_flickstick_smoothing", std::to_string(*val));
+        }
+        rf::console::print("Flick stick smoothing is {:.2f}", g_alpine_game_config.gamepad_flickstick_smoothing);
     },
-    "Set flick stick smoothing factor",
-    "joy_flickstick_smoothing <value> (valid range: 0.0 - 1.0)",
+    "Set flick stick turn smoothing",
+    "cl_joy_flickstick_smoothing <value> (valid range: 0.0 - 1.0)",
 };
 
 ConsoleCommand2 joy_flickstick_deadzone_cmd{
-    "joy_flickstick_deadzone",
+    "cl_joy_flickstick_deadzone",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_flickstick_deadzone = std::clamp(val.value(), 0.0f, 0.9f);
-        rf::console::print("Gamepad flickstick deadzone: {:.2f}", g_alpine_game_config.gamepad_flickstick_deadzone);
+        if (val) {
+            setting_console_set("gamepad_flickstick_deadzone", std::to_string(*val));
+        }
+        rf::console::print("Flick stick deadzone is {:.2f}", g_alpine_game_config.gamepad_flickstick_deadzone);
     },
-    "Set flick stick activation deadzone",
-    "joy_flickstick_deadzone <value> (valid range: 0.0 - 0.9)",
+    "Set how far the stick must move to start a flick",
+    "cl_joy_flickstick_deadzone <value> (valid range: 0.0 - 0.9)",
 };
 
 ConsoleCommand2 joy_flickstick_release_deadzone_cmd{
-    "joy_flickstick_release_deadzone",
+    "cl_joy_flickstick_release_deadzone",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_flickstick_release_deadzone = std::clamp(val.value(), 0.0f, 0.9f);
-        rf::console::print("Gamepad flickstick release deadzone: {:.2f}", g_alpine_game_config.gamepad_flickstick_release_deadzone);
+        if (val) {
+            setting_console_set("gamepad_flickstick_release_deadzone", std::to_string(*val));
+        }
+        rf::console::print("Flick stick release deadzone is {:.2f}",
+                           g_alpine_game_config.gamepad_flickstick_release_deadzone);
     },
-    "Set flick stick release deadzone",
-    "joy_flickstick_release_deadzone <value> (valid range: 0.0 - 0.9)",
+    "Set the stick range below which a flick ends",
+    "cl_joy_flickstick_release_deadzone <value> (valid range: 0.0 - 0.9)",
 };
 
 ConsoleCommand2 joy_flickstick_allow_scoped_cmd{
-    "joy_flickstick_allow_scoped",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_flickstick_allow_scoped = val.value() != 0;
-        rf::console::print("Joy flick-stick in scopes: {}", g_alpine_game_config.gamepad_flickstick_allow_scoped ? "enabled" : "disabled");
+    "cl_joy_flickstick_allow_scoped",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_flickstick_allow_scoped", enabled);
+        rf::console::print("Flick stick while zoomed is {}",
+                           g_alpine_game_config.gamepad_flickstick_allow_scoped ? "enabled" : "disabled");
     },
-    "Allow flick stick to be used when scoped",
-    "joy_flickstick_allow_scoped <0|1>",
+    "Allow flick stick while zoomed",
+    "cl_joy_flickstick_allow_scoped [bool]",
 };
 
 ConsoleCommand2 joy_rumble_cmd{
-    "joy_rumble",
+    "cl_joy_rumble",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_rumble_intensity = std::clamp(val.value(), 0.0f, 1.0f);
-        rf::console::print("Gamepad rumble intensity: {:.2f}", g_alpine_game_config.gamepad_rumble_intensity);
+        if (val) {
+            setting_console_set("gamepad_rumble_intensity", std::to_string(*val));
+        }
+        rf::console::print("Rumble intensity is {:.2f}", g_alpine_game_config.gamepad_rumble_intensity);
     },
-    "Set gamepad rumble intensity",
-    "joy_rumble <value> (valid range: 0.0 - 1.0)",
+    "Set controller rumble intensity",
+    "cl_joy_rumble <value> (valid range: 0.0 - 1.0)",
 };
 
 ConsoleCommand2 joy_rumble_triggers_cmd{
-    "joy_rumble_triggers",
+    "cl_joy_rumble_triggers",
     [](std::optional<float> val) {
-        if (!g_trigger_rumble_supported) {
-            rf::console::print("Value blocked, gamepad does not support Trigger Rumbles");
-            return;
+        if (val) {
+            setting_console_set("gamepad_trigger_rumble_intensity", std::to_string(*val));
         }
-        if (val)
-            g_alpine_game_config.gamepad_trigger_rumble_intensity = std::clamp(val.value(), 0.0f, 1.0f);
-        rf::console::print("Trigger rumble intensity: {:.2f}", g_alpine_game_config.gamepad_trigger_rumble_intensity);
+        rf::console::print("Trigger rumble intensity is {:.2f}", g_alpine_game_config.gamepad_trigger_rumble_intensity);
     },
-    "Set gamepad trigger rumble intensity (if supported by controller)",
-    "joy_rumble_triggers <value> (valid range: 0.0 - 1.0)",
+    "Set trigger rumble intensity on controllers that have it",
+    "cl_joy_rumble_triggers <value> (valid range: 0.0 - 1.0)",
 };
 
 ConsoleCommand2 joy_rumble_weapon_cmd{
-    "joy_rumble_weapon",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_weapon_rumble_enabled = val.value() != 0;
-        rf::console::print("Weapon rumble: {}", g_alpine_game_config.gamepad_weapon_rumble_enabled ? "enabled" : "disabled");
+    "cl_joy_rumble_weapon",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_weapon_rumble_enabled", enabled);
+        rf::console::print("Weapon rumble is {}",
+                           g_alpine_game_config.gamepad_weapon_rumble_enabled ? "enabled" : "disabled");
     },
-    "Enable/disable weapon rumble",
-    "joy_rumble_weapon <0|1>",
+    "Rumble when firing weapons",
+    "cl_joy_rumble_weapon [bool]",
 };
 
 ConsoleCommand2 joy_rumble_environmental_cmd{
-    "joy_rumble_environmental",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_environmental_rumble_enabled = val.value() != 0;
-        rf::console::print("Environmental rumble: {}", g_alpine_game_config.gamepad_environmental_rumble_enabled ? "enabled" : "disabled");
+    "cl_joy_rumble_environmental",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_environmental_rumble_enabled", enabled);
+        rf::console::print("Damage rumble is {}",
+                           g_alpine_game_config.gamepad_environmental_rumble_enabled ? "enabled" : "disabled");
     },
-    "Enable/disable environmental rumble",
-    "joy_rumble_environmental <0|1>",
+    "Rumble when taking melee, explosive or fire damage",
+    "cl_joy_rumble_environmental [bool]",
 };
 
 ConsoleCommand2 joy_rumble_when_primary_cmd{
-    "joy_rumble_when_primary",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_rumble_when_primary = val.value() != 0;
-        rf::console::print("Gamepad rumble only when gamepad is primary input: {}", g_alpine_game_config.gamepad_rumble_when_primary ? "enabled" : "disabled");
+    "cl_joy_rumble_when_primary",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_rumble_when_primary", enabled);
+        rf::console::print("Rumble only when using controller is {}",
+                           g_alpine_game_config.gamepad_rumble_when_primary ? "enabled" : "disabled");
     },
-    "Enable/disable rumble only when gamepad is the primary input device",
-    "joy_rumble_when_primary <0|1>",
+    "Rumble only while the controller is the last used input",
+    "cl_joy_rumble_when_primary [bool]",
 };
 
 ConsoleCommand2 joy_rumble_vibration_filter_cmd{
-    "joy_rumble_vibration_filter",
+    "cl_joy_rumble_vibration_filter",
     [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_rumble_vibration_filter = std::clamp(val.value(), 0, 2);
-        auto mode_name = g_alpine_game_config.gamepad_rumble_vibration_filter == 0 ? "Off" : 
-                        g_alpine_game_config.gamepad_rumble_vibration_filter == 1 ? "Auto (when gyro is active)" : "On";
-        rf::console::print("Gamepad rumble vibration filter: {} ({})", g_alpine_game_config.gamepad_rumble_vibration_filter, mode_name);
+        if (val) {
+            setting_console_set("gamepad_rumble_vibration_filter", std::to_string(*val));
+        }
+        rf::console::print("Rumble vibration filter is {} ({})", setting_enum_label("gamepad_rumble_vibration_filter"),
+                           g_alpine_game_config.gamepad_rumble_vibration_filter);
     },
-    "Set vibration filter mode (reduces low-frequency rumble, best for gyro aiming)",
-    "joy_rumble_vibration_filter <0|1|2> (valid values: 0=Off, 1=Auto, 2=On)",
+    "Reduce low-frequency rumble, which disturbs the gyro camera (auto applies while gyro camera is on)",
+    "cl_joy_rumble_vibration_filter <0|1|2> (0 = off, 1 = auto, 2 = on)",
 };
 
 ConsoleCommand2 joy_led_cmd{
-    "joy_led",
-    [](std::optional<int> val) {
-        if (!g_led_supported) {
-            rf::console::print("Value blocked, gamepad does not support lightbar");
-            return;
-        }
-        if (val) {
-            g_alpine_game_config.gamepad_lightbar_effects = val.value() != 0;
-        }
-        rf::console::print("Gamepad lightbar health indicator: {}", g_alpine_game_config.gamepad_lightbar_effects ? "enabled" : "disabled");
-        if (val && !g_alpine_game_config.gamepad_lightbar_effects)
-            rf::console::print("Restart game or use \"joy_reset\" cmd to take effect");
+    "cl_joy_led",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_lightbar_effects", enabled);
+        rf::console::print("Lightbar health is {}",
+                           g_alpine_game_config.gamepad_lightbar_effects ? "enabled" : "disabled");
     },
-    "[experimental] Enable/disable the gamepad lightbar health indicator",
-    "joy_led <0|1>",
+    "Show health on the controller lightbar",
+    "cl_joy_led [bool]",
 };
 
 ConsoleCommand2 touchpad_menu_cursor_sens_cmd{
-    "touchpad_menu_cursor_sens",
+    "cl_joy_touchpad_menu_cursor_sens",
     [](std::optional<float> val) {
-        if (val && !setting_console_set("gamepad_touchpad_menu_cursor_sensitivity", std::to_string(*val))) return;
-        rf::console::print("Touchpad menu cursor sensitivity: {:.2f}", g_alpine_game_config.gamepad_touchpad_menu_cursor_sensitivity);
+        if (val) {
+            setting_console_set("gamepad_touchpad_menu_cursor_sensitivity", std::to_string(*val));
+        }
+        rf::console::print("Touchpad menu cursor sensitivity is {:.2f}",
+                           g_alpine_game_config.gamepad_touchpad_menu_cursor_sensitivity);
     },
-    "Set touchpad cursor sensitivity for menus",
-    "touchpad_menu_cursor_sens <value> (valid range: 0.0 - 3.0)",
+    "Set how fast the touchpad moves the menu cursor",
+    "cl_joy_touchpad_menu_cursor_sens <value> (valid range: 0.0 - 3.0)",
 };
 
 ConsoleCommand2 touchpad_sens_cmd{
-    "touchpad_sens",
+    "cl_joy_touchpad_sens",
     [](std::optional<float> val) {
-        if (val && !setting_console_set("gamepad_touchpad_sensitivity", std::to_string(*val))) return;
-        rf::console::print("Touchpad camera turn per full swipe: {:.1f} degrees", g_alpine_game_config.gamepad_touchpad_sensitivity);
+        if (val) {
+            setting_console_set("gamepad_touchpad_sensitivity", std::to_string(*val));
+        }
+        rf::console::print("Touchpad camera sensitivity is {:.1f} degrees",
+                           g_alpine_game_config.gamepad_touchpad_sensitivity);
     },
-    "Set touchpad camera turn per full swipe (default 180)",
-    "touchpad_sens [degrees]",
+    "Set how many degrees a full touchpad swipe turns the camera",
+    "cl_joy_touchpad_sens <value> (valid range: 0.0 - 720.0)",
 };
 
 ConsoleCommand2 touchpad_scope_sens_cmd{
-    "touchpad_scope_sens",
+    "cl_joy_touchpad_scope_sens",
     [](std::optional<float> val) {
-        if (val && !setting_console_set("gamepad_scope_touchpad_sens", std::to_string(*val))) return;
-        rf::console::print("Touchpad scope sensitivity modifier: {:.4f}", g_alpine_game_config.gamepad_scope_touchpad_sensitivity_modifier);
+        if (val) {
+            setting_console_set("gamepad_scope_touchpad_sens", std::to_string(*val));
+        }
+        rf::console::print("Touchpad scope sensitivity is {:.4f}",
+                           g_alpine_game_config.gamepad_scope_touchpad_sensitivity_modifier);
     },
-    "Set touchpad scope sensitivity modifier (default 0.25)",
-    "touchpad_scope_sens [value]",
+    "Set the touchpad camera sensitivity multiplier while zoomed",
+    "cl_joy_touchpad_scope_sens <value> (valid range: 0.01 - 10.0)",
 };
 
 ConsoleCommand2 touchpad_scanner_sens_cmd{
-    "touchpad_scanner_sens",
+    "cl_joy_touchpad_scanner_sens",
     [](std::optional<float> val) {
-        if (val && !setting_console_set("gamepad_scanner_touchpad_sens", std::to_string(*val))) return;
-        rf::console::print("Touchpad scanner sensitivity modifier: {:.4f}", g_alpine_game_config.gamepad_scanner_touchpad_sensitivity_modifier);
+        if (val) {
+            setting_console_set("gamepad_scanner_touchpad_sens", std::to_string(*val));
+        }
+        rf::console::print("Touchpad scanner sensitivity is {:.4f}",
+                           g_alpine_game_config.gamepad_scanner_touchpad_sensitivity_modifier);
     },
-    "Set touchpad scanner sensitivity modifier (default 0.25)",
-    "touchpad_scanner_sens [value]",
+    "Set the touchpad camera sensitivity multiplier while using a scanner",
+    "cl_joy_touchpad_scanner_sens <value> (valid range: 0.01 - 10.0)",
 };
 
 ConsoleCommand2 touchpad_smoothing_cmd{
-    "touchpad_smoothing",
+    "cl_joy_touchpad_smoothing",
     [](std::optional<float> val) {
-        if (val && !setting_console_set("gamepad_touchpad_smoothing", std::to_string(*val))) return;
-        rf::console::print("Touchpad smoothing: {:.1f}", g_alpine_game_config.gamepad_touchpad_smoothing);
+        if (val) {
+            setting_console_set("gamepad_touchpad_smoothing", std::to_string(*val));
+        }
+        rf::console::print("Touchpad smoothing is {:.1f}",
+                           g_alpine_game_config.gamepad_touchpad_smoothing);
     },
-    "Set touchpad smoothing 0.0-100.0 (default 8.0, higher is smoother)",
-    "touchpad_smoothing [value]",
+    "Set how much the touchpad filter smooths the camera",
+    "cl_joy_touchpad_smoothing <value> (valid range: 0.0 - 100.0)",
 };
 
 ConsoleCommand2 touchpad_filter_cmd{
-    "touchpad_filter",
+    "cl_joy_touchpad_filter",
     [](std::optional<int> val) {
-        if (val && !setting_console_set("gamepad_touchpad_filter", std::to_string(*val))) return;
-        rf::console::print("Touchpad filter: {} (0=Auto, 1=On, 2=Off)", g_alpine_game_config.gamepad_touchpad_filter);
+        if (val) {
+            setting_console_set("gamepad_touchpad_filter", std::to_string(*val));
+        }
+        rf::console::print("Touchpad filter is {} ({})",
+                           setting_enum_label("gamepad_touchpad_filter"), g_alpine_game_config.gamepad_touchpad_filter);
     },
-    "Set gameplay touchpad filter mode (default Auto)",
-    "touchpad_filter [0|1|2] (0=Auto, 1=On, 2=Off)",
+    "Set when touchpad camera input is filtered",
+    "cl_joy_touchpad_filter <0|1|2> (0 = controllers with two touchpads, 1 = on, 2 = off)",
 };
 
 ConsoleCommand2 touchpad_single_camera_cmd{
-    "touchpad_single_camera",
-    [](std::optional<int> val) {
-        if (!setting_console_set_bool("gamepad_single_touchpad_camera", val ? std::optional<bool>(*val != 0) : std::nullopt)) return;
-        rf::console::print("Single touchpad camera: {}", g_alpine_game_config.gamepad_single_touchpad_camera ? "enabled" : "disabled");
+    "cl_joy_touchpad_single_camera",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_single_touchpad_camera", enabled);
+        rf::console::print("Single touchpad camera is {}", g_alpine_game_config.gamepad_single_touchpad_camera ? "enabled" : "disabled");
     },
-    "Toggle camera control on single-touchpad controllers (default off)",
-    "touchpad_single_camera [0|1]",
+    "Turn the camera with the touchpad on controllers with one touchpad",
+    "cl_joy_touchpad_single_camera [bool]",
 };
 
 ConsoleCommand2 touchpad_invert_y_cmd{
-    "touchpad_invert_y",
-    [](std::optional<int> val) {
-        if (!setting_console_set_bool("gamepad_touchpad_invert_y", val ? std::optional<bool>(*val != 0) : std::nullopt)) return;
-        rf::console::print("Touchpad invert Y: {}", g_alpine_game_config.gamepad_touchpad_invert_y ? "on" : "off");
+    "cl_joy_touchpad_invert_y",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_touchpad_invert_y", enabled);
+        rf::console::print("Touchpad camera Y inversion is {}", g_alpine_game_config.gamepad_touchpad_invert_y ? "enabled" : "disabled");
     },
-    "Toggle touchpad camera Y-axis inversion (default 0)",
-    "touchpad_invert_y [0|1]",
+    "Invert the vertical touchpad camera direction",
+    "cl_joy_touchpad_invert_y [bool]",
 };
 
 ConsoleCommand2 swap_touchpads_cmd{
-    "swap_touchpads",
-    [](std::optional<int> val) {
-        if (!setting_console_set_bool("gamepad_swap_touchpads", val ? std::optional<bool>(*val != 0) : std::nullopt)) return;
-        rf::console::print("Swap touchpads: {}", g_alpine_game_config.gamepad_swap_touchpads ? "enabled" : "disabled");
+    "cl_joy_swap_touchpads",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_swap_touchpads", enabled);
+        rf::console::print("Touchpad swap is {}", g_alpine_game_config.gamepad_swap_touchpads ? "enabled" : "disabled");
     },
-    "Swap camera and scroll touchpads on dual-touchpad devices (default 0)",
-    "swap_touchpads [0|1]",
+    "Swap the camera and scroll touchpads on controllers with two touchpads",
+    "cl_joy_swap_touchpads [bool]",
 };
 
 ConsoleCommand2 joy_menu_cursor_sens_cmd{
-    "joy_menu_cursor_sens",
+    "cl_joy_menu_cursor_sens",
     [](std::optional<float> val) {
-        if (val && !setting_console_set("gamepad_joy_menu_cursor_sensitivity", std::to_string(*val))) return;
-        rf::console::print("Stick menu cursor sensitivity: {:.2f}", g_alpine_game_config.gamepad_joy_menu_cursor_sensitivity);
+        if (val) {
+            setting_console_set("gamepad_joy_menu_cursor_sensitivity", std::to_string(*val));
+        }
+        rf::console::print("Stick menu cursor sensitivity is {:.2f}",
+                           g_alpine_game_config.gamepad_joy_menu_cursor_sensitivity);
     },
-    "Set stick cursor sensitivity for menus",
-    "joy_menu_cursor_sens <value> (valid range: 0.0 - 3.0)",
+    "Set how fast the stick moves the menu cursor",
+    "cl_joy_menu_cursor_sens <value> (valid range: 0.0 - 3.0)",
 };
 
 ConsoleCommand2 gyro_menu_cursor_sens_cmd{
-    "gyro_menu_cursor_sens",
+    "cl_gyro_menu_cursor_sens",
     [](std::optional<float> val) {
-        if (val && !setting_console_set("gamepad_gyro_menu_cursor_sens", std::to_string(*val))) return;
-        rf::console::print("Gyro menu cursor sensitivity: {:.2f}", g_alpine_game_config.gamepad_gyro_menu_cursor_sensitivity);
+        if (val) {
+            setting_console_set("gamepad_gyro_menu_cursor_sens", std::to_string(*val));
+        }
+        rf::console::print("Gyro menu cursor sensitivity is {:.2f}",
+                           g_alpine_game_config.gamepad_gyro_menu_cursor_sensitivity);
     },
-    "Set gyro cursor sensitivity for menus",
-    "gyro_menu_cursor_sens <value> (valid range: 0.0 - 3.0)",
+    "Set how fast the gyro moves the menu cursor",
+    "cl_gyro_menu_cursor_sens <value> (valid range: 0.0 - 3.0)",
 };
 
 ConsoleCommand2 gyro_camera_cmd{
-    "gyro_camera",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_gyro_enabled = val.value() != 0;
-        rf::console::print("Gyro camera: {}", g_alpine_game_config.gamepad_gyro_enabled ? "enabled" : "disabled");
+    "cl_gyro_camera",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_gyro_enabled", enabled);
+        rf::console::print("Gyro camera is {}", g_alpine_game_config.gamepad_gyro_enabled ? "enabled" : "disabled");
     },
-    "Enable/disable gyro camera",
-    "gyro_camera <0|1>",
+    "Turn the camera by tilting the controller",
+    "cl_gyro_camera [bool]",
 };
 
 ConsoleCommand2 gyro_vehicle_camera_cmd{
-    "gyro_vehicle_camera",
-    [](std::optional<int> val) {
-        if (val) g_alpine_game_config.gamepad_gyro_vehicle_camera = val.value() != 0;
-        rf::console::print("Gyro camera for vehicles: {}", g_alpine_game_config.gamepad_gyro_vehicle_camera ? "enabled" : "disabled");
+    "cl_gyro_vehicle_camera",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("gamepad_gyro_vehicle_camera", enabled);
+        rf::console::print("Gyro camera in vehicles is {}",
+                           g_alpine_game_config.gamepad_gyro_vehicle_camera ? "enabled" : "disabled");
     },
-    "Enable/disable gyro camera while in vehicles",
-    "gyro_vehicle_camera <0|1>",
+    "Use gyro camera in vehicles",
+    "cl_gyro_vehicle_camera [bool]",
 };
 
 ConsoleCommand2 gyro_sens_cmd{
-    "gyro_sens",
+    "cl_gyro_sens",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.gamepad_gyro_sensitivity = std::max(val.value(), 0.0f);
-        rf::console::print("Gyro sensitivity: {:.4f}", g_alpine_game_config.gamepad_gyro_sensitivity);
+        if (val) {
+            setting_console_set("gamepad_gyro_sensitivity", std::to_string(*val));
+        }
+        rf::console::print("Gyro camera sensitivity is {:.4f}", g_alpine_game_config.gamepad_gyro_sensitivity);
     },
-    "Set gyro sensitivity",
-    "gyro_sens <value>",
+    "Set gyro camera sensitivity",
+    "cl_gyro_sens <value> (valid range: 0.0 - 100.0)",
 };
 
 ConsoleCommand2 gyro_scope_sens_cmd{
-    "gyro_scope_sens",
+    "cl_gyro_scope_sens",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.set_gamepad_scope_gyro_sens_mod(val.value());
-        rf::console::print("Gamepad scope gyro sensitivity modifier: {:.4f}", g_alpine_game_config.gamepad_scope_gyro_sensitivity_modifier);
+        if (val) {
+            setting_console_set("gamepad_gyro_scope_sens", std::to_string(*val));
+        }
+        rf::console::print("Gyro scope sensitivity is {:.4f}",
+                           g_alpine_game_config.gamepad_scope_gyro_sensitivity_modifier);
     },
-    "Set gamepad scope gyro sensitivity modifier",
-    "gyro_scope_sens <value>",
+    "Set the gyro sensitivity multiplier while zoomed",
+    "cl_gyro_scope_sens <value> (valid range: 0.01 - 10.0)",
 };
 
 ConsoleCommand2 gyro_scanner_sens_cmd{
-    "gyro_scanner_sens",
+    "cl_gyro_scanner_sens",
     [](std::optional<float> val) {
-        if (val) g_alpine_game_config.set_gamepad_scanner_gyro_sens_mod(val.value());
-        rf::console::print("Gamepad scanner gyro sensitivity modifier: {:.4f}", g_alpine_game_config.gamepad_scanner_gyro_sensitivity_modifier);
+        if (val) {
+            setting_console_set("gamepad_gyro_scanner_sens", std::to_string(*val));
+        }
+        rf::console::print("Gyro scanner sensitivity is {:.4f}",
+                           g_alpine_game_config.gamepad_scanner_gyro_sensitivity_modifier);
     },
-    "Set gamepad scanner gyro sensitivity modifier",
-    "gyro_scanner_sens <value>",
+    "Set the gyro sensitivity multiplier in the Rail Driver scanner",
+    "cl_gyro_scanner_sens <value> (valid range: 0.01 - 10.0)",
 };
 
 ConsoleCommand2 input_prompts_cmd{
-    "input_prompts",
+    "ui_input_prompts",
     [](std::optional<int> val) {
         if (val) {
-            g_alpine_game_config.input_prompt_override = std::clamp(*val, 0, 2);
-            hud_mark_bindings_dirty();
+            setting_console_set("input_prompt_override", std::to_string(*val));
         }
-        static const char* modes[] = {"Auto", "Controller", "Keyboard/Mouse"};
-        rf::console::print("Input prompts: {} ({})", modes[g_alpine_game_config.input_prompt_override], g_alpine_game_config.input_prompt_override);
+        rf::console::print("Input prompts are {} ({})", setting_enum_label("input_prompt_override"),
+                           g_alpine_game_config.input_prompt_override);
     },
-    "Set input prompts displayed within the hud",
-    "input_prompts <0|1|2> (valid values: 0=Auto, 1=Controller, 2=Keyboard/Mouse)",
+    "Set which device HUD prompts show inputs for",
+    "ui_input_prompts <0|1|2> (0 = auto, 1 = controller, 2 = keyboard/mouse)",
 };
 
 ConsoleCommand2 gamepad_prompts_cmd{
-    "gamepad_prompts",
+    "ui_gamepad_prompts",
     [](std::optional<int> val) {
-        static const char* icon_names[] = {
-            "Auto", "Generic", "Xbox 360 Controller", "Xbox Wireless Controller",
-            "DualShock 3", "DualShock 4", "DualSense", "Nintendo Switch Controller", "Nintendo GameCube Controller",
-            "Steam",
-        };
         if (val) {
-            g_alpine_game_config.gamepad_icon_override = std::clamp(val.value(), 0, 9);
-            hud_mark_bindings_dirty();
+            setting_console_set("gamepad_icon_override", std::to_string(*val));
         }
-        rf::console::print("Gamepad icons: {} ({})",
-            icon_names[g_alpine_game_config.gamepad_icon_override],
-            g_alpine_game_config.gamepad_icon_override);
+        rf::console::print("Controller prompts are {} ({})", setting_enum_label("gamepad_icon_override"),
+                           g_alpine_game_config.gamepad_icon_override);
     },
-    "Set gamepad button icon style within the hud",
-    "gamepad_prompts <0-9> (valid values: 0=Auto, 1=Generic, 2=Xbox 360, 3=Xbox One/Series, 4=DualShock 3, 5=DualShock 4, 6=DualSense, 7=Nintendo Switch, 8=Nintendo GameCube, 9=Steam)",
+    "Set the controller button names HUD prompts use",
+    "ui_gamepad_prompts <0-9> (0 = auto, 1 = generic, 2 = Xbox 360, 3 = Xbox One, 4 = DualShock 3, 5 = DualShock 4, "
+    "6 = DualSense, 7 = Nintendo Switch, 8 = GameCube, 9 = Steam)",
 };
 
+bool gamepad_any_connected()
+{
+    return gamepad_any_open() || (SDL_WasInit(SDL_INIT_GAMEPAD) && SDL_HasGamepad());
+}
+
+bool gamepad_reconnect()
+{
+    if (!SDL_WasInit(SDL_INIT_GAMEPAD)) {
+        return false;
+    }
+    SDL_JoystickID prev_ids[k_max_gamepads] = {};
+    int n = 0;
+    for (auto* gp : g_gamepads) {
+        if (gp && n < k_max_gamepads)
+            prev_ids[n++] = SDL_GetGamepadID(gp);
+    }
+    disconnect_all_gamepads();
+    for (int i = 0; i < n; ++i)
+        try_open_gamepad(prev_ids[i]);
+    open_connected_gamepads();
+    return true;
+}
+
 ConsoleCommand2 joy_reset_cmd{
-    "joy_reset",
-    [](std::optional<int>) {
-        if (!gamepad_any_open()) {
-            // No gamepad open — try to pick up any connected one.
-            if (SDL_HasGamepad()) {
-                int count = 0;
-                SDL_JoystickID* ids = SDL_GetGamepads(&count);
-                if (ids) {
-                    for (int i = 0; i < count; ++i)
-                        try_open_gamepad(ids[i]);
-                    SDL_free(ids);
-                }
-            }
-            auto* gp = gamepad_get_primary();
-            if (gp)
-                rf::console::print("Gamepad reset: opened {}", SDL_GetGamepadName(gp));
-            else
-                rf::console::print("Gamepad reset: no gamepad found");
+    "cl_joy_reset",
+    []() {
+        if (!gamepad_reconnect()) {
+            rf::console::print("Controller support is not initialized");
             return;
         }
-
-        SDL_JoystickID prev_ids[k_max_gamepads] = {};
-        int n = 0;
-        for (auto* gp : g_gamepads)
-            if (gp && n < k_max_gamepads) prev_ids[n++] = SDL_GetGamepadID(gp);
-        disconnect_all_gamepads();
-        for (int i = 0; i < n; ++i)
-            try_open_gamepad(prev_ids[i]);
-
-        auto* gp = gamepad_get_primary();
-        if (gp)
-            rf::console::print("Gamepad reset: reopened {}", SDL_GetGamepadName(gp));
-        else
-            rf::console::print("Gamepad reset: failed to reopen gamepad");
+        if (auto* gp = gamepad_get_primary()) {
+            rf::console::print("Reconnected {}", SDL_GetGamepadName(gp));
+        }
+        else {
+            rf::console::print("No controller found");
+        }
     },
-    "Close and reopen the SDL gamepad (re-enables sensors, resets gyro state)",
+    "Reconnect the controllers",
+    "cl_joy_reset",
 };
 
 bool gamepad_is_motionsensors_supported()
@@ -2744,41 +2810,52 @@ bool gamepad_is_trigger_rumble_supported()
     return g_trigger_rumble_supported;
 }
 
+bool gamepad_is_led_supported()
+{
+    return g_led_supported;
+}
+
+static bool any_gamepad_has_capsense(SDL_GamepadCapSenseType left, SDL_GamepadCapSenseType right)
+{
+    for (auto* gp : g_gamepads) {
+        if (gp && (SDL_GamepadHasCapSense(gp, left) || SDL_GamepadHasCapSense(gp, right)))
+            return true;
+    }
+    return false;
+}
+
 bool gamepad_has_capsense_grip()
 {
-    return g_capsense_grip_supported;
+    return any_gamepad_has_capsense(SDL_GAMEPAD_CAPSENSE_LEFT_GRIP, SDL_GAMEPAD_CAPSENSE_RIGHT_GRIP);
 }
 
 bool gamepad_has_capsense_stick()
 {
-    return g_capsense_stick_supported;
+    return any_gamepad_has_capsense(SDL_GAMEPAD_CAPSENSE_LEFT_STICK, SDL_GAMEPAD_CAPSENSE_RIGHT_STICK);
 }
 
 bool gamepad_has_dual_touchpads()
 {
-    return g_has_dual_touchpads;
+    for (auto* gp : g_gamepads) {
+        if (gp && SDL_GetNumGamepadTouchpads(gp) >= 2)
+            return true;
+    }
+    return false;
 }
 
 bool gamepad_touchpad_camera_available()
 {
-    return g_has_dual_touchpads || (g_touchpad_supported && g_alpine_game_config.gamepad_single_touchpad_camera);
+    return gamepad_has_dual_touchpads()
+        || (gamepad_is_touchpad_supported() && g_alpine_game_config.gamepad_single_touchpad_camera);
 }
 
 bool gamepad_is_touchpad_supported()
 {
-    for (auto* gp : g_gamepads)
-        if (gp && SDL_GetNumGamepadTouchpads(gp) > 0) return true;
+    for (auto* gp : g_gamepads) {
+        if (gp && SDL_GetNumGamepadTouchpads(gp) > 0)
+            return true;
+    }
     return false;
-}
-
-bool gamepad_is_menu_only_action(int action_idx)
-{
-    return is_menu_only_action(action_idx);
-}
-
-bool gamepad_is_multiplayer_action(int action_idx)
-{
-    return is_multiplayer_actions(action_idx);
 }
 
 int gamepad_get_button_for_action(int action_idx)
@@ -2793,9 +2870,11 @@ int gamepad_get_button_for_action(int action_idx)
 int gamepad_get_trigger_for_action(int action_idx)
 {
     if (g_trigger_action[0] == action_idx || g_menu_trigger_action[0] == action_idx
-        || g_multiplayer_trigger_action[0] == action_idx) return 0;
+        || g_multiplayer_trigger_action[0] == action_idx)
+        return 0;
     if (g_trigger_action[1] == action_idx || g_menu_trigger_action[1] == action_idx
-        || g_multiplayer_trigger_action[1] == action_idx) return 1;
+        || g_multiplayer_trigger_action[1] == action_idx)
+        return 1;
     return -1;
 }
 
@@ -2810,27 +2889,19 @@ const char* gamepad_get_action_bind_name(int action_idx)
     return nullptr;
 }
 
-int gamepad_get_button_count()
-{
-    return SDL_GAMEPAD_BUTTON_COUNT;
-}
-
 const char* gamepad_get_scan_code_name(int scan_code)
 {
     auto icon_pref = static_cast<ControllerIconType>(g_alpine_game_config.gamepad_icon_override);
     auto* active_gp = gamepad_get_last_active();
-    int menu_offset = scan_code - CTRL_GAMEPAD_MENU_BASE;
-    if (menu_offset >= 0 && menu_offset < SDL_GAMEPAD_BUTTON_COUNT)
-        return gamepad_get_effective_display_name(icon_pref, active_gp, menu_offset);
     int offset = scan_code - CTRL_GAMEPAD_SCAN_BASE;
     if (offset >= 0 && offset < SDL_GAMEPAD_BUTTON_COUNT + 2)
         return gamepad_get_effective_display_name(icon_pref, active_gp, offset);
     return "<none>";
 }
 
-const char* gamepad_get_menu_cancel_button_name()
+const char* gamepad_get_start_button_name()
 {
-    return gamepad_get_scan_code_name(CTRL_GAMEPAD_SCAN_BASE + static_cast<int>(get_menu_cancel_button()));
+    return gamepad_get_scan_code_name(CTRL_GAMEPAD_SCAN_BASE + SDL_GAMEPAD_BUTTON_START);
 }
 
 void gamepad_bind_capture_begin()
@@ -2854,12 +2925,11 @@ bool gamepad_bind_capture_take(int& code)
     return true;
 }
 
-static bool is_bindable_gamepad_code(int code)
+bool gamepad_is_bindable_code(int code)
 {
     if (code == CTRL_GAMEPAD_LEFT_TRIGGER || code == CTRL_GAMEPAD_RIGHT_TRIGGER)
         return true;
     const int button = code - CTRL_GAMEPAD_SCAN_BASE;
-    // START and GUIDE are reserved for the menu and never rebindable.
     return button >= 0 && button < SDL_GAMEPAD_BUTTON_COUNT
         && button != SDL_GAMEPAD_BUTTON_START && button != SDL_GAMEPAD_BUTTON_GUIDE;
 }
@@ -2874,8 +2944,8 @@ static void rebuild_pad_tables()
     g_multiplayer_trigger_action[0] = g_multiplayer_trigger_action[1] = -1;
 
     for (int a = 0; a < k_action_count; ++a) {
-        const bool menu_only = is_menu_only_action(a);
-        const bool multiplayer_only = is_multiplayer_actions(a);
+        const bool menu_only = gamepad_is_menu_only_action(a);
+        const bool multiplayer_only = gamepad_is_multiplayer_action(a);
         int* buttons = menu_only ? g_menu_button_map
             : multiplayer_only ? g_multiplayer_button_map : g_button_map;
         int* triggers = menu_only ? g_menu_trigger_action
@@ -2902,18 +2972,18 @@ int gamepad_bind_action(int action_idx, int slot, int code)
 {
     if (action_idx < 0 || action_idx >= k_action_count || slot < 0 || slot > 1)
         return -1;
-    if (code >= 0 && !is_bindable_gamepad_code(code))
+    if (code >= 0 && !gamepad_is_bindable_code(code))
         return -1;
 
     // An input serves one action per table. Gameplay, menu-only, and multiplayer-only actions
     // use separate tables, so only actions in the same table compete.
     int displaced = -1;
     if (code >= 0) {
-        const bool menu_only = is_menu_only_action(action_idx);
-        const bool multiplayer_only = is_multiplayer_actions(action_idx);
+        const bool menu_only = gamepad_is_menu_only_action(action_idx);
+        const bool multiplayer_only = gamepad_is_multiplayer_action(action_idx);
         for (int a = 0; a < k_action_count; ++a) {
-            if (is_menu_only_action(a) != menu_only
-                || is_multiplayer_actions(a) != multiplayer_only)
+            if (gamepad_is_menu_only_action(a) != menu_only
+                || gamepad_is_multiplayer_action(a) != multiplayer_only)
                 continue;
             for (int s = 0; s < 2; ++s) {
                 if (g_action_pad[a][s] != code || (a == action_idx && s == slot))
@@ -2933,128 +3003,151 @@ void gamepad_set_action_code(int action_idx, int slot, int code)
 {
     if (action_idx < 0 || action_idx >= k_action_count || slot < 0 || slot > 1)
         return;
-    if (code >= 0 && !is_bindable_gamepad_code(code))
+    if (code >= 0 && !gamepad_is_bindable_code(code))
         return;
     g_action_pad[action_idx][slot] = code;
     rebuild_pad_tables();
 }
 
-// Legacy per-input setters: the input joins the action's first free slot, or replaces its ALT.
-static void bind_legacy_input(int code, int action_idx)
+void gamepad_resolve_conflicts()
 {
-    if (action_idx < 0 || action_idx >= k_action_count) {
-        for (auto& slots : g_action_pad) {
-            for (int& slot_code : slots) {
-                if (slot_code == code)
-                    slot_code = -1;
+    std::set<std::tuple<bool, bool, int>> used;
+    for (int a = 0; a < k_action_count; ++a) {
+        for (int s = 0; s < 2; ++s) {
+            const int code = g_action_pad[a][s];
+            if (code >= 0
+                && !used.emplace(gamepad_is_menu_only_action(a), gamepad_is_multiplayer_action(a), code).second) {
+                xlog::warn("[Gamepad] Controller input {} already used, unbinding action {}", code, a);
+                g_action_pad[a][s] = -1;
             }
         }
-        rebuild_pad_tables();
-        return;
     }
-    gamepad_bind_action(action_idx, g_action_pad[action_idx][0] < 0 ? 0 : 1, code);
-}
-
-void gamepad_set_button_binding(int button_idx, int action_idx)
-{
-    if (button_idx < 0 || button_idx >= SDL_GAMEPAD_BUTTON_COUNT) return;
-    bind_legacy_input(CTRL_GAMEPAD_SCAN_BASE + button_idx, action_idx);
-}
-
-void gamepad_set_trigger_action(int trigger_idx, int action_idx)
-{
-    if (trigger_idx < 0 || trigger_idx > 1) return;
-    bind_legacy_input(trigger_idx == 0 ? CTRL_GAMEPAD_LEFT_TRIGGER : CTRL_GAMEPAD_RIGHT_TRIGGER, action_idx);
-}
-
-static void bind_default_code(int code, int action_idx)
-{
-    if (action_idx < 0 || action_idx >= k_action_count)
-        return;
-    const int slot = g_action_pad[action_idx][0] < 0 ? 0 : 1;
-    g_action_pad[action_idx][slot] = code;
-}
-
-static void bind_default(int button, int action_idx)
-{
-    bind_default_code(CTRL_GAMEPAD_SCAN_BASE + button, action_idx);
-}
-
-int gamepad_vehicle_change_view_default_code()
-{
-    return CTRL_GAMEPAD_SCAN_BASE + SDL_GAMEPAD_BUTTON_DPAD_LEFT;
-}
-
-std::array<std::pair<int, int>, 4> gamepad_spectator_default_bindings()
-{
-    return {{
-        {static_cast<int>(get_af_control(rf::AF_ACTION_SPECTATE_CHANGE_VIEW)), CTRL_GAMEPAD_SCAN_BASE + SDL_GAMEPAD_BUTTON_SOUTH},
-        {static_cast<int>(get_af_control(rf::AF_ACTION_SPECTATE_ATTACH)), CTRL_GAMEPAD_SCAN_BASE + SDL_GAMEPAD_BUTTON_EAST},
-        {static_cast<int>(get_af_control(rf::AF_ACTION_SPECTATE_TOGGLE)), CTRL_GAMEPAD_SCAN_BASE + SDL_GAMEPAD_BUTTON_WEST},
-        {static_cast<int>(get_af_control(rf::AF_ACTION_SPECTATE_MENU)), CTRL_GAMEPAD_SCAN_BASE + SDL_GAMEPAD_BUTTON_NORTH},
-    }};
-}
-
-void gamepad_set_context_defaults(const rf::ControlConfig& controls)
-{
-    const auto set_default = [&](BindContextId ctx, int action, int code) {
-        if (alpine_control_start_index() < 0 || action < 0 || action >= controls.num_bindings
-            || action >= bind_context_max_bindings) {
-            xlog::warn("[Settings] Could not set default controller binding {}: action unavailable.", action);
-            return;
-        }
-        if (!bind_context_override(ctx, action)) {
-            bind_context_set_override(
-                ctx, action,
-                BindOverride{{bind_inherit, bind_inherit}, bind_inherit,
-                             {static_cast<int16_t>(code), bind_inherit}});
-        }
-    };
-
-    set_default(BindContextId::Vehicles, static_cast<int>(get_af_control(rf::AF_ACTION_SPECTATE_CHANGE_VIEW)),
-                gamepad_vehicle_change_view_default_code());
-    for (const auto& [action, code] : gamepad_spectator_default_bindings()) {
-        set_default(BindContextId::Spectator, action, code);
-    }
-}
-
-void gamepad_reset_to_defaults(const rf::ControlConfig* new_profile_controls)
-{
-    for (auto& slots : g_action_pad)
-        slots[0] = slots[1] = -1;
-
-    bind_default(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, rf::CC_ACTION_CROUCH);
-    bind_default(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, rf::CC_ACTION_JUMP);
-    bind_default(SDL_GAMEPAD_BUTTON_SOUTH, rf::CC_ACTION_USE);
-    bind_default(SDL_GAMEPAD_BUTTON_NORTH, rf::CC_ACTION_RELOAD);
-    bind_default(SDL_GAMEPAD_BUTTON_EAST, rf::CC_ACTION_NEXT_WEAPON);
-    bind_default(SDL_GAMEPAD_BUTTON_WEST, rf::CC_ACTION_PREV_WEAPON);
-    bind_default(SDL_GAMEPAD_BUTTON_DPAD_LEFT, rf::CC_ACTION_HIDE_WEAPON);
-    bind_default(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, rf::CC_ACTION_MESSAGES);
-    bind_default(SDL_GAMEPAD_BUTTON_DPAD_DOWN, static_cast<int>(get_af_control(rf::AlpineControlConfigAction::AF_ACTION_CENTER_VIEW)));
-    bind_default(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, rf::CC_ACTION_MP_STATS);
-    bind_default(SDL_GAMEPAD_BUTTON_BACK, static_cast<int>(get_af_control(rf::AlpineControlConfigAction::AF_ACTION_SKIP_CUTSCENE)));
-
-    // Multiplayer mode toggle
-    bind_default(SDL_GAMEPAD_BUTTON_WEST, static_cast<int>(get_af_control(rf::AlpineControlConfigAction::AF_ACTION_SPECTATE_TOGGLE)));
-    bind_default(SDL_GAMEPAD_BUTTON_BACK, static_cast<int>(get_af_control(rf::AlpineControlConfigAction::AF_ACTION_BIG_MAP)));
-
-    // Trigger defaults (gameplay action)
-    bind_default_code(CTRL_GAMEPAD_LEFT_TRIGGER, rf::CC_ACTION_SECONDARY_ATTACK);
-    bind_default_code(CTRL_GAMEPAD_RIGHT_TRIGGER, rf::CC_ACTION_PRIMARY_ATTACK);
     rebuild_pad_tables();
+}
 
-    if (new_profile_controls) {
-        gamepad_set_context_defaults(*new_profile_controls);
+static int button_code(SDL_GamepadButton button)
+{
+    return CTRL_GAMEPAD_SCAN_BASE + static_cast<int>(button);
+}
+
+static int af_action(rf::AlpineControlConfigAction action)
+{
+    return static_cast<int>(get_af_control(action));
+}
+
+// (action, code) pairs, in slot order within an action. The Alpine actions are left out until they
+// are registered.
+static std::vector<std::pair<int, int>> default_pad_bindings()
+{
+    std::vector<std::pair<int, int>> bindings{
+        {rf::CC_ACTION_CROUCH, button_code(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)},
+        {rf::CC_ACTION_JUMP, button_code(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)},
+        {rf::CC_ACTION_USE, button_code(SDL_GAMEPAD_BUTTON_SOUTH)},
+        {rf::CC_ACTION_RELOAD, button_code(SDL_GAMEPAD_BUTTON_NORTH)},
+        {rf::CC_ACTION_NEXT_WEAPON, button_code(SDL_GAMEPAD_BUTTON_EAST)},
+        {rf::CC_ACTION_PREV_WEAPON, button_code(SDL_GAMEPAD_BUTTON_WEST)},
+        {rf::CC_ACTION_HIDE_WEAPON, button_code(SDL_GAMEPAD_BUTTON_DPAD_LEFT)},
+        {rf::CC_ACTION_MESSAGES, button_code(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)},
+        {rf::CC_ACTION_MP_STATS, button_code(SDL_GAMEPAD_BUTTON_DPAD_RIGHT)},
+        {rf::CC_ACTION_SECONDARY_ATTACK, CTRL_GAMEPAD_LEFT_TRIGGER},
+        {rf::CC_ACTION_PRIMARY_ATTACK, CTRL_GAMEPAD_RIGHT_TRIGGER},
+    };
+    if (alpine_control_start_index() >= 0) {
+        bindings.insert(bindings.end(), {
+            {af_action(rf::AF_ACTION_CENTER_VIEW), button_code(SDL_GAMEPAD_BUTTON_DPAD_DOWN)},
+            {af_action(rf::AF_ACTION_SKIP_CUTSCENE), button_code(SDL_GAMEPAD_BUTTON_BACK)},
+            {af_action(rf::AF_ACTION_SPECTATE_TOGGLE), button_code(SDL_GAMEPAD_BUTTON_WEST)},
+            {af_action(rf::AF_ACTION_BIG_MAP), button_code(SDL_GAMEPAD_BUTTON_BACK)},
+        });
     }
+    return bindings;
+}
+
+namespace
+{
+struct ContextPadDefault
+{
+    BindContextId context;
+    int action;
+    int code;
+};
+} // namespace
+
+static std::vector<ContextPadDefault> default_context_pad_bindings()
+{
+    if (alpine_control_start_index() < 0) {
+        return {};
+    }
+    return {
+        {BindContextId::Vehicles, af_action(rf::AF_ACTION_SPECTATE_CHANGE_VIEW),
+         button_code(SDL_GAMEPAD_BUTTON_DPAD_LEFT)},
+        {BindContextId::Spectator, af_action(rf::AF_ACTION_SPECTATE_CHANGE_VIEW),
+         button_code(SDL_GAMEPAD_BUTTON_SOUTH)},
+        {BindContextId::Spectator, af_action(rf::AF_ACTION_SPECTATE_ATTACH), button_code(SDL_GAMEPAD_BUTTON_EAST)},
+        {BindContextId::Spectator, af_action(rf::AF_ACTION_SPECTATE_TOGGLE), button_code(SDL_GAMEPAD_BUTTON_WEST)},
+        {BindContextId::Spectator, af_action(rf::AF_ACTION_SPECTATE_MENU), button_code(SDL_GAMEPAD_BUTTON_NORTH)},
+    };
+}
+
+std::array<int, 2> gamepad_default_action_codes(int action_idx)
+{
+    std::array<int, 2> codes{-1, -1};
+    for (const auto& [action, code] : default_pad_bindings()) {
+        if (action == action_idx) {
+            codes[codes[0] < 0 ? 0 : 1] = code;
+        }
+    }
+    return codes;
+}
+
+int gamepad_context_default_code(BindContextId context, int action_idx)
+{
+    for (const ContextPadDefault& entry : default_context_pad_bindings()) {
+        if (entry.context == context && entry.action == action_idx) {
+            return entry.code;
+        }
+    }
+    return -1;
+}
+
+bool gamepad_set_context_defaults(const rf::ControlConfig& controls)
+{
+    const std::vector<ContextPadDefault> defaults = default_context_pad_bindings();
+    if (defaults.empty()) {
+        return false;
+    }
+    for (const ContextPadDefault& entry : defaults) {
+        if (entry.action < 0 || entry.action >= controls.num_bindings || entry.action >= bind_context_max_bindings) {
+            xlog::warn("[Settings] Could not set default controller binding {}: action unavailable.", entry.action);
+            continue;
+        }
+        const BindOverride* existing = bind_context_override(entry.context, entry.action);
+        BindOverride value = existing ? *existing : BindOverride{{bind_inherit, bind_inherit}, bind_inherit,
+                                                                 {bind_inherit, bind_inherit}};
+        if (value.pad_codes[0] == bind_inherit && value.pad_codes[1] == bind_inherit) {
+            value.pad_codes[0] = static_cast<int16_t>(entry.code);
+            bind_context_set_override(entry.context, entry.action, value);
+        }
+    }
+    return true;
+}
+
+void gamepad_reset_to_defaults()
+{
+    for (int a = 0; a < k_action_count; ++a) {
+        const std::array<int, 2> codes = gamepad_default_action_codes(a);
+        g_action_pad[a][0] = codes[0];
+        g_action_pad[a][1] = codes[1];
+    }
+    rebuild_pad_tables();
 }
 
 void gamepad_apply_patch()
 {
     gamepad_reset_to_defaults();
 
-    control_is_control_down_hook.install();
-    control_config_check_pressed_hook.install();
+    control_input_filter_add_down_injection(&gamepad_down_injection);
+    control_input_filter_add_press_injection(&gamepad_press_injection);
     physics_simulate_entity_hook.install();
     player_fpgun_process_hook.install();
     vmesh_process_hook.install();
@@ -3102,53 +3195,73 @@ void gamepad_apply_patch()
     gyro_apply_patch();
 }
 
+// The engine cannot remove a message handler, so this one outlives gamepad_shutdown.
 static void gamepad_msg_handler(UINT msg, WPARAM w_param, LPARAM)
 {
-    if (msg != WM_ACTIVATEAPP || w_param)
+    if (msg != WM_ACTIVATEAPP || w_param || !SDL_WasInit(SDL_INIT_GAMEPAD))
         return;
-    // Focus lost: release all gamepad input so nothing stays held while unfocused.
     release_all_gamepad_inputs();
 }
 
 void gamepad_sdl_init()
 {
+    if (rf::is_dedicated_server || is_headless_mode())
+        return;
+
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3, "1");
-    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS3_SIXAXIS_DRIVER, "1");
 
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
-        xlog::error("Failed to initialize SDL gamepad subsystem: {}", SDL_GetError());
+        xlog::error("[Gamepad] Failed to initialize SDL gamepad subsystem: {}", SDL_GetError());
         return;
     }
 
-    // Load SDL_GameControllerDB
-    // note: this might not work right now...
-    for (const auto& dir : {get_module_dir(g_hmodule), get_module_dir(nullptr)}) {
-        std::string path = dir + "gamecontrollerdb.txt";
-        if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES)
-            continue;
-        int n = SDL_AddGamepadMappingsFromFile(path.c_str());
-        if (n < 0)
-            xlog::warn("SDL_GameControllerDB: failed to load {}: {}", path, SDL_GetError());
-        else
-            xlog::info("SDL_GameControllerDB: loaded {} mappings from {}", n, path);
-        break;
-    }
-
-    if (SDL_HasGamepad()) {
-        int count = 0;
-        SDL_JoystickID* ids = SDL_GetGamepads(&count);
-        if (ids) {
-            for (int i = 0; i < count; ++i) {
-                xlog::info("Gamepad found: {}", SDL_GetGamepadNameForID(ids[i]));
-                try_open_gamepad(ids[i]);
-            }
-            SDL_free(ids);
-        }
-    }
-    // Flush ADDED events from subsystem init during gamepad connection
+    open_connected_gamepads();
+    // The pads opened above also queued ADDED events.
     SDL_FlushEvents(SDL_EVENT_GAMEPAD_ADDED, SDL_EVENT_GAMEPAD_ADDED);
 
     rf::os_add_msg_handler(gamepad_msg_handler);
-    xlog::info("Gamepad support initialized");
+    xlog::info("[Gamepad] Initialized");
+}
+
+bool gamepad_video_skip_requested()
+{
+    if (!SDL_WasInit(SDL_INIT_GAMEPAD))
+        return false;
+
+    // The main loop does not run during a video, so the queue is drained here. Presses must not act
+    // once it ends, and sensor and stick events would otherwise pile up and arrive in one burst.
+    SDL_PumpEvents();
+    bool skip = false;
+    SDL_Event ev;
+    while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_GAMEPAD_BUTTON_DOWN, SDL_EVENT_GAMEPAD_BUTTON_DOWN) > 0) {
+        if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_START)
+            skip = true;
+    }
+    SDL_FlushEvent(SDL_EVENT_GAMEPAD_AXIS_MOTION);
+    SDL_FlushEvent(SDL_EVENT_GAMEPAD_SENSOR_UPDATE);
+    SDL_FlushEvent(SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION);
+
+    // Trigger releases are axis events, so a trigger let go during the video is released here.
+    const SDL_GamepadAxis trigger_axes[2] = {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER};
+    const bool was_down[2] = {g_lt_was_down, g_rt_was_down};
+    for (int i = 0; i < 2; ++i) {
+        bool down = false;
+        for (auto* gp : g_gamepads) {
+            if (gp && gamepad_get_axis(gp, trigger_axes[i]) > 0.5f)
+                down = true;
+        }
+        if (was_down[i] && !down)
+            handle_trigger_up(i);
+    }
+    return skip;
+}
+
+void gamepad_shutdown()
+{
+    if (!SDL_WasInit(SDL_INIT_GAMEPAD))
+        return;
+    gamepad_stop_rumble();
+    gamepad_restore_led();
+    disconnect_all_gamepads();
+    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
 }

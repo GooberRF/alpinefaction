@@ -1306,6 +1306,13 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         && (ui_point_in(ctx.mx, ctx.my, list) || ui_point_in(ctx.mx, ctx.my, headings))) {
         top_ = std::clamp(top_ + (ctx.wheel > 0 ? -wheel_rows : wheel_rows), 0, max_top);
     }
+    if (!ctx.draw && live && ctx.take_analog_scroll(ui_point_in(ctx.mx, ctx.my, list))) {
+        analog_rows_ += ctx.analog_scroll / static_cast<float>(row_h);
+        ctx.analog_scroll = 0.0f;
+        const int rows = static_cast<int>(analog_rows_);
+        analog_rows_ -= static_cast<float>(rows);
+        top_ = std::clamp(top_ + rows, 0, max_top);
+    }
 
     int status_r = content_x + content_w;
     {

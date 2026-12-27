@@ -390,7 +390,8 @@ ConsoleCommand2 af_set_cmd{
             return;
         }
         if (!setting_has_setter(*row)) {
-            if (row->widget == SettingWidget::Keybind || row->widget == SettingWidget::ListReorder) {
+            if (row->widget == SettingWidget::Keybind || row->widget == SettingWidget::ListReorder
+                || row->widget == SettingWidget::Action) {
                 rf::console::print("{} can only be changed in the settings menu.", row->id);
             }
             else {
