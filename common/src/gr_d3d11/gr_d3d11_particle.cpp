@@ -118,6 +118,8 @@ namespace gr::d3d11
         weather_vertex_shader_ = shader_manager.get_vertex_shader(VertexShaderId::weather);
         std_pixel_shader_ = shader_manager.get_pixel_shader(PixelShaderId::standard);
         std_pixel_shader_no_gas_ = shader_manager.get_pixel_shader(PixelShaderId::standard_no_gas);
+        pixel_shader_ = shader_manager.get_pixel_shader(PixelShaderId::particle);
+        pixel_shader_no_gas_ = shader_manager.get_pixel_shader(PixelShaderId::particle_no_gas);
 
         CD3D11_BUFFER_DESC index_desc{sizeof(quad_indices), D3D11_BIND_INDEX_BUFFER, D3D11_USAGE_IMMUTABLE};
         D3D11_SUBRESOURCE_DATA index_data{quad_indices, 0, 0};
@@ -127,7 +129,8 @@ namespace gr::d3d11
             D3D11_USAGE_DYNAMIC,
             D3D11_CPU_ACCESS_WRITE,
         };
-        instancing_ok_ = billboard_vertex_shader_.vertex_shader && billboard_vertex_shader_.input_layout
+        instancing_ok_ = pixel_shader_ && pixel_shader_no_gas_
+            && billboard_vertex_shader_.vertex_shader && billboard_vertex_shader_.input_layout
             && stretched_vertex_shader_.vertex_shader && stretched_vertex_shader_.input_layout
             && SUCCEEDED(device_->CreateBuffer(&index_desc, &index_data, &quad_index_buffer_))
             && SUCCEEDED(device_->CreateBuffer(&cbuffer_desc, nullptr, &view_cbuffer_));
@@ -151,6 +154,20 @@ namespace gr::d3d11
     void ParticleRenderer::set_pre_batch_callback(std::function<void()> callback)
     {
         pre_batch_callback_ = std::move(callback);
+    }
+
+    ID3D11PixelShader* ParticleRenderer::pixel_shader_for(rf::gr::Mode mode)
+    {
+        const bool gas = render_context_.has_gas_regions();
+        switch (mode.get_alpha_blend()) {
+            case rf::gr::ALPHA_BLEND_ALPHA:
+            case rf::gr::ALPHA_BLEND_ALPHA_ADDITIVE:
+            case rf::gr::ALPHA_BLEND_SRC_COLOR:
+                return gas ? pixel_shader_ : pixel_shader_no_gas_;
+            default:
+                // Not blended by its alpha, so a texel shows whatever that is
+                return gas ? std_pixel_shader_ : std_pixel_shader_no_gas_;
+        }
     }
 
     void ParticleRenderer::begin_run(const State& state, bool full)
@@ -292,7 +309,7 @@ namespace gr::d3d11
             Primitive::billboard,
             normalize_texture_handles_for_mode(mode, {bm_handle, -1}),
             mode,
-            render_context_.has_gas_regions() ? std_pixel_shader_ : std_pixel_shader_no_gas_,
+            pixel_shader_for(mode),
         };
         float angle = particle.bitmap_orient;
         if (particle.flags & rf::PTF_VEL_STRETCH) {
@@ -355,7 +372,7 @@ namespace gr::d3d11
             Primitive::billboard,
             normalize_texture_handles_for_mode(mode, {bm_handle, -1}),
             mode,
-            render_context_.has_gas_regions() ? std_pixel_shader_ : std_pixel_shader_no_gas_,
+            pixel_shader_for(mode),
         };
         add_billboard_instance(pos, angle, radius, bm_handle, color, state);
         return true; // a zero width bitmap is still handled, stock draws nothing either
@@ -551,8 +568,7 @@ namespace gr::d3d11
         render_context_.bind_vs_cbuffer(view_cbuffer_slot, view_cbuffer_);
         render_context_.bind_vs_cbuffer(weather_cbuffer_slot, weather_cbuffer_);
         render_context_.device_context()->VSSetShaderResources(weather_columns_srv_slot, 1, &columns_srv);
-        render_context_.set_pixel_shader(
-            render_context_.has_gas_regions() ? std_pixel_shader_ : std_pixel_shader_no_gas_);
+        render_context_.set_pixel_shader(pixel_shader_for(draw.mode));
         render_context_.set_primitive_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         render_context_.set_mode(draw.mode);
         const std::array<int, 2> textures = normalize_texture_handles_for_mode(draw.mode, {draw.bm_handle, -1});

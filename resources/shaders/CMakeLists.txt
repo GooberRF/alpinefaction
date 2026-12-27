@@ -35,6 +35,9 @@ add_shader(outline_standard_vs outline_standard_vs.hlsl vs_4_0)
 
 add_shader(standard_ps standard_ps.hlsl ps_4_0)
 add_shader(standard_nogas_ps standard_ps.hlsl ps_4_0 -DMAX_GAS_REGIONS=0)
+# Particles and weather, blended by their alpha: nothing for lights, lightmaps, shadows, caustics and detail textures
+add_shader(particle_ps standard_ps.hlsl ps_4_0 -DPARTICLE)
+add_shader(particle_nogas_ps standard_ps.hlsl ps_4_0 -DPARTICLE -DMAX_GAS_REGIONS=0)
 add_shader(terrain_ps standard_ps.hlsl ps_4_0 -DTERRAIN)
 add_shader(terrain_nogas_ps standard_ps.hlsl ps_4_0 -DTERRAIN -DMAX_GAS_REGIONS=0)
 add_shader(decoration_ps standard_ps.hlsl ps_4_0 -DINSTANCE_LIGHT)

@@ -114,6 +114,8 @@ namespace gr::d3d11
         // Liquid buffer at b6
         ID3D11Buffer* liquid_cbuffer = liquid_fx_renderer_;
         device_context_->PSSetConstantBuffers(6, 1, &liquid_cbuffer);
+        // For particle_vs.hlsl, whose b6 is the weather's
+        device_context_->VSSetConstantBuffers(7, 1, &liquid_cbuffer);
 
         // Directional lights buffer (b7 is the terrain buffer)
         ID3D11Buffer* dir_lights_cbuffer = dir_lights_buffer_;

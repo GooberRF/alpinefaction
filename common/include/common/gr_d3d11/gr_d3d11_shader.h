@@ -37,6 +37,8 @@ namespace gr::d3d11
     {
         standard,
         standard_no_gas,
+        particle,
+        particle_no_gas,
         ui,
         ui_sdf,
         shadow_debug,
@@ -118,6 +120,10 @@ namespace gr::d3d11
                 return "standard_ps.bin";
             case PixelShaderId::standard_no_gas:
                 return "standard_nogas_ps.bin";
+            case PixelShaderId::particle:
+                return "particle_ps.bin";
+            case PixelShaderId::particle_no_gas:
+                return "particle_nogas_ps.bin";
             case PixelShaderId::ui:
                 return "ui_ps.bin";
             case PixelShaderId::ui_sdf:

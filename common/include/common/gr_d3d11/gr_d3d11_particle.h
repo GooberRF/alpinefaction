@@ -89,6 +89,7 @@ namespace gr::d3d11
             int num_cells = 0;
         };
 
+        ID3D11PixelShader* pixel_shader_for(rf::gr::Mode mode);
         void begin_run(const State& state, bool full);
         void capture_view();
         GpuParticleInstance* setup_instance(const State& state);
@@ -117,6 +118,8 @@ namespace gr::d3d11
         std::vector<WeatherColumnBuffer> weather_columns_;
         ComPtr<ID3D11PixelShader> std_pixel_shader_;
         ComPtr<ID3D11PixelShader> std_pixel_shader_no_gas_;
+        ComPtr<ID3D11PixelShader> pixel_shader_;
+        ComPtr<ID3D11PixelShader> pixel_shader_no_gas_;
         bool instancing_ok_ = false;
         bool weather_ok_ = false;
         State state_;

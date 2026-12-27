@@ -15,6 +15,10 @@ struct VsOutput
     // Fraction of its pixels a dither-fading decoration keeps
     float inst_keep : TEXCOORD4;
 #endif
+#ifdef PARTICLE
+    // The liquid volumes that may lie between the eye and the particle, as bits
+    nointerpolation uint liquid_volumes : TEXCOORD3;
+#endif
 };
 
 cbuffer RenderModeBuffer : register(b0)
@@ -685,6 +689,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
         light_color = float3(1.0f, 1.0f, 1.0f);
     }
 
+#ifndef PARTICLE
     if (num_caustic_volumes > 0 && emissive_override < 0.5f && disable_textures < 0.5f
         && sky_room < 0.5f && liquid_surface < 0.5f && dot(input.norm, input.norm) > 0.0f) {
         float3 wp = input.world_pos_and_depth.xyz;
@@ -743,9 +748,11 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
             light_color += tint * (c * caustic_intensity * caustic_above_water * atten * facing * lit);
         }
     }
+#endif
 
     target.rgb *= light_color;
 
+#ifndef PARTICLE
     if (shadow_enabled > 0.5f) {
         // Early-out: skip all shadow work for fragments beyond the fade distance
         float cam_dist = input.world_pos_and_depth.w;
@@ -831,6 +838,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
             }
         }
     }
+#endif
 
     target.rgb = saturate(max(target.rgb, glow));
 
@@ -838,8 +846,14 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
     // For those, world position has to be reconstructed from screen position and depth.
     bool is_pretransformed = dot(input.norm, input.norm) == 0.0f;
     bool can_reconstruct = is_pretransformed && input.world_pos_and_depth.w > 0.0f;
+    bool through_liquid = liq_mode > 0.5f;
+#ifdef PARTICLE
+    // Without any liquid on the way the block below comes to the same as the plain fog after it, and up close there are
+    // many layers of particles to pay it for
+    through_liquid = through_liquid && (input.liquid_volumes != 0u || liq_eye_under > 0.5f);
+#endif
 
-    [branch] if (liq_mode > 0.5f && (!is_pretransformed || can_reconstruct)) {
+    [branch] if (through_liquid && (!is_pretransformed || can_reconstruct)) {
         float3 liq_pixel_pos = can_reconstruct
             ? reconstruct_world_pos(input.pos.xy, input.world_pos_and_depth.w, liq_eye_pos,
                                     liq_cam_right, liq_cam_up, liq_cam_forward,
@@ -889,6 +903,11 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
             float under_len_geo = 0.0f;
             int vol_count = min((int)liq_num_volumes, MAX_LIQUID_VOLUMES);
             for (int vi = 0; vi < vol_count; ++vi) {
+#ifdef PARTICLE
+                [branch] if (((input.liquid_volumes >> (uint)vi) & 1u) == 0u) {
+                    continue;
+                }
+#endif
                 float3 t0 = (liq_volumes[vi].bbox_min - liq_eye_pos) * inv_dir;
                 float3 t1 = (liq_volumes[vi].bbox_max - liq_eye_pos) * inv_dir;
                 float3 tmin_v = min(t0, t1);
@@ -1104,6 +1123,7 @@ float4 main(VsOutput input) : SV_TARGET
 
     float2 scaled_uv0 = (input.uv0 + tex0_uv_offset) * tex0_uv_scale;
     float4 tex0_color = disable_textures > 0.5f ? float4(1.0, 1.0, 1.0, 1.0) : tex0.Sample(samp0, scaled_uv0);
+#ifndef PARTICLE
     float2 scaled_uv0_dx = ddx(scaled_uv0);
     float2 scaled_uv0_dy = ddy(scaled_uv0);
     [branch] if (detail_texels > 0.0f && disable_textures < 0.5f && sky_room < 0.5f) {
@@ -1113,6 +1133,7 @@ float4 main(VsOutput input) : SV_TARGET
         tex0_color.rgb = apply_detail(tex0_color.rgb, scaled_uv0 * tex0_size, scaled_uv0_dx * tex0_size,
                                       scaled_uv0_dy * tex0_size);
     }
+#endif
     float4 target = input.color * tex0_color * current_color;
 
     if (ghost_alpha_ratio > 0.0f) {
@@ -1139,11 +1160,19 @@ float4 main(VsOutput input) : SV_TARGET
     } else {
         clip(min(target.a - alpha_test, tex0_color.a - tex0_alpha_test));
     }
+#elif defined(PARTICLE)
+    // Blended by its alpha, anything below half a step of the scene's format changes nothing. Up close most of the
+    // screen can be under many layers of such texels.
+    clip(min(target.a - max(alpha_test, 0.5f / 255.0f), tex0_color.a - tex0_alpha_test));
 #else
     clip(min(target.a - alpha_test, tex0_color.a - tex0_alpha_test));
 #endif
 
     float3 light_color;
+#ifdef PARTICLE
+    // No world position to light, and no lightmap: the neutral texel doubled to 1
+    light_color = 1.0f;
+#else
 #ifdef INSTANCE_LIGHT
     // Per instance, what the mesh path uploads per mesh as ambient_light and sun_scale
     light_color = input.inst_light.rgb + sun_color * input.inst_light.a * saturate(dot(input.norm, -sun_travel_dir));
@@ -1174,6 +1203,7 @@ float4 main(VsOutput input) : SV_TARGET
             light_color = add_scene_lights(light_color, input.world_pos_and_depth.xyz, input.norm, mesh_ambient);
         }
     }
+#endif
     float3 glow = float3(0.0f, 0.0f, 0.0f);
     if (disable_textures < 0.5f) {
         glow = tex0_color.rgb * current_color.rgb * tex0_self_illumination;
