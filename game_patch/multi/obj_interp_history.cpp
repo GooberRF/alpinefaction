@@ -227,24 +227,16 @@ FunHook<void __fastcall(rf::ObjInterp*, int, rf::Entity*, rf::Vector3*, rf::Vect
             const uint16_t interp_time_before = self->interp_time;
             obj_interp_set_next_pos_orient_hook.call_target(self, edx, ep, pos, phb, eye_phb, vel, move, tick,
                                                             always_0);
-            // Mirror only keyframes the ring took: the vehicle hook inside this one rejects bad rows
-            if (self->num == num_before && (self->num == 0 || self->newest_frame_time() != tick))
+            if (!obj_interp_history_record(ep, self, num_before, *pos, *phb, *eye_phb, *vel, *move, tick))
                 return;
-            auto& history = g_history[ep->handle];
-            // An emptied ring (Clear(): teleport, save load, vehicle hand-off) starts a new timeline, which the
-            // deeper history must not bridge
-            if (num_before == 0)
-                history.reset();
             // The inner vehicle hook can also force a re-anchor, invisible in the flags sampled above
             const bool anchored =
                 (anchoring && (self->flags & rf::OIF_REANCHOR) == 0) || self->interp_time != interp_time_before;
             if (anchored) {
                 // The engine anchored 2.2 x interval behind this keyframe; start at frame_advance's target
                 self->interp_time = static_cast<uint16_t>(tick - static_cast<int>(obj_interp_target_delay_ms(self)));
-                history.clock_frac = 0.0f;
+                g_history[ep->handle].clock_frac = 0.0f;
             }
-            history.push({*pos, *phb, *eye_phb, *vel, tick, *move, history.crouch});
-            sweep_dead_entities();
         },
     };
 
@@ -449,6 +441,23 @@ uint16_t obj_interp_oldest_tick(const rf::Entity* ep)
             oldest = history_oldest;
     }
     return oldest;
+}
+
+bool obj_interp_history_record(const rf::Entity* ep, const rf::ObjInterp* interp, uint32_t num_before,
+                               const rf::Vector3& pos, const rf::Vector3& phb, const rf::Vector3& eye_phb,
+                               const rf::Vector3& vel, const rf::Vector3& move, uint16_t tick)
+{
+    // Mirror only keyframes the ring took: the vehicle hook inside set_next_pos_orient rejects bad rows
+    if (interp->num == num_before && (interp->num == 0 || interp->newest_frame_time() != tick))
+        return false;
+    auto& history = g_history[ep->handle];
+    // An emptied ring (Clear(): teleport, save load, vehicle hand-off) starts a new timeline, which the
+    // deeper history must not bridge
+    if (num_before == 0)
+        history.reset();
+    history.push({pos, phb, eye_phb, vel, tick, move, history.crouch});
+    sweep_dead_entities();
+    return true;
 }
 
 void obj_interp_history_init()
