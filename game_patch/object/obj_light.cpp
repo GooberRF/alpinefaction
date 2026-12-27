@@ -80,10 +80,10 @@ void obj_mesh_lighting_update_one(rf::Object* objp)
 
 void obj_mesh_lighting_maybe_update(rf::Object* objp)
 {
-    if (!objp->mesh_lighting_data) {
-        obj_mesh_lighting_alloc_one(objp);
-        obj_mesh_lighting_update_one(objp);
-    }
+    // Any existing data was sized for the object's previous mesh
+    obj_mesh_lighting_free_one(objp);
+    obj_mesh_lighting_alloc_one(objp);
+    obj_mesh_lighting_update_one(objp);
 }
 
 void recalc_mesh_static_lighting()

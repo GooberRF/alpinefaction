@@ -611,6 +611,38 @@ static void anchor_move_particle_emitter(rf::ParticleEmitter* emitter, const rf:
     emitter->pos = pos;
 }
 
+// Placed as in level light init (0x0045F740): a spotlight points along orient.fvec, and tube endpoints sit
+// half the tube width either side of the light along orient.rvec. Older levels move only the first point.
+static void anchor_move_light(int uid, const rf::Vector3& pos, const rf::Matrix3* orient)
+{
+    const rf::gr::LevelLight* level_light = rf::gr::level_light_lookup_from_uid(uid);
+    // light_get_from_handle is pure arithmetic, so a bad handle must be rejected here
+    if (!level_light || level_light->gr_light_handle < 0) {
+        return;
+    }
+    rf::gr::Light* light = rf::gr::light_get_from_handle(level_light->gr_light_handle);
+    if (!rfl_version_minimum(307)) {
+        light->vec = pos;
+        return;
+    }
+    if (light->type == rf::gr::LT_TUBE) {
+        if (orient) {
+            const rf::Vector3 half_width = orient->rvec * (level_light->tube_light_width * 0.5f);
+            light->vec = pos + half_width;
+            light->vec2 = pos - half_width;
+        }
+        else {
+            light->vec2 += pos - light->vec;
+            light->vec = pos;
+        }
+        return;
+    }
+    light->vec = pos;
+    if (orient && light->type == rf::gr::LT_SPOT) {
+        light->spotlight_dir = orient->fvec;
+    }
+}
+
 CodeInjection mover_process_post_patch{
     0x0046A98C,
     [](auto& regs) {
@@ -631,10 +663,7 @@ CodeInjection mover_process_post_patch{
                     }
 
                     // check for a light
-                    if (auto* light = static_cast<rf::gr::Light*>(
-                            rf::gr::light_get_from_handle(rf::gr::level_get_light_handle_from_uid(linked_uid)))) {
-                        light->vec = anchor_pos;
-                    }
+                    anchor_move_light(linked_uid, anchor_pos, nullptr);
 
                     // check for a particle emitter
                     if (auto* emitter =
@@ -686,10 +715,7 @@ CodeInjection mover_process_post_patch{
                     }
 
                     // check for a light
-                    if (auto* light = static_cast<rf::gr::Light*>(
-                            rf::gr::light_get_from_handle(rf::gr::level_get_light_handle_from_uid(linked_uid)))) {
-                        light->vec = anchor_pos;
-                    }
+                    anchor_move_light(linked_uid, anchor_pos, &event->orient);
 
                     // check for a particle emitter
                     if (auto* emitter =
