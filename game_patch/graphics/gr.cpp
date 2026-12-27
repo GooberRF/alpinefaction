@@ -112,6 +112,8 @@ CodeInjection gr_init_stretched_window_injection{
             SetWindowLongA(rf::main_wnd, GWL_EXSTYLE, 0);
             SetWindowPos(rf::main_wnd, HWND_NOTOPMOST, rect.left, rect.top, rect.right - rect.left,
                 rect.bottom - rect.top, SWP_SHOWWINDOW);
+            // We do not want our window to be activated, but be minimized.
+            SetForegroundWindow(rf::main_wnd);
             regs.eip = 0x0050C551;
         }
     },
