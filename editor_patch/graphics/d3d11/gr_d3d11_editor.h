@@ -109,6 +109,8 @@ namespace gr::d3d11
         void texture_save_cache();
         void texture_flush_cache(bool force);
         void texture_mark_dirty(int bm_handle);
+        // Before a change to what a bitmap's draws show: the next draw looks its texture up again
+        void texture_forget_current();
         // Before the bitmap's entry is freed: the texture cache is keyed by bitmap slot, which the next bitmap reuses
         void texture_free(int bm_handle);
         void texture_add_ref(int bm_handle);

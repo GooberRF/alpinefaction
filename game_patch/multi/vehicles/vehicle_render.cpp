@@ -28,6 +28,7 @@
 #include "../gametype.h"
 #include "../demo/demo.h"
 #include "../../rf/file/file.h"
+#include "../../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../../hud/multi_spectate.h"
 #include "../../misc/alpine_settings.h"
 #include "../../misc/level.h"
@@ -350,6 +351,16 @@ namespace
             params->alt_tex = set->handles.data();
             debris_render_team_tex_hook.call_target(vmesh, submesh, pos, orient, params);
             params->alt_tex = caller_alt_tex;
+        },
+    };
+
+    // The stock draw of the jeep's gun, which passes no ambient color.
+    CodeInjection jeep_gun_ambient_injection{
+        0x004222BF,
+        [](auto& regs) {
+            rf::Entity* jeep = regs.esi;
+            auto* params = *static_cast<rf::MeshRenderParams**>(regs.esp);
+            gr::d3d11::apply_entity_static_mesh_ambient(*jeep, *params);
         },
     };
 
@@ -955,6 +966,7 @@ void vehicle_render_jeep_tires(rf::Entity* ep)
 
     rf::MeshRenderParams params{};
     params.init_defaults();
+    gr::d3d11::apply_entity_static_mesh_ambient(*ep, params);
     for (int i = 0; i < n; ++i) {
         const VehicleSpinnerPlacement& w = placements[i];
         const rf::Vector3 lift{0.0f, lifted ? state->suspension[i] : 0.0f, 0.0f};
@@ -1113,4 +1125,5 @@ void vehicle_render_install()
     entity_render_hook.install();
     vmesh_render_static_team_tex_patch.install();
     debris_render_team_tex_hook.install();
+    jeep_gun_ambient_injection.install();
 }

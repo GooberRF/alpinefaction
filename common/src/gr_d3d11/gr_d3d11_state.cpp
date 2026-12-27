@@ -26,7 +26,25 @@ namespace gr::d3d11
         return rasterizer_state;
     }
 
-    ComPtr<ID3D11SamplerState> StateManager::create_sampler_state(rf::gr::TextureSource ts, bool picmip_active)
+    // A draw that clamps the texture itself keeps doing so
+    static D3D11_TEXTURE_ADDRESS_MODE wrapped_address_mode(D3D11_TEXTURE_ADDRESS_MODE mode, AtxSpec::Render::Wrap wrap)
+    {
+        if (mode != D3D11_TEXTURE_ADDRESS_WRAP) {
+            return mode;
+        }
+        switch (wrap) {
+            case AtxSpec::Render::Wrap::Clamp:
+                return D3D11_TEXTURE_ADDRESS_CLAMP;
+            case AtxSpec::Render::Wrap::Mirror:
+                return D3D11_TEXTURE_ADDRESS_MIRROR;
+            case AtxSpec::Render::Wrap::Repeat:
+                break;
+        }
+        return mode;
+    }
+
+    ComPtr<ID3D11SamplerState> StateManager::create_sampler_state(rf::gr::TextureSource ts, bool picmip_active,
+                                                                  const AtxSpec::Render& render)
     {
         CD3D11_SAMPLER_DESC desc{CD3D11_DEFAULT()};
         switch (ts) {
@@ -59,6 +77,9 @@ namespace gr::d3d11
             default:
                 break;
         }
+
+        desc.AddressU = wrapped_address_mode(desc.AddressU, render.wrap_u);
+        desc.AddressV = wrapped_address_mode(desc.AddressV, render.wrap_v);
 
         desc.MipLODBias = 0.0f;
         desc.MinLOD = 0.0f;
@@ -93,6 +114,11 @@ namespace gr::d3d11
         // Anisotropic filter + MaxLOD=0
         if (divisor > 1 && !picmip_active && desc.Filter == D3D11_FILTER_ANISOTROPIC) {
             desc.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+            desc.MaxAnisotropy = 1;
+        }
+
+        if (render.nearest && desc.Filter != D3D11_FILTER_MIN_MAG_MIP_POINT) {
+            desc.Filter = D3D11_FILTER_MIN_LINEAR_MAG_POINT_MIP_LINEAR;
             desc.MaxAnisotropy = 1;
         }
 

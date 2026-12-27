@@ -73,14 +73,11 @@ namespace
         if (rf::bm::get_type(bm) == rf::bm::TYPE_USER) {
             return std::nullopt;
         }
-        const int slot = rf::bm::handle_to_index(bm);
-        if (!rf::bm::bitmaps || slot < 0 || slot >= rf::bm::num_cache_slots) {
+        const rf::bm::BitmapEntry* found = bm_find_entry(bm);
+        if (!found) {
             return std::nullopt;
         }
-        const rf::bm::BitmapEntry& entry = rf::bm::bitmaps[slot];
-        if (entry.handle != bm) {
-            return std::nullopt;
-        }
+        const rf::bm::BitmapEntry& entry = *found;
 
         DetailTexture detail{};
         const bool is_atx = entry.bm_type == rf::bm::TYPE_ATX;

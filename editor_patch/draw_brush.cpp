@@ -10,6 +10,7 @@
 #include <vector>
 #include <xlog/xlog.h>
 #include "bindings.h"
+#include "brush_primitives.h"
 #include "dialog_tooltips.h"
 #include "draw_brush.h"
 #include "editor_settings.h"
@@ -87,6 +88,17 @@ struct Notice
     std::string text;
     std::string covered;
     DWORD shown_at = 0;
+};
+
+// A shape the tool draws: the brush's orient for a box `size` large, with the box's size along the brush's own axes,
+// and the shape built that large with the panel's other settings.
+struct DrawShape
+{
+    BrushPanelShape shape;
+    Matrix3 (*frame)(const Box& box, const Vector3& size, Vector3& local_size);
+    GSolid* (*build)(const BrushModePanel& panel, const Vector3& local_size, std::string& error);
+    // Low at the first corner, high at the second: the preview shows the slope.
+    bool slope;
 };
 
 } // namespace
@@ -396,22 +408,44 @@ static void show_size_status(const CDedLevel& level)
                 std::format(" {:.{}f} m", rectangle_size(box, depth_axis(box.axis)), decimals));
 }
 
-// ─── The Brush panel's Draw button ──────────────────────────────────────────
+// ─── Shapes ─────────────────────────────────────────────────────────────────
+
+static GSolid* build_box(const BrushModePanel& panel, const Vector3& size, std::string& error);
+static GSolid* build_wedge(const BrushModePanel& panel, const Vector3& size, std::string& error);
+static GSolid* build_round(const BrushModePanel& panel, const Vector3& size, std::string& error);
+static GSolid* build_primitive(const BrushModePanel& panel, const Vector3& size, std::string& error);
+static Matrix3 world_frame(const Box& box, const Vector3& size, Vector3& local_size);
+static Matrix3 wedge_frame(const Box& box, const Vector3& size, Vector3& local_size);
+static Matrix3 stairs_frame(const Box& box, const Vector3& size, Vector3& local_size);
+static Matrix3 axis_frame(const Box& box, const Vector3& size, Vector3& local_size);
+static Matrix3 doorway_frame(const Box& box, const Vector3& size, Vector3& local_size);
 
 // Mesh needs a file; Face is flat, with no box to fill.
+static constexpr DrawShape draw_shapes[] = {
+    {BrushPanelShape::box, world_frame, build_box, false},
+    {BrushPanelShape::wedge, wedge_frame, build_wedge, true},
+    {BrushPanelShape::cylinder, axis_frame, build_round, false},
+    {BrushPanelShape::cone, axis_frame, build_round, false},
+    {BrushPanelShape::sphere, axis_frame, build_round, false},
+    {BrushPanelShape::stairs, stairs_frame, build_primitive, true},
+    {BrushPanelShape::arch, doorway_frame, build_primitive, false},
+    {BrushPanelShape::pyramid, axis_frame, build_primitive, false},
+};
+
+static const DrawShape* draw_shape(BrushPanelShape shape)
+{
+    for (const DrawShape& d : draw_shapes) {
+        if (d.shape == shape) return &d;
+    }
+    return nullptr;
+}
+
 static bool shape_supported(BrushPanelShape shape)
 {
-    switch (shape) {
-        case BrushPanelShape::box:
-        case BrushPanelShape::cone:
-        case BrushPanelShape::cylinder:
-        case BrushPanelShape::sphere:
-        case BrushPanelShape::wedge:
-            return true;
-        default:
-            return false;
-    }
+    return draw_shape(shape) != nullptr;
 }
+
+// ─── The Brush panel's Draw button ──────────────────────────────────────────
 
 static HWND panel_window(BrushModePanel* panel)
 {
@@ -506,55 +540,83 @@ static bool fit_solid(GSolid& solid, const Vector3& size)
     return true;
 }
 
-// The panel's shape filling `size` along a brush's own axes (Y its axis, X its width, Z its depth), with the shape's
-// settings but its sizes, by the builder its cookie cutter rebuild calls. A Wedge's X is its run (wedge_orient).
-static GSolid* build_shape(const BrushModePanel& panel, const Vector3& size, std::string& error)
+// The stock shapes are built with their settings but their sizes, by the builder their cookie cutter rebuild calls,
+// then fitted to `size`.
+static GSolid* fitted(GSolid* solid, const Vector3& size, std::string& error)
 {
-    Vector3 fit = size;
-    // The settings each rebuild reads, by spinner: Cylinder and Cone (0x0043EE60, 0x0043EDE0) sides from 3 and splits
-    // from 2; Sphere (0x0043F030) sides from 2 and rings from 1. The Wedge's builder reads no splits.
-    int a = 0, b = 0;
-    GSolid* solid = nullptr;
-    const float round_radius = std::max(size.x, size.z) * 0.5f;
-    switch (panel.shape) {
-        case BrushPanelShape::wedge:
-            fit = {size.x, size.z, size.y};
-            solid = GSolid::create_wedge(fit.y, fit.x, fit.z, 0, 0, 0);
-            break;
-        case BrushPanelShape::cylinder:
-            if (shape_setting(panel.cylinder_dialog, 3, a) && shape_setting(panel.cylinder_dialog, 2, b)) {
-                solid = GSolid::create_cylinder(a, round_radius, size.y, b);
-            }
-            break;
-        case BrushPanelShape::cone:
-            if (shape_setting(panel.cone_dialog, 3, a) && shape_setting(panel.cone_dialog, 2, b)) {
-                solid = GSolid::create_cone(a, round_radius, size.y, b);
-            }
-            break;
-        case BrushPanelShape::sphere:
-            if (shape_setting(panel.sphere_dialog, 2, a) && shape_setting(panel.sphere_dialog, 1, b)) {
-                solid = GSolid::create_sphere(a, std::max(round_radius, size.y * 0.5f), b);
-            }
-            break;
-        default:
-            error = "Draw brush: not for this shape";
-            return nullptr;
+    if (solid && fit_solid(*solid, size)) return solid;
+    if (solid) {
+        GSolid::destroy(solid);
     }
+    error = "Draw brush: the shape was not made";
+    return nullptr;
+}
+
+// World-aligned, so its splits are the world axes' as Create Brush's cookie cutter has them (0x0043ED30)
+static GSolid* build_box(const BrushModePanel& panel, const Vector3& size, std::string& error)
+{
+    int x_splits = 0, y_splits = 0, z_splits = 0;
+    if (!shape_setting(panel.box_dialog, 4, x_splits) || !shape_setting(panel.box_dialog, 3, y_splits) ||
+        !shape_setting(panel.box_dialog, 5, z_splits)) {
+        error = "Draw brush: no Box settings";
+        return nullptr;
+    }
+    GSolid* solid = GSolid::create_box(size.x, size.y, size.z, x_splits, y_splits, z_splits);
     if (!solid) {
         error = "Draw brush: the shape was not made";
-        return nullptr;
-    }
-    if (!fit_solid(*solid, fit)) {
-        GSolid::destroy(solid);
-        error = "Draw brush: the shape was not made";
-        return nullptr;
     }
     return solid;
 }
 
-// A drawn Wedge's ramp runs along the rectangle's longer side (its width on a tie), from the first corner, low, to the
-// second, high. Its other rectangle axis is `side`.
-static int wedge_run(const Box& box, int& side)
+// Its builder reads no splits.
+static GSolid* build_wedge(const BrushModePanel&, const Vector3& size, std::string& error)
+{
+    return fitted(GSolid::create_wedge(size.y, size.x, size.z, 0, 0, 0), size, error);
+}
+
+// The settings each rebuild reads, by spinner: Cylinder and Cone (0x0043EE60, 0x0043EDE0) sides from 3 and splits from
+// 2; Sphere (0x0043F030) sides from 2 and rings from 1.
+static GSolid* build_round(const BrushModePanel& panel, const Vector3& size, std::string& error)
+{
+    int a = 0, b = 0;
+    GSolid* solid = nullptr;
+    const float round_radius = std::max(size.x, size.z) * 0.5f;
+    if (panel.shape == BrushPanelShape::cylinder) {
+        if (shape_setting(panel.cylinder_dialog, 3, a) && shape_setting(panel.cylinder_dialog, 2, b)) {
+            solid = GSolid::create_cylinder(a, round_radius, size.y, b);
+        }
+    }
+    else if (panel.shape == BrushPanelShape::cone) {
+        if (shape_setting(panel.cone_dialog, 3, a) && shape_setting(panel.cone_dialog, 2, b)) {
+            solid = GSolid::create_cone(a, round_radius, size.y, b);
+        }
+    }
+    else if (shape_setting(panel.sphere_dialog, 2, a) && shape_setting(panel.sphere_dialog, 1, b)) {
+        solid = GSolid::create_sphere(a, std::max(round_radius, size.y * 0.5f), b);
+    }
+    return fitted(solid, size, error);
+}
+
+// Alpine's shapes are built at the size, so their steps, vault and top keep their proportions to it.
+static GSolid* build_primitive(const BrushModePanel& panel, const Vector3& size, std::string& error)
+{
+    GSolid* solid = brush_primitive_build(panel.shape, size);
+    if (!solid) {
+        error = "Draw brush: the shape was not made";
+    }
+    return solid;
+}
+
+// A Box lines up with the world.
+static Matrix3 world_frame(const Box&, const Vector3& size, Vector3& local_size)
+{
+    local_size = size;
+    return identity_orient;
+}
+
+// A drawn Wedge or Stairs runs along the rectangle's longer side (its width on a tie), from the first corner, low, to
+// the second, high. Its other rectangle axis is `side`.
+static int slope_run(const Box& box, int& side)
 {
     const int across = width_axis(box.axis), deep = depth_axis(box.axis);
     const bool deep_run = rectangle_size(box, deep) > rectangle_size(box, across);
@@ -566,13 +628,50 @@ static int wedge_run(const Box& box, int& side)
 // args 1, 0, 2 the X, Y and Z sizes: lying on a side, its full height at X = 0. Its Z goes up and its X from the second
 // corner toward the first along the run, so its high face is at the second; its Y, along the other side, keeps the
 // frame a rotation whichever way the ramp runs.
-static Matrix3 wedge_orient(const Box& box)
+static Matrix3 wedge_frame(const Box& box, const Vector3& size, Vector3& local_size)
 {
     int side = 0;
-    const int run = wedge_run(box, side);
+    const int run = slope_run(box, side);
+    local_size = {component(size, run), component(size, side), component(size, box.axis)};
     const Vector3 up_dir = unit_axis(box.axis, box.sign);
     const Vector3 run_dir = unit_axis(run, component(box.a, run) >= component(box.b, run) ? 1.0f : -1.0f);
     return {run_dir, cross(up_dir, run_dir), up_dir};
+}
+
+// The Stairs climb along their Z, from the first corner toward the second, their Y up.
+static Matrix3 stairs_frame(const Box& box, const Vector3& size, Vector3& local_size)
+{
+    int side = 0;
+    const int run = slope_run(box, side);
+    local_size = {component(size, side), component(size, box.axis), component(size, run)};
+    const Vector3 up_dir = unit_axis(box.axis, box.sign);
+    const Vector3 run_dir = unit_axis(run, component(box.b, run) >= component(box.a, run) ? 1.0f : -1.0f);
+    return {cross(up_dir, run_dir), up_dir, run_dir};
+}
+
+// A shape's axis (its Y) turns to the box's: the height pulled out, or toward the 2D view.
+static Matrix3 axis_frame(const Box& box, const Vector3& size, Vector3& local_size)
+{
+    const int up = box.axis, across = width_axis(up), deep = depth_axis(up);
+    local_size = {component(size, across), component(size, up), component(size, deep)};
+    const Vector3 up_dir = unit_axis(up, box.sign);
+    const Vector3 across_dir = unit_axis(across, 1.0f);
+    return {across_dir, up_dir, cross(across_dir, up_dir)};
+}
+
+// An Arch is a doorway: its vault always up, its opening (its Z) through a wall it is drawn on (along the box's axis),
+// or on a floor or ceiling across the rectangle's shorter side (its depth on a tie).
+static Matrix3 doorway_frame(const Box& box, const Vector3& size, Vector3& local_size)
+{
+    int through = box.axis;
+    if (through == 1) {
+        through = rectangle_size(box, 0) < rectangle_size(box, 2) ? 0 : 2;
+    }
+    const int across = through == 0 ? 2 : 0;
+    local_size = {component(size, across), size.y, component(size, through)};
+    const Vector3 up_dir = unit_axis(1, 1.0f);
+    const Vector3 through_dir = unit_axis(through, 1.0f);
+    return {cross(up_dir, through_dir), up_dir, through_dir};
 }
 
 // ─── Lifecycle ──────────────────────────────────────────────────────────────
@@ -591,8 +690,7 @@ static void end_box()
 }
 
 // As Create Brush makes its brush (0x0043E890), from the panel's shape filling the box rather than the cookie cutter,
-// and selected alone. A Box lines up with the world; another shape turns its axis to the box's (the height pulled
-// out, or toward the 2D view). One undo step. False with `error` set when nothing was made.
+// and selected alone (with the Stairs' collision ramp). One undo step. False with `error` set when nothing was made.
 static bool create_brush(CDedLevel& level, const Box& box, std::string& error)
 {
     Vector3 lo, hi;
@@ -616,37 +714,15 @@ static bool create_brush(CDedLevel& level, const Box& box, std::string& error)
         error = "Draw brush: no Brush panel";
         return false;
     }
-    const int up = box.axis, across = width_axis(up), deep = depth_axis(up);
-    Matrix3 orient = identity_orient;
-    GSolid* solid = nullptr;
-    if (panel->shape == BrushPanelShape::box) {
-        // World-aligned, so its splits are the world axes' as Create Brush's cookie cutter has them (0x0043ED30)
-        int x_splits = 0, y_splits = 0, z_splits = 0;
-        if (!shape_setting(panel->box_dialog, 4, x_splits) || !shape_setting(panel->box_dialog, 3, y_splits) ||
-            !shape_setting(panel->box_dialog, 5, z_splits)) {
-            error = "Draw brush: no Box settings";
-            return false;
-        }
-        solid = GSolid::create_box(size.x, size.y, size.z, x_splits, y_splits, z_splits);
-        if (!solid) {
-            error = "Draw brush: the shape was not made";
-            return false;
-        }
+    const DrawShape* shape = draw_shape(panel->shape);
+    if (!shape) {
+        error = "Draw brush: not for this shape";
+        return false;
     }
-    else if (panel->shape == BrushPanelShape::wedge) {
-        int side = 0;
-        const int run = wedge_run(box, side);
-        orient = wedge_orient(box);
-        solid = build_shape(*panel, {component(size, run), component(size, up), component(size, side)}, error);
-        if (!solid) return false;
-    }
-    else {
-        const Vector3 up_dir = unit_axis(up, box.sign);
-        const Vector3 across_dir = unit_axis(across, 1.0f);
-        orient = {across_dir, up_dir, cross(across_dir, up_dir)};
-        solid = build_shape(*panel, {component(size, across), component(size, up), component(size, deep)}, error);
-        if (!solid) return false;
-    }
+    Vector3 local_size;
+    const Matrix3 orient = shape->frame(box, size, local_size);
+    GSolid* solid = shape->build(*panel, local_size, error);
+    if (!solid) return false;
     int type = panel->type_combo.GetCurSel();
     if (type != BRUSH_TYPE_AIR && type != BRUSH_TYPE_SOLID) {
         panel->type_combo.SetCurSel(BRUSH_TYPE_UNDEFINED);
@@ -668,6 +744,9 @@ static bool create_brush(CDedLevel& level, const Box& box, std::string& error)
     {
         BooleanFaceTexturesKept textures_kept;
         level.insert_brush(brush, true);
+        if (panel->shape == BrushPanelShape::stairs) {
+            brush_primitive_add_ramp(level, *brush, local_size);
+        }
         if (type == BRUSH_TYPE_SOLID) {
             level.csg_solid_brush(brush);
             solid->flip_normals();
@@ -1072,11 +1151,32 @@ void draw_brush_render_view()
     editor_gr_flush();
     set_draw_color(preview_r, preview_g, preview_b, 255);
     draw_box_edges(lo, hi);
-    // A Wedge's slope, from the first corner's base to the second's top, once the box has its height
     const BrushModePanel* panel = brush_mode_panel();
-    if (panel && panel->shape == BrushPanelShape::wedge && !box.centered) {
+    const DrawShape* shape = panel && !box.centered ? draw_shape(panel->shape) : nullptr;
+    // Alpine's shapes as they will be made, from the box's own height (not the drawn slab's), once it has one
+    BrushPrimitiveMesh mesh;
+    if (shape && brush_primitive_shape(shape->shape) && !too_small(g_tool.box.height)) {
+        Vector3 made_lo, made_hi;
+        bounds(g_tool.box, made_lo, made_hi);
+        Vector3 local_size;
+        const Matrix3 orient = shape->frame(g_tool.box, made_hi - made_lo, local_size);
+        if (brush_primitive_mesh(shape->shape, local_size, mesh)) {
+            const Vector3 center = (made_lo + made_hi) * 0.5f;
+            for (const std::vector<int>& face : mesh.faces) {
+                for (size_t i = 0; i < face.size(); i++) {
+                    const int a = face[i], b = face[(i + 1) % face.size()];
+                    // Each edge once: its other face has it the other way
+                    if (a < b) {
+                        draw_line(orient * mesh.positions[a] + center, orient * mesh.positions[b] + center);
+                    }
+                }
+            }
+        }
+    }
+    // A Wedge's slope, from the first corner's base to the second's top, once the box has its height
+    if (shape && shape->slope && mesh.faces.empty()) {
         int side = 0;
-        const int run = wedge_run(box, side);
+        const int run = slope_run(box, side);
         for (const float side_at : {component(lo, side), component(hi, side)}) {
             Vector3 low = box.a, high = box.b;
             component(low, box.axis) = box.level;

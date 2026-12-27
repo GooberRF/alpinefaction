@@ -79,7 +79,7 @@ namespace
 }
 
 rf::bm::Type read_stb_header(const char* filename, int* width_out, int* height_out,
-    rf::bm::Format* format_out, int* num_levels_out)
+    rf::bm::Format* format_out, int* num_levels_out, int* num_levels_external_mips_out)
 {
     // Probe for any PNG/JPG/JPEG sibling of the requested name. Returning TYPE_NONE here is
     // not an error — it just means no sibling exists, and the caller falls through to stock.
@@ -107,7 +107,8 @@ rf::bm::Type read_stb_header(const char* filename, int* width_out, int* height_o
     *width_out = w;
     *height_out = h;
     *format_out = format_for_channels(channels);
-    *num_levels_out = 1; // No mip chain in PNG/JPEG; engine handles auto-mip if enabled.
+    *num_levels_out = 1; // No mip chain in PNG/JPEG
+    *num_levels_external_mips_out = bm_stb_external_levels();
     return rf::bm::TYPE_STB;
 }
 

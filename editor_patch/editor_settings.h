@@ -51,6 +51,7 @@ struct EditorSettings
     bool show_back_faces = false;
     bool fullbright_meshes = false;
     bool show_decals = true;
+    bool animate_textures = true;
     // A display mode beside the stock ones (view_display_mode), which picking one of them clears
     bool show_wireframe = false;
     bool wireframe_overlay = false;

@@ -1066,6 +1066,12 @@ namespace gr::d3d11
         render_context_->invalidate_texture_cache();
     }
 
+    void EditorRenderer::texture_forget_current()
+    {
+        flush_batches();
+        render_context_->invalidate_texture_cache();
+    }
+
     void EditorRenderer::texture_free(int bm_handle)
     {
         // A queued draw may still sample it

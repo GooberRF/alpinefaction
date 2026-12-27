@@ -14,10 +14,12 @@
 #include <xlog/xlog.h>
 #include <common/bitmap/formats.h>
 #include <common/atx/parse.h>
+#include <common/atx/playback.h>
 #include <common/utils/string-utils.h>
 
 #include "atx.h"
 #include "bmpman.h"
+#include "../main/main.h"
 #include "../rf/bmpman.h"
 #include "../rf/file/file.h"
 #include "../rf/gameseq.h"
@@ -28,45 +30,52 @@ static_assert(ATX_MAX_FILENAME_LEN + 1 == sizeof(rf::bm::BitmapEntry::name));
 
 namespace
 {
-    // Alias to the shared schema enum so editor and game can't drift on values.
-    using AtxAnimationMode = AtxSpec::AnimationMode;
+    // The stock release frees a bitmap whatever else still uses it, so only a child this file loaded is released
+    void unload_child(int bm_handle, bool locked, bool owned)
+    {
+        if (!bm_find_entry(bm_handle)) {
+            return;
+        }
+        if (locked) {
+            rf::bm::unlock(bm_handle);
+        }
+        if (owned) {
+            rf::bm::release(bm_handle);
+        }
+    }
 
     struct AtxFrame
     {
         std::string filename;
         int bm_handle = -1;
+        bool owned = false;   // see unload_child
+        int same_as = -1;     // an earlier frame with the same image, whose pixels this one shows
         int frame_time_ms = -1; // -1 means inherit base_frame_time_ms
         uint8_t* locked_pixels = nullptr;
         uint8_t* locked_palette = nullptr;
         // Owned per-frame buffer used when the ATX applies format coercion or alpha-masking.
         // When non-null, locked_pixels points into this buffer and bm_handle has already been
-        // released. When null, locked_pixels points into the source child's locked pages.
+        // unloaded. When null, locked_pixels points into the source child's locked pages.
         std::unique_ptr<uint8_t[]> owned_buffer;
         // Per-frame material override (e.g. frame is metal even though the ATX is wood).
         // Falls back to the controller's header_material if unset.
         std::optional<uint8_t> material_override;
     };
 
-    struct AtxController
+    struct AtxController : AtxPlayback
     {
         std::string handle_str; // lowercase basename (filename without extension or path)
 
         std::vector<AtxFrame> frames;
-        AtxAnimationMode animation_mode = AtxAnimationMode::Loop;
         int base_frame_time_ms = 100;
-        bool initially_on = true;
 
         // Cached metadata (matches frame[0])
         int width = 0;
         int height = 0;
         rf::bm::Format format = rf::bm::FORMAT_NONE;
         int num_levels = 1;
-
-        // Runtime state
-        int current_frame = 0;
-        int direction = 1; // ping-pong only: +1 or -1
-        bool playing = true;
-        float time_in_frame_s = 0.0f;
+        // A child is a PNG/JPG, which has no mip chain of its own
+        bool has_stb_frame = false;
 
         // FORMAT_RENDER_TARGET bitmap displayed instead of the current frame, or -1.
         int live_feed_bm = -1;
@@ -85,6 +94,7 @@ namespace
         bool has_material_override = false;
 
         std::optional<AtxSpec::Detail> detail;
+        std::optional<AtxSpec::Render> render;
 
         AtxController() = default;
         AtxController(const AtxController&) = delete;
@@ -93,20 +103,8 @@ namespace
         // Release every child handle this controller owns.
         ~AtxController()
         {
-            // Prevent a crash on tear down.
-            if (!rf::bm::bitmaps) {
-                return;
-            }
             for (auto& f : frames) {
-                if (f.bm_handle >= 0) {
-                    if (f.locked_pixels || f.locked_palette) {
-                        rf::bm::unlock(f.bm_handle);
-                        f.locked_pixels = nullptr;
-                        f.locked_palette = nullptr;
-                    }
-                    rf::bm::release(f.bm_handle);
-                    f.bm_handle = -1;
-                }
+                unload_child(f.bm_handle, f.locked_pixels != nullptr, f.owned);
             }
         }
     };
@@ -115,13 +113,11 @@ namespace
     struct MaskHandleGuard
     {
         int handle = -1;
+        bool owned = false;
         bool locked = false;
         ~MaskHandleGuard()
         {
-            if (handle >= 0) {
-                if (locked) rf::bm::unlock(handle);
-                rf::bm::release(handle);
-            }
+            unload_child(handle, locked, owned);
         }
     };
 
@@ -140,15 +136,50 @@ namespace
     std::unordered_set<int> g_failed_handles;
 
     // Hot-path lookup: bm_handle → controller. Populated lazily on first lock/material query so
-    // bm_get_material_idx_hook (called for every footstep/impact/decal — many per frame) can
+    // bm_get_surface_material_hook (called for every footstep/impact/decal — many per frame) can
     // avoid a `to_lower` heap allocation + name-keyed map lookup per call. Cleared on
     // atx_level_reset and on per-entry atx_free.
     std::unordered_map<int, AtxController*> g_by_handle;
 
     bool g_loading_child = false;
-    struct ChildLoadGuard {
-        ChildLoadGuard() { g_loading_child = true; }
-        ~ChildLoadGuard() { g_loading_child = false; }
+    // Load and lock a child within its scope: the frames and mask are used at full size whatever the texture resolution
+    // setting, and a child that is also drawn directly gets its reduced size back afterwards.
+    struct ChildLoadGuard
+    {
+        const int saved_resolution_level = rf::bm::resolution_level;
+        int handle = -1;
+        bool was_resident = false;
+
+        ChildLoadGuard()
+        {
+            g_loading_child = true;
+            rf::bm::resolution_level = 0;
+        }
+        ChildLoadGuard(const ChildLoadGuard&) = delete;
+        ChildLoadGuard& operator=(const ChildLoadGuard&) = delete;
+        ~ChildLoadGuard()
+        {
+            rf::bm::resolution_level = saved_resolution_level;
+            g_loading_child = false;
+            if (handle >= 0) {
+                rf::bm::set_resolution_level(handle, saved_resolution_level);
+            }
+        }
+
+        int load(const char* filename)
+        {
+            was_resident = rf::bm::find_by_filename(filename) >= 0;
+            if (!was_resident && string_iends_with(filename, ".tga")) {
+                // The stock load hands out a .vbm of the same name instead (0x0050F6E0)
+                const std::string vbm_filename = std::string{bm_strip_texture_ext(filename)} + ".vbm";
+                was_resident = rf::bm::find_by_filename(vbm_filename.c_str()) >= 0;
+            }
+            handle = rf::bm::load(filename, -1, true);
+            if (handle >= 0) {
+                rf::bm::set_resolution_level(handle, 0);
+            }
+            return handle;
+        }
     };
 
     // String helpers come from common/utils/string-utils.h (string_to_lower, string_iends_with).
@@ -259,6 +290,30 @@ namespace
         return total;
     }
 
+    // The stock mip generator (0x00510860) has no 8-bit case and fills those levels with 0xFF
+    void fill_generated_mask_mips(uint8_t* mask, int w, int h, int num_external_levels, int num_levels)
+    {
+        for (int level = 1; level < num_levels; ++level) {
+            const uint8_t* src = mask;
+            const int src_w = w, src_h = h;
+            mask += w * h;
+            w = std::max(w / 2, 1);
+            h = std::max(h / 2, 1);
+            if (level < num_external_levels) {
+                continue;
+            }
+            for (int y = 0; y < h; ++y) {
+                const uint8_t* row0 = src + 2 * y * src_w;
+                const uint8_t* row1 = src_h > 1 ? row0 + src_w : row0;
+                for (int x = 0; x < w; ++x) {
+                    const int x0 = 2 * x;
+                    const int x1 = src_w > 1 ? x0 + 1 : x0;
+                    mask[y * w + x] = static_cast<uint8_t>((row0[x0] + row0[x1] + row1[x0] + row1[x1]) / 4);
+                }
+            }
+        }
+    }
+
     std::unique_ptr<AtxController> parse_and_load(const char* filename)
     {
         std::string content;
@@ -278,9 +333,8 @@ namespace
         auto c = std::make_unique<AtxController>();
         c->handle_str = handle_from_filename(filename);
         c->base_frame_time_ms = spec->header.frame_time_ms;
-        c->initially_on = spec->header.initially_on;
-        c->animation_mode = spec->header.animation_mode;
         c->detail = std::move(spec->detail);
+        c->render = spec->render;
 
         std::optional<rf::bm::Format> target_format;
         std::optional<std::string> alpha_mask_filename = spec->header.alpha_mask;
@@ -327,18 +381,29 @@ namespace
 
         for (size_t i = 0; i < c->frames.size(); ++i) {
             auto& f = c->frames[i];
-            {
-                ChildLoadGuard guard;
-                f.bm_handle = rf::bm::load(f.filename.c_str(), -1, true);
-            }
+            ChildLoadGuard guard;
+            f.bm_handle = guard.load(f.filename.c_str());
             if (f.bm_handle < 0) {
                 xlog::error("ATX '{}': failed to load child '{}'", filename, f.filename);
                 return nullptr;
             }
+            for (size_t j = 0; j < i && f.same_as < 0; ++j) {
+                if (c->frames[j].bm_handle == f.bm_handle) {
+                    f.same_as = static_cast<int>(j);
+                }
+            }
+            if (f.same_as >= 0) {
+                f.bm_handle = -1;
+                f.locked_pixels = c->frames[f.same_as].locked_pixels;
+                f.locked_palette = c->frames[f.same_as].locked_palette;
+                continue;
+            }
+            f.owned = !guard.was_resident;
 
             int w = 0, h = 0, num_pixels = 0, num_levels = 0;
             rf::bm::get_mipmap_info(f.bm_handle, &w, &h, &num_pixels, &num_levels);
             const rf::bm::Format fmt = rf::bm::get_format(f.bm_handle);
+            c->has_stb_frame |= rf::bm::get_type(f.bm_handle) == rf::bm::TYPE_STB;
 
             if (i == 0) {
                 c->width = w;
@@ -391,16 +456,14 @@ namespace
             uint8_t* mask_pixels = nullptr;
             rf::bm::Format mask_fmt = rf::bm::FORMAT_NONE;
             if (alpha_mask_filename) {
-                int mask_handle = -1;
-                {
-                    ChildLoadGuard guard;
-                    mask_handle = rf::bm::load(alpha_mask_filename->c_str(), -1, true);
-                }
+                ChildLoadGuard guard;
+                const int mask_handle = guard.load(alpha_mask_filename->c_str());
                 if (mask_handle < 0) {
                     xlog::error("ATX '{}': failed to load alpha mask '{}'", filename, *alpha_mask_filename);
                     return nullptr;
                 }
                 mask_guard.handle = mask_handle;
+                mask_guard.owned = !guard.was_resident;
                 int mw = 0, mh = 0, mnp = 0, mml = 0;
                 rf::bm::get_mipmap_info(mask_handle, &mw, &mh, &mnp, &mml);
                 if (mw != c->width || mh != c->height || mml != c->num_levels) {
@@ -423,12 +486,19 @@ namespace
                     return nullptr;
                 }
                 mask_guard.locked = true;
+                const auto& mask_entry = rf::bm::bitmaps[rf::bm::get_cache_slot(mask_handle)];
+                fill_generated_mask_mips(mask_pixels, mw, mh, mask_entry.num_levels_in_ext_files, mml);
             }
 
             // Per-frame transform: allocate owned buffer, convert + overlay alpha for each mip,
-            // then drop the source bm reference (the owned buffer is self-contained).
+            // then unload the source (the owned buffer is self-contained).
             const size_t total_bytes = mip_chain_bytes(c->width, c->height, effective, c->num_levels);
             for (auto& f : c->frames) {
+                if (f.same_as >= 0) {
+                    f.locked_pixels = c->frames[f.same_as].locked_pixels;
+                    f.locked_palette = nullptr;
+                    continue;
+                }
                 f.owned_buffer = std::make_unique<uint8_t[]>(total_bytes);
 
                 const uint8_t* src = f.locked_pixels;
@@ -441,8 +511,12 @@ namespace
                     if (effective == c->format) {
                         std::memcpy(dst, src, bm_calculate_total_bytes(mw, mh, effective));
                     }
-                    else {
-                        rf::bm::convert_format(dst, effective, src, c->format, n);
+                    // The stock converter silently skips most format pairs, 888 to 8888 included
+                    else if (!bm_convert_format(dst, effective, src, c->format, mw, mh,
+                                 bm_calculate_pitch(mw, effective), bm_calculate_pitch(mw, c->format))) {
+                        xlog::error("ATX '{}': failed to convert frames from format {} to {}", filename,
+                            static_cast<int>(c->format), static_cast<int>(effective));
+                        return nullptr;
                     }
                     if (mask) {
                         bm_overlay_alpha_mask(dst, effective, mask, n);
@@ -454,24 +528,17 @@ namespace
                     mh = std::max(mh / 2, 1);
                 }
 
-                // Source pixels are no longer needed — unlock and drop our ref. Other consumers
-                // (direct references, other ATXes) keep the source alive via their own refs.
-                f.locked_pixels = nullptr;
-                f.locked_palette = nullptr;
-                rf::bm::unlock(f.bm_handle);
-                rf::bm::release(f.bm_handle);
+                unload_child(f.bm_handle, true, f.owned);
                 f.bm_handle = -1;
                 f.locked_pixels = f.owned_buffer.get();
+                f.locked_palette = nullptr;
             }
 
             // mask_guard releases the mask at end of scope (unlock+release).
             c->format = effective;
         }
 
-        c->playing = (c->animation_mode != AtxAnimationMode::Static) && c->initially_on;
-        c->current_frame = 0;
-        c->direction = 1;
-        c->time_in_frame_s = 0.0f;
+        c->start(spec->header, static_cast<int>(c->frames.size()), g_rng);
         return c;
     }
 
@@ -484,6 +551,58 @@ namespace
         auto it = g_controllers.find(key_from_bm_name(bm_entry.name));
         return it == g_controllers.end() ? nullptr : it->second.get();
     }
+
+    // The controller behind an ATX entry, rebuilt when the entry outlived it. Null when it can't be loaded.
+    AtxController* acquire_controller(const rf::bm::BitmapEntry& bm_entry)
+    {
+        if (auto it = g_by_handle.find(bm_entry.handle); it != g_by_handle.end()) {
+            return it->second;
+        }
+        if (g_failed_handles.contains(bm_entry.handle)) {
+            return nullptr;
+        }
+
+        const std::string key = key_from_bm_name(bm_entry.name);
+        auto it = g_controllers.find(key);
+        if (it == g_controllers.end()) {
+            if (g_failed.contains(key)) {
+                g_failed_handles.insert(bm_entry.handle);
+                return nullptr;
+            }
+            const std::string atx_filename = key + ".atx";
+            auto rebuilt = parse_and_load(atx_filename.c_str());
+            if (!rebuilt) {
+                xlog::warn("ATX: could not rebuild controller for '{}' (from {})", bm_entry.name, atx_filename);
+                g_failed.insert(key);
+                return nullptr;
+            }
+            // The uploader takes both its size and its row stride from the surviving bm entry, but
+            // the pages this lock hands back are packed at the controller's width. Any difference in
+            // dimensions therefore shears every row and misplaces each mip, so dimensions have to
+            // match exactly — a longer mip chain at equal dimensions is still a valid prefix.
+            if (rebuilt->width != bm_entry.width || rebuilt->height != bm_entry.height ||
+                rebuilt->num_levels < bm_entry.num_levels || rebuilt->format != bm_entry.format) {
+                xlog::error("ATX: rebuilt controller for '{}' is {}x{} fmt={} mips={}, which does not "
+                            "match the cached bitmap's {}x{} fmt={} mips={}", bm_entry.name,
+                            rebuilt->width, rebuilt->height, static_cast<int>(rebuilt->format),
+                            rebuilt->num_levels, bm_entry.width, bm_entry.height,
+                            static_cast<int>(bm_entry.format), bm_entry.num_levels);
+                // Poisons this one entry, not the name: a fresh load of the same texture, and every
+                // event entry point, must still work for the rest of the level.
+                g_failed_handles.insert(bm_entry.handle);
+                return nullptr;
+            }
+            xlog::trace("ATX: rebuilt orphaned controller for '{}'", bm_entry.name);
+            it = g_controllers.emplace(key, std::move(rebuilt)).first;
+        }
+        AtxController& c = *it->second;
+        // Insertions are idempotent. We track every bm_handle that locks this controller so
+        // dirty_atx can refresh all GPU surfaces on frame change, and so bm_get_surface_material_hook
+        // can resolve a controller from a handle in O(1) without re-hashing the entry name.
+        c.bm_handles.insert(bm_entry.handle);
+        g_by_handle[bm_entry.handle] = &c;
+        return &c;
+    }
 } // namespace
 
 int atx_detail::g_live_feed_count = 0;
@@ -495,7 +614,7 @@ int atx_detail::lookup_live_feed(int bm_handle)
 }
 
 rf::bm::Type read_atx_header(const char* atx_filename, int* width_out, int* height_out,
-    rf::bm::Format* format_out, int* num_levels_out, int* num_frames_out)
+    rf::bm::Format* format_out, int* num_levels_out, int* num_levels_external_mips_out, int* num_frames_out)
 {
     const std::string key = handle_from_filename(atx_filename);
     if (g_failed.contains(key)) {
@@ -519,6 +638,9 @@ rf::bm::Type read_atx_header(const char* atx_filename, int* width_out, int* heig
     *height_out = controller->height;
     *format_out = controller->format;
     *num_levels_out = controller->num_levels;
+    if (controller->has_stb_frame) {
+        *num_levels_external_mips_out = bm_stb_external_levels();
+    }
     *num_frames_out = 1; // ATX bitmap surfaces a single GPU texture; frames are virtualized.
     return rf::bm::TYPE_ATX;
 }
@@ -533,48 +655,11 @@ rf::bm::Format lock_atx_bitmap(rf::bm::BitmapEntry& bm_entry, void** pixels_out,
     *pixels_out = nullptr;
     *palette_out = nullptr;
 
-    if (g_failed_handles.contains(bm_entry.handle)) {
+    const AtxController* controller = acquire_controller(bm_entry);
+    if (!controller) {
         return rf::bm::FORMAT_NONE;
     }
-
-    const std::string key = key_from_bm_name(bm_entry.name);
-    auto it = g_controllers.find(key);
-    if (it == g_controllers.end()) {
-        if (g_failed.contains(key)) {
-            return rf::bm::FORMAT_NONE;
-        }
-        const std::string atx_filename = key + ".atx";
-        auto rebuilt = parse_and_load(atx_filename.c_str());
-        if (!rebuilt) {
-            xlog::warn("ATX: could not rebuild controller for '{}' (from {})", bm_entry.name, atx_filename);
-            g_failed.insert(key);
-            return rf::bm::FORMAT_NONE;
-        }
-        // The uploader takes both its size and its row stride from the surviving bm entry, but
-        // the pages this lock hands back are packed at the controller's width. Any difference in
-        // dimensions therefore shears every row and misplaces each mip, so dimensions have to
-        // match exactly — a longer mip chain at equal dimensions is still a valid prefix.
-        if (rebuilt->width != bm_entry.width || rebuilt->height != bm_entry.height ||
-            rebuilt->num_levels < bm_entry.num_levels || rebuilt->format != bm_entry.format) {
-            xlog::error("ATX: rebuilt controller for '{}' is {}x{} fmt={} mips={}, which does not "
-                        "match the cached bitmap's {}x{} fmt={} mips={}", bm_entry.name,
-                        rebuilt->width, rebuilt->height, static_cast<int>(rebuilt->format),
-                        rebuilt->num_levels, bm_entry.width, bm_entry.height,
-                        static_cast<int>(bm_entry.format), bm_entry.num_levels);
-            // Poisons this one entry, not the name: a fresh load of the same texture, and every
-            // event entry point, must still work for the rest of the level.
-            g_failed_handles.insert(bm_entry.handle);
-            return rf::bm::FORMAT_NONE;
-        }
-        xlog::trace("ATX: rebuilt orphaned controller for '{}'", bm_entry.name);
-        it = g_controllers.emplace(key, std::move(rebuilt)).first;
-    }
-    AtxController& c = *it->second;
-    // Insertions are idempotent. We track every bm_handle that locks this controller so
-    // dirty_atx can refresh all GPU surfaces on frame change, and so bm_get_material_idx_hook
-    // can resolve a controller from a handle in O(1) without re-hashing the entry name.
-    c.bm_handles.insert(bm_entry.handle);
-    g_by_handle[bm_entry.handle] = &c;
+    const AtxController& c = *controller;
 
     int idx = c.current_frame;
     if (idx < 0 || idx >= static_cast<int>(c.frames.size())) {
@@ -598,7 +683,7 @@ void unlock_atx_bitmap(rf::bm::BitmapEntry& /*bm_entry*/)
 
 std::optional<uint8_t> atx_material_override(const rf::bm::BitmapEntry& bm_entry)
 {
-    // Hot path — called from bm_get_material_idx_hook for every footstep/bullet impact/decal.
+    // Hot path — called from bm_get_surface_material_hook for every footstep/bullet impact/decal.
     const AtxController* c = find_controller(bm_entry);
     if (!c) {
         return std::nullopt;
@@ -619,6 +704,16 @@ const AtxSpec::Detail* atx_detail_texture(const rf::bm::BitmapEntry& bm_entry)
 {
     const AtxController* c = find_controller(bm_entry);
     return c && c->detail ? &*c->detail : nullptr;
+}
+
+const AtxSpec::Render* atx_render_params(int bm_handle)
+{
+    const rf::bm::BitmapEntry* entry = bm_find_entry(bm_handle);
+    if (!entry || entry->bm_type != rf::bm::TYPE_ATX) {
+        return nullptr;
+    }
+    const AtxController* c = acquire_controller(*entry);
+    return c && c->render ? &*c->render : nullptr;
 }
 
 void atx_free(rf::bm::BitmapEntry& bm_entry)
@@ -643,67 +738,8 @@ void atx_do_frame()
 
     for (auto& kv : g_controllers) {
         AtxController& c = *kv.second;
-        if (c.animation_mode == AtxAnimationMode::Static) continue;
-        if (!c.playing) continue;
-        if (c.frames.size() < 2) continue;
-
-        c.time_in_frame_s += dt_s;
-        const int prev = c.current_frame;
-        const int n = static_cast<int>(c.frames.size());
-
-        float ft_s = frame_time_for(c, c.current_frame) / 1000.0f;
-        
-        if (ft_s <= 0.0f) continue;
-
-        // Cap inner-loop iterations to two full cycles. After a long stall (level transition,
-        // alt-tab) `dt_s` could be huge, and a tight `frame_time_ms` would otherwise loop
-        // thousands of times here. 2n advances is enough to land on the right frame for any
-        // mode (Loop wraps once, PingPong needs at most 2*(n-1) to return to phase).
-        // If we hit the cap, drop the leftover accumulated time so we don't carry the deficit.
-        const int max_advances = std::max(2, n * 2);
-        int advances = 0;
-        bool stop_advancing = false;
-        while (c.time_in_frame_s >= ft_s) {
-            if (advances++ >= max_advances) {
-                c.time_in_frame_s = 0.0f;
-                break;
-            }
-            c.time_in_frame_s -= ft_s;
-            switch (c.animation_mode) {
-                case AtxAnimationMode::Loop:
-                    c.current_frame = (c.current_frame + 1) % n;
-                    break;
-                case AtxAnimationMode::PingPong:
-                    c.current_frame += c.direction;
-                    if (c.current_frame >= n - 1) {
-                        c.current_frame = n - 1;
-                        c.direction = -1;
-                    }
-                    else if (c.current_frame <= 0) {
-                        c.current_frame = 0;
-                        c.direction = 1;
-                    }
-                    break;
-                case AtxAnimationMode::PlayOnce:
-                    if (c.current_frame < n - 1) {
-                        ++c.current_frame;
-                    }
-                    else {
-                        // Reached and held the last frame; stop the per-frame timer.
-                        c.playing = false;
-                        c.time_in_frame_s = 0.0f;
-                        stop_advancing = true;
-                    }
-                    break;
-                case AtxAnimationMode::Static:
-                    break;
-            }
-            if (stop_advancing) break;
-            ft_s = frame_time_for(c, c.current_frame) / 1000.0f;
-            if (ft_s <= 0.0f) break;
-        }
-
-        if (c.current_frame != prev) {
+        const int num_frames = static_cast<int>(c.frames.size());
+        if (c.advance(dt_s, num_frames, [&c](int i) { return frame_time_for(c, i); }, g_rng)) {
             dirty_atx(c);
         }
     }

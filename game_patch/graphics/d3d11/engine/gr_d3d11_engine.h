@@ -338,14 +338,19 @@ namespace gr::d3d11::engine
         ::vehicle_tread_resolve_mesh_bitmaps(config_index, mesh_key, tex_handles, num_tex_handles);
     }
 
-    inline int live_feed_bitmap(int bm_handle)
+    inline int substitute_bitmap(int bm_handle)
     {
         return atx_lookup_live_feed(bm_handle);
     }
 
-    inline bool bitmap_user_mipmap(int bm_handle)
+    inline bool bitmap_auto_mips(int bm_handle)
     {
-        return bm_is_user_mipmap(bm_handle);
+        return bm_has_auto_mips(bm_handle);
+    }
+
+    inline const AtxSpec::Render* texture_render_params(int bm_handle)
+    {
+        return atx_render_params(bm_handle);
     }
 
     inline bool detail_textures_enabled()

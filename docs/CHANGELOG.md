@@ -31,10 +31,15 @@ Version 1.6.0 (TBD): Not yet released
 - Keep a level editor view's `Show Grid` on when it switches to `Free Look`
 - Add a `Draw` button to the level editor's Brush panel to draw new brushes in the views (`Keep draw brush active after drawing` on the `Alpine` page of the level editor `Preferences` window keeps it on)
 - Add a `Text buttons on the top bar` option to the `Alpine` page of the level editor `Preferences` window to show `Lighting`, `Save`, `Pack` and the play buttons as text
+- Add `Stairs`, `Arch` and `Pyramid` brush shapes to the level editor
 - Make `Anchor_Marker_Orient` rotate linked spotlights, and make both anchor events move linked tube lights as a whole (RFL v307+)
 - Restore level editor `Light Properties` controls such as initial light state and light on/off times
 - Make static lights with an alternating initial state bake at their on intensity in the level editor
 - Add `Select All` and `Select None` to the level editor `Tools` menu
+- Add `[render]` section to ATX textures to set their edge wrapping, filtering, scrolling, self-illumination and alpha testing (Direct3D 11 renderer only)
+- Add a random `animation_mode` and a `random_start` option to ATX textures
+- Play animated textures continuously in the level editor's 3D view, including ATX ones (`Animate Textures` on the `View` menu, on by default, Direct3D 11 renderer only)
+- Generate mipmaps for `png` and `jpg` textures so they no longer shimmer in the distance (Direct3D 11 renderer only)
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -51,6 +56,17 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `[` and `]` also changing the level editor's grid size while Terrain Tools is open
 - Fix the level editor leaking a hidden window each time Texture mode was entered
 - Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
+- Fix Esc in a level editor Brush panel field disabling the panel
+- Fix vehicles being too dark, and jeep wheels and guns being full bright, with vertex mesh lighting (Direct3D 11 renderer only)
+- Fix `Corona` and `Rope Emitter` glare colors not tinting their corona and volumetric bitmaps in game
+- Fix the `material` of ATX textures being ignored by impact sounds and effects
+- Fix ATX textures turning black with an `alpha_mask` on 24-bit frames, and with most `format` conversions
+- Fix the `alpha_mask` of ATX textures having no effect at a distance
+- Fix ATX textures being garbled when `Texture resolution` is below High
+- Fix a crash or corrupted textures when an ATX texture lists an image twice, or uses one that another texture also uses
+- Fix `Reload Textures` in the level editor not showing a different first frame set in an ATX texture
+- Fix a level editor crash or freeze when a `tga` texture is resized or deleted while it is loaded
+- Fix `Reload Textures` in the level editor never picking up an added texture after an earlier reload without it
 
 ### Imported libraries
 - [SDL 3.5.2](https://github.com/libsdl-org/SDL) by Sam Lantinga and many Contributors

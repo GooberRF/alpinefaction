@@ -2382,7 +2382,7 @@ static_assert(offsetof(CDedLevel, dialog_panels) == 0x444);
 static_assert(offsetof(CDedLevel, dead_moving_groups) == 0x4C0);
 static_assert(offsetof(CDedLevel, object_classes) == 0x5CC);
 
-// The Brush panel's Shape list (its DLGINIT order), BrushModePanel::shape
+// The Brush panel's Shape list (its DLGINIT order, then Alpine's, brush_primitives.cpp), BrushModePanel::shape
 enum class BrushPanelShape : int
 {
     box = 0,
@@ -2392,6 +2392,9 @@ enum class BrushPanelShape : int
     mesh = 4,
     sphere = 5,
     wedge = 6,
+    stairs = 7,
+    arch = 8,
+    pyramid = 9,
 };
 
 // A shape's settings under the Brush panel's Shape list (dialogs 202, 206 and 188), partial: its spinners, a
@@ -2416,9 +2419,19 @@ struct BrushModePanel : CWnd
     BrushShapeDialog* cylinder_dialog; // +0x1D8
     BrushShapeDialog* cone_dialog;     // +0x1DC
     BrushShapeDialog* sphere_dialog;   // +0x1E0
-    char _pad_1e4[0x1F4 - 0x1E4];
+    // Classes of their own (0x00442340, 0x00440020), only compared
+    void* mesh_dialog;                 // +0x1E4
+    char _pad_1e8[0x1EC - 0x1E8];
+    void* face_dialog;                 // +0x1EC
+    char _pad_1f0[0x1F4 - 0x1F0];
     // Set from the Shape list by its handler (0x0043EB11), which shows that shape's settings (0x0043EB30)
     BrushPanelShape shape;           // +0x1F4
+    // The cookie cutter Create Brush clones (0x0043E941) and the views outline at the brush cursor (0x0041ECF8), both
+    // unchecked; rebuilt by 0x0043F320 when its settings changed, the old one freed with GSolid::destroy
+    GSolid* cutter;                  // +0x1F8
+    // The shown settings dialog, one of the *_dialog objects, or the window of the placeholder 0x52A from OnInitDialog
+    // (0x0043EA60) until 0x0043EB30 takes its rectangle (0x00483CE0) and destroys it
+    CWnd* current_dialog;            // +0x1FC
 
     // FUN_0043f430 (AF-hooked in main.cpp): shows the selected brushes, as stock runs it after a change in Brush mode
     void refresh()
@@ -2426,11 +2439,16 @@ struct BrushModePanel : CWnd
         AddrCaller{0x0043F430}.this_call(this);
     }
 };
+static_assert(sizeof(BrushModePanel) == 0x200);
 static_assert(offsetof(BrushModePanel, type_combo) == 0x98);
 static_assert(offsetof(BrushModePanel, shape_combo) == 0xD4);
 static_assert(offsetof(BrushModePanel, box_dialog) == 0x1D0);
 static_assert(offsetof(BrushModePanel, sphere_dialog) == 0x1E0);
+static_assert(offsetof(BrushModePanel, mesh_dialog) == 0x1E4);
+static_assert(offsetof(BrushModePanel, face_dialog) == 0x1EC);
 static_assert(offsetof(BrushModePanel, shape) == 0x1F4);
+static_assert(offsetof(BrushModePanel, cutter) == 0x1F8);
+static_assert(offsetof(BrushModePanel, current_dialog) == 0x1FC);
 
 // FUN_00483e30: the main frame's Brush mode panel
 inline BrushModePanel* brush_mode_panel()
@@ -2443,6 +2461,8 @@ inline BrushModePanel* brush_mode_panel()
 // the geometry build's booleans (0x00439C00) and Create Brush's insert and CSG (0x0043E959); the setter is
 // FUN_00499620.
 static auto& boolean_face_texture_mode = addr_as_ref<int>(0x0057CACC);
+// Its value outside those (0x00439F5C, 0x0043E987)
+constexpr int boolean_face_texture_default = 4;
 
 struct BooleanFaceTexturesKept
 {
