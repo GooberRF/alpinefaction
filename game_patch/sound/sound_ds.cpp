@@ -1129,16 +1129,22 @@ static void start_default_audio_device_notifications() {
 FunHook<int(HWND, int, int, int, bool, bool, bool)> snd_ds_init_device_hook{
     0x00521340,
     [] (
-        HWND hwnd,
-        int sample_rate,
-        int bits_per_sample,
-        int channels,
-        bool use_ds3d,
-        bool use_a3d,
-        bool use_eax
+        const HWND hwnd,
+        const int sample_rate,
+        const int bits_per_sample,
+        const int channels,
+        const bool use_ds3d,
+        const bool use_a3d,
+        const bool use_eax
     ) {
-        g_ds_device_change_ctx.device_cfg =
-            DsDeviceConfig{hwnd, sample_rate, bits_per_sample, channels, use_ds3d, use_a3d, use_eax};
+        // Without 3D buffers, Windows moves DirectSound to new default devices by itself.
+        // Stock init enables DirectSound 3D for EAX.  `rf::ds3d_enabled` is not set yet;
+        // and it is cleared, if 3D init fails, even though a 3D buffer may remain.
+        const bool wants_ds3d = use_ds3d || use_eax;
+        if (wants_ds3d) {
+            g_ds_device_change_ctx.device_cfg =
+                DsDeviceConfig{hwnd, sample_rate, bits_per_sample, channels, use_ds3d, use_a3d, use_eax};
+        }
         const int result = snd_ds_init_device_hook.call_target(
             hwnd,
             sample_rate,
@@ -1147,9 +1153,11 @@ FunHook<int(HWND, int, int, int, bool, bool, bool)> snd_ds_init_device_hook{
             use_a3d,
             use_eax
         );
-        start_default_audio_device_notifications();
-        if (result != 0) {
-            g_ds_device_change_ctx.default_device_changed.store(true);
+        if (wants_ds3d) {
+            start_default_audio_device_notifications();
+            if (result != 0) {
+                g_ds_device_change_ctx.default_device_changed.store(true);
+            }
         }
         return result;
     },
