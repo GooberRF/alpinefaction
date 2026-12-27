@@ -1084,6 +1084,28 @@
 #define IDC_AMBIENCE_HEIGHT 4418
 #define IDC_AMBIENCE_HEIGHT_SPIN 4419
 
+// Brush panel settings of Alpine's Shape list entries (brush_primitives.cpp)
+#define IDD_BRUSH_STAIRS 4500
+#define IDD_BRUSH_ARCH 4501
+#define IDD_BRUSH_PYRAMID 4502
+#define IDC_PRIM_WIDTH 4510
+#define IDC_PRIM_WIDTH_SPIN 4511
+#define IDC_PRIM_HEIGHT 4512
+#define IDC_PRIM_HEIGHT_SPIN 4513
+#define IDC_PRIM_DEPTH 4514
+#define IDC_PRIM_DEPTH_SPIN 4515
+#define IDC_PRIM_STEPS_MODE 4516
+#define IDC_PRIM_RISE_MODE 4517
+#define IDC_PRIM_STEPS 4518
+#define IDC_PRIM_STEPS_SPIN 4519
+#define IDC_PRIM_RISE 4520
+#define IDC_PRIM_RISE_SPIN 4521
+#define IDC_PRIM_RAMP 4522
+#define IDC_PRIM_SIDES 4523
+#define IDC_PRIM_SIDES_SPIN 4524
+#define IDC_PRIM_TOP 4525
+#define IDC_PRIM_TOP_SPIN 4526
+
 // Stock Room Effect Properties dialog, overridden for the liquid light emission controls
 #define IDD_ROOM_EFFECT_PROPERTIES 247
 #define IDC_LIQUID_EMIT_GROUP 4300
