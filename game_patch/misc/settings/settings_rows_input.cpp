@@ -567,7 +567,7 @@ const SettingRow rows[] = {
         .id = "gamepad_scanner_touchpad_sens",
         .key = "GamepadScannerTouchpadSensitivityModifier",
         .label = "Touchpad scanner sensitivity",
-        .tooltip = "Touchpad camera sensitivity multiplier while using the scanner.",
+        .tooltip = "Touchpad camera sensitivity multiplier in the Rail Driver scanner.",
         .category = Cat::Input,
         .subcategory = "Touchpad",
         .widget = Wid::Slider,
@@ -1057,8 +1057,8 @@ const SettingRow rows[] = {
         .id = "gamepad_rumble_vibration_filter",
         .key = "GamepadRumbleVibrationFilter",
         .label = "Vibration filter",
-        .tooltip = "Reduces low-frequency rumble, which disturbs the gyro camera. Auto applies it while gyro camera "
-                   "is on.",
+        .tooltip = "Reduces low-frequency rumble, which disturbs the gyro camera or simultaneous inputs. Auto applies it while gyro camera"
+                   " is on.",
         .category = Cat::Input,
         .subcategory = "Rumble and lightbar",
         .widget = Wid::Enum,

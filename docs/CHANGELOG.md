@@ -4,13 +4,14 @@
 Version 1.6.0 (TBD): Not yet released
 --------------------------------
 ### Major features
-[@AL2009man](https://github.com/AL2009man) & [@nickalreadyinuse](https://github.com/nickalreadyinuse)
+[@AL2009man](https://github.com/AL2009man), [@GooberRF](https://github.com/GooberRF) & [@nickalreadyinuse](https://github.com/nickalreadyinuse)
 - Add game controller support
   - Add analog movement and camera control, with an optional flick stick
   - Add gyro aiming with selectable gyro space, acceleration, ratcheting, and auto-calibration
-  - Add touchpad camera control, and touch and grip sensing for gyro ratcheting on Steam controllers
+  - Add touchpad camera control, Capacitive Touch and Gripsense for gyro ratcheting on Steam Controllers
+    - note for Steam version: Steam Controller-specific features require running Alpine Faction without Steam client.
   - Add controller rumble for weapon fire, vehicle weapons, and taking damage, with trigger rumble on supported controllers (Xbox controllers need the Microsoft GameInput v4 redistributable)
-  - Add controller button names to HUD prompts for Xbox, PlayStation, Nintendo, and Steam controllers
+  - Add controller button names to HUD prompts for Xbox, PlayStation, Nintendo, and Steam Controllers
   - Add menu navigation with stick, touchpad, and gyro cursors
   - Add a `Reset Camera View` action that levels the view
   - Allow using a controller and keyboard/mouse at the same time
