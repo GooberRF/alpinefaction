@@ -25,6 +25,7 @@
 #include "physics/ragdoll.h"
 #include "../alpine_packets.h"
 #include "../multi.h"
+#include "../obj_interp_history.h"
 #include "../bots/server_bots.h"
 #include "../demo/demo.h"
 #include "../../hud/multi_spectate.h"
@@ -529,6 +530,7 @@ bool obj_interp_push_simulated_keyframe(rf::Entity* ep, const rf::Vector3& pos, 
     if (!interp || (interp->num_frames() > 0 && interp->newest_frame_time() == tick)) {
         return false;
     }
+    const uint32_t num_before = interp->num;
     const auto last_update_time = static_cast<int32_t>(interp->last_update_time);
     const auto now_ms = static_cast<int>(demo_playback_interp_clock_ms());
     const int arrive_gap = last_update_time >= 0 ? now_ms - last_update_time : 0;
@@ -560,6 +562,7 @@ bool obj_interp_push_simulated_keyframe(rf::Entity* ep, const rf::Vector3& pos, 
     interp->arrive_time_diff[index] = arrive_gap;
     const int num = index + 1;
     interp->num = num;
+    obj_interp_history_record(ep, interp, num_before, pos, phb, eye_phb, vel, move, tick);
 
     int arrive_sum = 0;
     for (int i = 0; i < num; ++i) {

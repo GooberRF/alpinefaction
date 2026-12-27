@@ -41,6 +41,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `[` and `]` also changing the level editor's grid size while Terrain Tools is open
 - Fix the level editor leaking a hidden window each time Texture mode was entered
 - Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
+- Fix hitscan lag compensation not applying against server bots for shooters with higher ping
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
