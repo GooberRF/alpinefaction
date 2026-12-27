@@ -48,7 +48,7 @@ std::vector<ColumnButton> make_buttons()
         ColumnButton{action_id(MultiAction::Player), menu_stock_label(rf::strings::player), rf::KEY_P, true},
         ColumnButton{action_id(MultiAction::JoinGame), menu_stock_label(rf::strings::join), rf::KEY_J, true,
                      !game_beneath},
-        ColumnButton{action_id(MultiAction::CreateGame), "HOST", rf::KEY_H, false, !game_beneath},
+        ColumnButton{action_id(MultiAction::CreateGame), "CREATE", rf::KEY_H, false, !game_beneath},
     };
 }
 

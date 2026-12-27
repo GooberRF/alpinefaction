@@ -63,7 +63,7 @@ const SettingRow rows[] = {
     {
         .id = "render_fpgun",
         .key = "ShowFPGun",
-        .label = "Show weapon model",
+        .label = "Show 1st person weapon",
         .tooltip = "Draw your weapon in first person.",
         .category = Cat::Gameplay,
         .subcategory = "View",
@@ -180,7 +180,7 @@ const SettingRow rows[] = {
     {
         .id = "autoswitch_explosives",
         .key = "NeverAutoswitchExplosives",
-        .label = "Autoswitch to explosives",
+        .label = "Autoswitch explosives",
         .tooltip = "Allow autoswitch to pick explosive weapons.",
         .category = Cat::Gameplay,
         .subcategory = "Autoswitch",
