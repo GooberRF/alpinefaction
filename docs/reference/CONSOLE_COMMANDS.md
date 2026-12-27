@@ -58,6 +58,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `r_dynamiclightndotl` | `[0.0-1.0]` | Sets the N-L blend for dynamic lights on level geometry (0 = stock, 1 = full). D3D11 only. Default: 1.0. |
 | `r_fastanim` | | Toggles fast character animations (less smooth at far distances). |
 | `r_fov` | `[degrees]` | Sets horizontal FOV (75-160), or `0` for automatic scaling. Also prints the server's FOV limit, if any. Default: 0. |
+| `r_fpgun` | `[bool]` | Shows or hides the first person weapon model; toggles without a value. Default: on. |
 | `r_fpgunfov` | `[scale]` | Sets the FOV scale for first person weapon models (0.1-1.5). Default: 1.0. |
 | `r_fullbright` | | Toggles fullbright character meshes. In multiplayer, only applies if the server allows it. Default: off. |
 | `r_fullrangelighting` | | Toggles full range lighting. Applies on the next level load. Default: on. |

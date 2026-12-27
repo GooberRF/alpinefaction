@@ -418,6 +418,20 @@ CallHook<void(rf::Matrix3&, rf::Vector3&, float, bool, bool)> player_fpgun_rende
     },
 };
 
+ConsoleCommand2 render_fpgun_cmd{
+    "r_fpgun",
+    [](std::optional<bool> enabled) {
+        if (!rf::local_player) {
+            return;
+        }
+        setting_console_set_bool("render_fpgun", enabled);
+        rf::console::print("First person weapon is {}",
+                           rf::local_player->settings.render_fpgun ? "shown" : "hidden");
+    },
+    "Show or hide the first person weapon model",
+    "r_fpgun [bool]",
+};
+
 ConsoleCommand2 fpgun_fov_scale_cmd{
     "r_fpgunfov",
     [](std::optional<float> scale_opt) {
@@ -881,6 +895,7 @@ void player_fpgun_do_patch()
 
     // Allow customizing fpgun fov
     player_fpgun_render_gr_setup_3d_hook.install();
+    render_fpgun_cmd.register_cmd();
     fpgun_fov_scale_cmd.register_cmd();
 
     // Weapon aim sway

@@ -33,6 +33,7 @@ Version 1.6.0 (TBD): Not yet released
 
 [@is-this-c](https://github.com/is-this-c)
 - Keep the Options search when leaving and reopening the menu
+- Add `r_fpgun` console command to show or hide the first person weapon
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

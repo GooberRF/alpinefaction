@@ -69,6 +69,7 @@ const SettingRow rows[] = {
         .subcategory = "View",
         .widget = Wid::Toggle,
         .access = PS_BOOL(render_fpgun, true),
+        .console_cmd = "r_fpgun",
         .default_str = "1",
     },
     {
