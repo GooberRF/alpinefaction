@@ -8,17 +8,20 @@ There is no aim assist, so gyro camera or mouse aiming is recommended for multip
 
 If Steam Input is enabled for the controller, including on a Steam Deck or Steam Controller, choose one of Steam's `Gamepad` templates for it. With Steam Input on, Alpine Faction only sees a controller that Steam presents as a gamepad.
 
-Without Steam Input, Steam controllers are read directly, with partial support. On these, the right touchpad turns the view and moves the menu cursor, and the left one scrolls menus (`cl_joy_swap_touchpads` swaps them). Gyro ratcheting can also use the touch-sensitive sticks and grips (`cl_gyro_ratcheting`, `cl_gyro_grip_sensors`).
+Without Steam Client running, Steam Controllers are read directly, with partial support. On these, the right touchpad turns the camera view and moves the menu cursor, and the left touchpad handles menu scrolling (`cl_joy_swap_touchpads` swaps them). Gyro ratcheting can also use the joystick's Capacitive sensor and Grip sensors  (`cl_gyro_ratcheting`, `cl_gyro_grip_sensors`).
 
 ## Trigger rumble on Xbox controllers
 
-On Windows, trigger rumble on Xbox controllers needs version 4 of the Microsoft GameInput redistributable. Without it the controller still works, but only the body motors rumble.
+On Windows, trigger rumble on Xbox controllers needs version 4 of the Microsoft GameInput redistributable. 
+Without it the controller still works, but only the body motors rumble.
 
 ## Controller and mouse together
 
 The controller and the keyboard and mouse can be used at the same time. Rumble only plays while the controller was the last input used, unless you turn off `Rumble only when using controller` (`cl_joy_rumble_when_primary 0`).
 
-If Steam Input turns gyro or touchpad motion into mouse movement, set the mouse input model to Modern (`ms_scale 2`) and mouse sensitivity to 2.5 (`ms 2.5`). A full turn on foot then takes 6545 mouse counts.
+When Steam Input is enabled, Gyro and Trackpad can optionally output as Mouse movements. Set the mouse input model to Modern (`ms_scale 2`) and mouse sensitivity to 2.5 (`ms 2.5`). On the Steam Input Configuration page: set *Gyro/Flick Stick Angles to Mouse Pixels* to `6545px`, or use your preferred sensitivity scale from your own calculations (e.g., using the default `3.0` from id Tech/Source games, and set the pixel values to `5454px`).
+
+A full turn on foot then takes 6545 mouse counts.
 
 ## Gyro menu cursor
 
