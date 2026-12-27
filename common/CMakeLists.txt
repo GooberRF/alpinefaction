@@ -59,6 +59,7 @@ set(SRCS
     include/common/terrain/alpine_terrain_decorations_runtime.h
     include/common/atx/spec.h
     include/common/atx/parse.h
+    include/common/atx/playback.h
     include/common/version/version.h
     src/HttpRequest.cpp
     src/cache_pack.cpp

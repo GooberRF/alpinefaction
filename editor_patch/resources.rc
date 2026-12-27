@@ -569,6 +569,7 @@ IDR_MAIN_FRAME MENU
         MENUITEM "Show Back Faces", ID_VIEW_SHOW_BACK_FACES
         MENUITEM "Fullbright Meshes", ID_VIEW_FULLBRIGHT_MESHES
         MENUITEM "Show Decals", ID_VIEW_SHOW_DECALS
+        MENUITEM "Animate Textures", ID_VIEW_ANIMATE_TEXTURES
         MENUITEM "Wireframe Overlay", ID_VIEW_WIREFRAME_OVERLAY
         MENUITEM SEPARATOR
         MENUITEM "Use Multitexturing (If Possible)", 32878

@@ -12,6 +12,7 @@
 #include <common/bitmap/tga.h>
 #include <common/scope_guard.h>
 #include "../graphics/gr.h"
+#include "../hud/minimap.h"
 #include "../rf/file/file.h"
 #include "../misc/vpackfile.h"
 #include "atx.h"
@@ -93,7 +94,7 @@ bm_read_header_hook{
                     atx_file.close();
                     xlog::trace("Loading ATX {} (resolved from {})", atx_filename, filename);
                     auto bm_type = read_atx_header(atx_filename.c_str(), width_out, height_out,
-                        pixel_fmt_out, num_levels_out, num_frames_out);
+                        pixel_fmt_out, num_levels_out, num_levels_external_mips_out, num_frames_out);
                     if (bm_type != rf::bm::TYPE_NONE) {
                         return bm_type;
                     }
@@ -118,7 +119,8 @@ bm_read_header_hook{
 
         // PNG/JPG supercedes VBM and TGA
         {
-            auto bm_type = read_stb_header(filename, width_out, height_out, pixel_fmt_out, num_levels_out);
+            auto bm_type = read_stb_header(filename, width_out, height_out, pixel_fmt_out, num_levels_out,
+                num_levels_external_mips_out);
             if (bm_type != rf::bm::TYPE_NONE) {
                 xlog::trace("Loading PNG/JPG sibling for '{}'", filename);
                 return bm_type;
@@ -195,6 +197,22 @@ FunHook<rf::bm::Format(int, void**, void**)> bm_lock_hook{
     },
 };
 
+FunHook<void(int, int)> bm_set_resolution_level_hook{
+    0x0050EF80,
+    [](int bm_handle, int level) {
+        if (level != 0) {
+            const auto& entry = rf::bm::bitmaps[rf::bm::handle_to_index(bm_handle)];
+            // An ATX's pixels are always full size. The minimap's DDS carries mips, so unlike single-level HUD
+            // bitmaps it would follow the setting.
+            if (entry.bm_type == rf::bm::TYPE_ATX
+                || minimap_is_level_bitmap({entry.name, strnlen(entry.name, sizeof(entry.name))})) {
+                level = 0;
+            }
+        }
+        bm_set_resolution_level_hook.call_target(bm_handle, level);
+    },
+};
+
 FunHook<bool(int)> bm_has_alpha_hook{
     0x00510710,
     [](int bm_handle) {
@@ -215,16 +233,19 @@ FunHook<bool(int)> bm_has_alpha_hook{
     },
 };
 
-FunHook<uint8_t(int)> bm_get_material_idx_hook{
-    0x00511780,
-    [](int bmh) -> uint8_t {
-        auto& bm_entry = rf::bm::bitmaps[rf::bm::get_cache_slot(bmh)];
-        if (bm_entry.bm_type == rf::bm::TYPE_ATX) {
-            if (auto over = atx_material_override(bm_entry)) {
-                return *over;
+// Hooked above the cached material getter (0x00511780), whose zero means unknown and so can't carry "default"
+FunHook<int(int)> bm_get_surface_material_hook{
+    0x00468700,
+    [](int bmh) -> int {
+        if (bmh >= 0) {
+            auto& bm_entry = rf::bm::bitmaps[rf::bm::get_cache_slot(bmh)];
+            if (bm_entry.bm_type == rf::bm::TYPE_ATX) {
+                if (auto over = atx_material_override(bm_entry)) {
+                    return *over;
+                }
             }
         }
-        return bm_get_material_idx_hook.call_target(bmh);
+        return bm_get_surface_material_hook.call_target(bmh);
     },
 };
 
@@ -370,6 +391,18 @@ CodeInjection load_tga_alloc_fail_fix{
     },
 };
 
+const rf::bm::BitmapEntry* bm_find_entry(int bm_handle)
+{
+    if (bm_handle < 0 || !rf::bm::bitmaps) {
+        return nullptr;
+    }
+    const int slot = rf::bm::handle_to_index(bm_handle);
+    if (slot < 0 || slot >= rf::bm::num_cache_slots || rf::bm::bitmaps[slot].handle != bm_handle) {
+        return nullptr;
+    }
+    return &rf::bm::bitmaps[slot];
+}
+
 void bm_set_dynamic(int bm_handle, bool dynamic)
 {
     int bm_index = rf::bm::get_cache_slot(bm_handle);
@@ -391,10 +424,18 @@ void bm_set_user_mipmap(int bm_handle, bool mipmap)
     }
 }
 
-bool bm_is_user_mipmap(int bm_handle)
+bool bm_has_auto_mips(int bm_handle)
 {
-    int bm_index = rf::bm::get_cache_slot(bm_handle);
-    return rf::bm::bitmaps[bm_index].user_mipmap;
+    const auto& bm_entry = rf::bm::bitmaps[rf::bm::get_cache_slot(bm_handle)];
+    if (bm_entry.bm_type == rf::bm::TYPE_STB || bm_entry.bm_type == rf::bm::TYPE_ATX) {
+        return bm_entry.num_levels_in_ext_files == 0;
+    }
+    return bm_entry.user_mipmap;
+}
+
+int bm_stb_external_levels()
+{
+    return rf::bm::level_mipmaps_enabled ? 0 : 1;
 }
 
 void bm_change_format(int bm_handle, rf::bm::Format format)
@@ -629,7 +670,8 @@ void bm_apply_patch()
     bm_read_header_hook.install();
     bm_lock_hook.install();
     bm_unlock_hook.install();
-    bm_get_material_idx_hook.install();
+    bm_set_resolution_level_hook.install();
+    bm_get_surface_material_hook.install();
     bm_has_alpha_hook.install();
     bm_free_entry_hook.install();
 

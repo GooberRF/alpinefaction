@@ -19,15 +19,16 @@ namespace gr::d3d11
             float v_scale = 1.0f;
         };
 
-        // An ATX with a Display_Projection feed resolves to the feed's render target instead.
+        // An ATX with a Display_Projection feed resolves to the feed's render target instead, and in the editor an
+        // animated bitmap to its current frame.
         // Done here rather than at batch build time so toggling the event takes effect without
         // rebuilding the static geometry cache, which stores raw bm handles and binds them per
         // draw. A handle that is itself the bound render target is left alone — D3D11 would
         // unbind the SRV, and it is the camera looking at its own screen.
         int resolve_bm_handle(int bm_handle) const
         {
-            const int live = engine::live_feed_bitmap(bm_handle);
-            return (live < 0 || live == active_render_target_) ? bm_handle : live;
+            const int substitute = engine::substitute_bitmap(bm_handle);
+            return (substitute < 0 || substitute == active_render_target_) ? bm_handle : substitute;
         }
 
         void set_active_render_target(int bm_handle)

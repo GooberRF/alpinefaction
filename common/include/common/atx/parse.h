@@ -7,9 +7,10 @@
 //   - At least one [[frame]]
 //   - Each frame has a non-empty `file` that doesn't end in .atx (no nesting)
 //   - Frame `file` and `alpha_mask` are at most ATX_MAX_FILENAME_LEN characters
-//   - animation_mode is in range (0–3); out-of-range warns and falls back to default
+//   - animation_mode is in range (0–4); out-of-range warns and falls back to default
 //   - Numeric fields clamped to ATX_MIN_FRAME_TIME_MS
 //   - [detail]: an enabled section names a non-.atx texture; scale and strength are clamped to their limits
+//   - [render]: unknown wrap and filter values warn and keep the default; numbers are clamped to their limits
 //
 // What this does NOT do (caller's responsibility):
 //   - File IO (caller supplies the bytes)
@@ -60,12 +61,15 @@ inline std::optional<AtxSpec> parse_atx(std::string_view toml_bytes, std::string
         }
         if (auto v = (*hdr)[ATX_KEY_ANIMATION_MODE].value<int64_t>()) {
             int mode = static_cast<int>(*v);
-            if (mode < 0 || mode > 3) {
+            if (mode < 0 || mode > static_cast<int>(AtxSpec::AnimationMode::Random)) {
                 xlog::warn("ATX '{}': animation_mode {} out of range, defaulting to static",
                            source_name, mode);
                 mode = static_cast<int>(AtxSpec::AnimationMode::Static);
             }
             spec.header.animation_mode = static_cast<AtxSpec::AnimationMode>(mode);
+        }
+        if (auto v = (*hdr)[ATX_KEY_RANDOM_START].value<bool>()) {
+            spec.header.random_start = *v;
         }
         if (auto v = (*hdr)[ATX_KEY_FORMAT].value<std::string>()) {
             if (!v->empty()) spec.header.format = *v;
@@ -116,6 +120,39 @@ inline std::optional<AtxSpec> parse_atx(std::string_view toml_bytes, std::string
         else {
             spec.detail = std::move(d);
         }
+    }
+
+    // Like [detail], a bad value must not fail the texture
+    if (const auto* ren = tbl.get_as<toml::table>(ATX_TABLE_RENDER)) {
+        AtxSpec::Render r;
+        const auto read_wrap = [&](std::string_view key, AtxSpec::Render::Wrap& out) {
+            if (auto v = (*ren)[key].value<std::string>()) {
+                if (auto wrap = atx_parse_wrap_token(*v)) {
+                    out = *wrap;
+                }
+                else {
+                    xlog::warn("ATX '{}': unrecognized {} '{}' in [render], ignoring it", source_name, key, *v);
+                }
+            }
+        };
+        const auto read_float = [&](std::string_view key, float min, float max, float& out) {
+            if (auto v = (*ren)[key].value<double>(); v && std::isfinite(*v)) {
+                out = static_cast<float>(std::clamp(*v, double{min}, double{max}));
+            }
+        };
+        read_wrap(ATX_KEY_RENDER_WRAP_U, r.wrap_u);
+        read_wrap(ATX_KEY_RENDER_WRAP_V, r.wrap_v);
+        if (auto v = (*ren)[ATX_KEY_RENDER_FILTER].value<std::string>()) {
+            r.nearest = string_iequals(*v, "nearest");
+            if (!r.nearest && !string_iequals(*v, "default")) {
+                xlog::warn("ATX '{}': unrecognized filter '{}' in [render], ignoring it", source_name, *v);
+            }
+        }
+        read_float(ATX_KEY_RENDER_SCROLL_U, -ATX_MAX_SCROLL_SPEED, ATX_MAX_SCROLL_SPEED, r.scroll_u);
+        read_float(ATX_KEY_RENDER_SCROLL_V, -ATX_MAX_SCROLL_SPEED, ATX_MAX_SCROLL_SPEED, r.scroll_v);
+        read_float(ATX_KEY_RENDER_SELF_ILLUM, 0.0f, 1.0f, r.self_illumination);
+        read_float(ATX_KEY_RENDER_ALPHA_TEST, 0.0f, 1.0f, r.alpha_test);
+        spec.render = r;
     }
 
     const auto* frames_arr = tbl.get_as<toml::array>(ATX_ARRAY_FRAME);

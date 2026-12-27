@@ -27,12 +27,19 @@ std::string_view bm_strip_texture_ext(std::string_view filename);
 // The sibling bm_read_header_hook loads in place of filename (ATX > DDS > PNG/JPG), or filename itself.
 std::string bm_resolve_supersede_filename(const char* filename);
 
+// The live entry with exactly this handle, null when there is none. Unlike get_cache_slot, doesn't resolve an animated
+// bitmap's current frame.
+const rf::bm::BitmapEntry* bm_find_entry(int bm_handle);
 void bm_set_dynamic(int bm_handle, bool dynamic);
 bool bm_is_dynamic(int bm_handle);
 // The GPU texture may be promoted to 8888; write text into such bitmaps with TTF fonts only
 // (the stock font blit needs equal lock formats).
 void bm_set_user_mipmap(int bm_handle, bool mipmap);
-bool bm_is_user_mipmap(int bm_handle);
+// True when the renderer is to build the mip chain: a user bitmap set to have one, or a PNG/JPG (or an ATX with one as
+// a frame) loaded with mipmaps
+bool bm_has_auto_mips(int bm_handle);
+// The external level count a PNG/JPG header reports: 0, short of its one level, asks for the rest to be built
+int bm_stb_external_levels();
 void bm_change_format(int bm_handle, rf::bm::Format format);
 void bm_apply_patch();
 size_t bm_calculate_total_bytes(int w, int h, rf::bm::Format format);

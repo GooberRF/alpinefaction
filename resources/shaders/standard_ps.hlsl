@@ -78,6 +78,9 @@ cbuffer TextureScaleBuffer : register(b2)
     float detail_texels;      // base texels per repeat of detail_tex, 0 = no detail texture
     float detail_strength;
     float detail_inv_mean;
+    float tex0_self_illumination; // least light the texture is drawn with
+    float2 tex0_uv_offset;    // the texture's own scroll, in tiles
+    float tex0_alpha_test;    // texture alpha below this is discarded
 };
 
 #define MAX_SHADOW_CASTERS 16
@@ -668,8 +671,8 @@ float3 add_scene_lights(float3 light_color, float3 pixel_pos, float3 norm, float
 
 // Everything after the light is known: self-illumination, emissive override, caustics, entity
 // shadows, liquid and fog, gas and colorblind. `norm` shades; input.norm only tells pre-transformed
-// vertices apart.
-float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 light_color, float3 norm)
+// vertices apart. `glow` is the least the lit and shadowed color can be.
+float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 light_color, float3 norm, float3 glow)
 {
     // Self-illumination sets a minimum brightness floor (matches stock engine behavior).
     if (self_illumination > 0.0f) {
@@ -829,7 +832,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
         }
     }
 
-    target.rgb = saturate(target.rgb);
+    target.rgb = saturate(max(target.rgb, glow));
 
     // Detect pre-transformed vertices via dummy normal (transformed_vs outputs norm=(0,0,0)).
     // For those, world position has to be reconstructed from screen position and depth.
@@ -1099,7 +1102,7 @@ float4 main(VsOutput input) : SV_TARGET
     clip(input.inst_keep - (bayer4x4[cell.y * 4u + cell.x] + 0.5f) / 16.0f);
 #endif
 
-    float2 scaled_uv0 = input.uv0 * tex0_uv_scale;
+    float2 scaled_uv0 = (input.uv0 + tex0_uv_offset) * tex0_uv_scale;
     float4 tex0_color = disable_textures > 0.5f ? float4(1.0, 1.0, 1.0, 1.0) : tex0.Sample(samp0, scaled_uv0);
     float2 scaled_uv0_dx = ddx(scaled_uv0);
     float2 scaled_uv0_dy = ddy(scaled_uv0);
@@ -1134,10 +1137,10 @@ float4 main(VsOutput input) : SV_TARGET
     } else if (alpha_pass == decoration_pass_soft_core) {
         clip(target.a - decoration_edge_alpha);
     } else {
-        clip(target.a - alpha_test);
+        clip(min(target.a - alpha_test, tex0_color.a - tex0_alpha_test));
     }
 #else
-    clip(target.a - alpha_test);
+    clip(min(target.a - alpha_test, tex0_color.a - tex0_alpha_test));
 #endif
 
     float3 light_color;
@@ -1171,7 +1174,15 @@ float4 main(VsOutput input) : SV_TARGET
             light_color = add_scene_lights(light_color, input.world_pos_and_depth.xyz, input.norm, mesh_ambient);
         }
     }
-    return finish_fragment(input, target, tex0_color.rgb, light_color, input.norm);
+    float3 glow = float3(0.0f, 0.0f, 0.0f);
+    if (disable_textures < 0.5f) {
+        glow = tex0_color.rgb * current_color.rgb * tex0_self_illumination;
+        // World and mesh vertex colors carry light; a pre-transformed vertex's is its tint
+        if (dot(input.norm, input.norm) == 0.0f) {
+            glow *= input.color.rgb;
+        }
+    }
+    return finish_fragment(input, target, tex0_color.rgb, light_color, input.norm, glow);
 }
 
 #else
@@ -1564,7 +1575,7 @@ float4 main(VsOutput input) : SV_TARGET
     if (disable_textures < 0.5f) {
         light_color = add_scene_lights(light_color, wp, n, ambient_light);
     }
-    return finish_fragment(input, target, albedo, light_color, n);
+    return finish_fragment(input, target, albedo, light_color, n, float3(0.0f, 0.0f, 0.0f));
 }
 
 #endif

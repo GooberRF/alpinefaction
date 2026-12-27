@@ -273,6 +273,19 @@ namespace gr::d3d11
             }
         }
 
+        void update_render(float u_offset, float v_offset, float self_illumination, float alpha_test,
+                           ID3D11DeviceContext* device_context)
+        {
+            if (current_u_offset_ != u_offset || current_v_offset_ != v_offset
+                || current_self_illumination_ != self_illumination || current_alpha_test_ != alpha_test) {
+                current_u_offset_ = u_offset;
+                current_v_offset_ = v_offset;
+                current_self_illumination_ = self_illumination;
+                current_alpha_test_ = alpha_test;
+                update_buffer(device_context);
+            }
+        }
+
         operator ID3D11Buffer*() const
         {
             return buffer_;
@@ -289,6 +302,10 @@ namespace gr::d3d11
         float current_detail_texels_ = 0.0f;
         float current_detail_strength_ = 0.0f;
         float current_detail_inv_mean_ = 0.0f;
+        float current_u_offset_ = 0.0f;
+        float current_v_offset_ = 0.0f;
+        float current_self_illumination_ = 0.0f;
+        float current_alpha_test_ = 0.0f;
     };
 
     class GasRegionBuffer
@@ -365,7 +382,9 @@ namespace gr::d3d11
                     };
                     device_context_->PSSetShaderResources(0, std::size(shader_resources), shader_resources);
                 }
+                load_texture_render_params(tex_handle0);
             }
+            update_texture_render_constants();
             bind_detail_texture(detail ? tex_handle0 : -1, detail ? detail_material : 0);
         }
 
@@ -468,13 +487,8 @@ namespace gr::d3d11
             render_mode_cbuffer_.update(mode, color, lightmap_only, dynamic_lighting, self_illumination, apply_light_scale, emissive_override, fixed_light_scale, device_context_);
             if (!current_mode_ || current_mode_.value() != mode || current_picmip_active_ != picmip_active_) {
                 if (!current_mode_ || current_mode_.value().get_texture_source() != mode.get_texture_source() || current_picmip_active_ != picmip_active_) {
-                    std::array<ID3D11SamplerState*, 2> sampler_states = {
-                        state_manager_.lookup_sampler_state(mode.get_texture_source(), 0, picmip_active_),
-                        // Slot 1 is the lightmap, r_picmip should scale diffuse textures only
-                        state_manager_.lookup_sampler_state(mode.get_texture_source(), 1, false),
-                    };
-                    set_sampler_states(sampler_states);
-                    current_picmip_active_ = picmip_active_;
+                    current_texture_source_ = mode.get_texture_source();
+                    update_sampler_states();
                 }
                 if (!current_mode_ || current_mode_.value().get_alpha_blend() != mode.get_alpha_blend()) {
                     ID3D11BlendState* blend_state =
@@ -859,6 +873,18 @@ namespace gr::d3d11
     private:
         void bind_cbuffers();
         void update_detail_texture(int tex_handle, int detail_material);
+        void load_texture_render_params(int tex_handle);
+        void update_texture_render_constants();
+
+        void update_sampler_states()
+        {
+            set_sampler_states({
+                state_manager_.lookup_sampler_state(current_texture_source_, 0, picmip_active_, current_tex_render_),
+                // Slot 1 is the lightmap, r_picmip should scale diffuse textures only
+                state_manager_.lookup_sampler_state(current_texture_source_, 1, false),
+            });
+            current_picmip_active_ = picmip_active_;
+        }
 
         ID3D11ShaderResourceView* get_diffuse_texture_view(int tex_handle)
         {
@@ -908,6 +934,10 @@ namespace gr::d3d11
         ID3D11PixelShader* current_pixel_shader_ = nullptr;
         D3D11_PRIMITIVE_TOPOLOGY current_primitive_topology_ = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
         std::array<int, 2> current_tex_handles_ = {-2, -2};
+        // The diffuse texture's [render] options, the defaults for a texture without any
+        AtxSpec::Render current_tex_render_;
+        // Of the last set_mode, which current_mode_ can forget before the draw
+        rf::gr::TextureSource current_texture_source_ = rf::gr::TEXTURE_SOURCE_NONE;
         int current_detail_tex_handle_ = -2;
         int current_detail_material_ = 0;
         std::optional<ID3D11ShaderResourceView*> current_detail_srv_;

@@ -140,6 +140,7 @@ std::vector<Setting> settings_of(PreferencesDialog& dlg)
         {"Alpine", "ShowBackFaces", "", SettingKind::flag, &alpine.show_back_faces},
         {"Alpine", "FullbrightMeshes", "", SettingKind::flag, &alpine.fullbright_meshes},
         {"Alpine", "ShowDecals", "", SettingKind::flag, &alpine.show_decals},
+        {"Alpine", "AnimateTextures", "", SettingKind::flag, &alpine.animate_textures},
         {"Alpine", "ShowWireframe", "", SettingKind::flag, &alpine.show_wireframe},
         {"Alpine", "WireframeOverlay", "", SettingKind::flag, &alpine.wireframe_overlay},
         {"Alpine", "RepairBuildHoles", "", SettingKind::flag, &alpine.repair_build_holes},

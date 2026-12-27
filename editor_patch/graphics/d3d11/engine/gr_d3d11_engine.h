@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "../../../vtypes.h"
+#include "../../../bitmap_loaders.h"
 #include "../../../level.h"
 #include "../../../textures.h"
 #include "../../../alpine_lightmaps.h"
@@ -572,14 +573,19 @@ namespace gr::d3d11::engine
     {
     }
 
-    inline int live_feed_bitmap([[maybe_unused]] int bm_handle)
+    inline int substitute_bitmap(int bm_handle)
     {
-        return -1;
+        return editor_animation_frame(bm_handle);
     }
 
-    inline bool bitmap_user_mipmap([[maybe_unused]] int bm_handle)
+    inline bool bitmap_auto_mips([[maybe_unused]] int bm_handle)
     {
         return false;
+    }
+
+    inline const AtxSpec::Render* texture_render_params(int bm_handle)
+    {
+        return editor_atx_render_params(bm_handle);
     }
 
     inline bool detail_textures_enabled()
