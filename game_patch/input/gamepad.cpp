@@ -121,8 +121,23 @@ struct MenuNavState
     SDL_JoystickID camera_click_device = 0;
 };
 
-// 1€ Filter
-// https://github.com/casiez/OneEuroFilter - https://gery.casiez.net/1euro/
+// 1€ filter, adapted from https://github.com/casiez/OneEuroFilter (cpp/OneEuroFilter.cpp)
+// Copyright 2019 Inria, BSD 3-Clause License, see resources/licensing-info.txt
+struct LowPassFilter
+{
+    bool  initialized = false;
+    float last_raw = 0.0f;
+    float last_filtered = 0.0f;
+
+    float filter(float value, float alpha)
+    {
+        last_filtered = initialized ? alpha * value + (1.0f - alpha) * last_filtered : value;
+        last_raw = value;
+        initialized = true;
+        return last_filtered;
+    }
+};
+
 struct OneEuroFilter
 {
     static constexpr float default_mincutoff = 1.5f;
@@ -131,37 +146,29 @@ struct OneEuroFilter
     float beta      = default_beta;
     float dcutoff   = 1.0f;
 
-    void reset() { first_time = true; }
-
-    float filter(float x, float rate)
+    void reset()
     {
-        float dx;
-        if (first_time) {
-            first_time = false;
-            x_hat  = x;
-            dx_hat = 0.0f;
-            x_prev = x;
-            return x;
-        }
-        dx     = (x - x_prev) * rate;
-        float a_d  = alpha(rate, dcutoff);
-        dx_hat = a_d * dx + (1.0f - a_d) * dx_hat;
-        float a    = alpha(rate, mincutoff + beta * std::abs(dx_hat));
-        x_hat  = a * x + (1.0f - a) * x_hat;
-        x_prev = x;
-        return x_hat;
+        x = {};
+        dx = {};
+    }
+
+    float filter(float value, float freq)
+    {
+        // Upstream now measures speed from the filtered value; the smoothing range is tuned for the raw one.
+        float dvalue = x.initialized ? (value - x.last_raw) * freq : 0.0f;
+        float edvalue = dx.filter(dvalue, alpha(dcutoff, freq));
+        float cutoff = mincutoff + beta * std::abs(edvalue);
+        return x.filter(value, alpha(cutoff, freq));
     }
 
 private:
-    bool  first_time = true;
-    float x_hat  = 0.0f;
-    float dx_hat = 0.0f;
-    float x_prev = 0.0f;
+    LowPassFilter x;
+    LowPassFilter dx;
 
-    static float alpha(float rate, float cutoff)
+    static float alpha(float cutoff, float freq)
     {
-        float tau = 1.0f / (6.2831853f * cutoff);
-        float te  = 1.0f / rate;
+        float te = 1.0f / freq;
+        float tau = 1.0f / (2.0f * std::numbers::pi_v<float> * cutoff);
         return 1.0f / (1.0f + tau / te);
     }
 };
@@ -2189,13 +2196,8 @@ void gamepad_apply_vehicle_driver_input(rf::Entity* vehicle)
     if (is_gamepad_input_active() && is_local_player_vehicle(vehicle) && gamepad_driver_steers_hull()
         && !(rf::keep_mouse_centered && vehicle_physics_camera_owns_driver_look())) {
         VehicleFlightTuning tuning;
-        if (vehicle_damage_class(vehicle) == VDC_FIGHTER && vehicle->info->name == "Fighter01"
-            && vehicle_physics_class_flight_tuning(VDC_FIGHTER, tuning)) {
-            apply_vehicle_camera_input(vehicle, engine_pitch_axis_scale, &tuning);
-        }
-        else {
-            apply_vehicle_camera_input(vehicle, engine_pitch_axis_scale);
-        }
+        const bool has_tuning = vehicle_physics_class_flight_tuning(vehicle_damage_class(vehicle), tuning);
+        apply_vehicle_camera_input(vehicle, engine_pitch_axis_scale, has_tuning ? &tuning : nullptr);
     }
 }
 
