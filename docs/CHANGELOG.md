@@ -47,6 +47,8 @@ Version 1.6.0 (TBD): Not yet released
 - Fix the level editor leaking a hidden window each time Texture mode was entered
 - Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
 - Fix Esc in a level editor Brush panel field disabling the panel
+- Fix vehicles being too dark, and jeep wheels and guns being full bright, with vertex mesh lighting (Direct3D 11 renderer only)
+- Fix `Corona` and `Rope Emitter` glare colors not tinting their corona and volumetric bitmaps in game
 - Fix the `material` of ATX textures being ignored by impact sounds and effects
 - Fix ATX textures turning black with an `alpha_mask` on 24-bit frames, and with most `format` conversions
 - Fix the `alpha_mask` of ATX textures having no effect at a distance

@@ -8,7 +8,9 @@
 
 namespace rf
 {
+    struct Entity;
     struct GRoom;
+    struct MeshRenderParams;
     struct Particle;
     struct ParticleEmitter;
 }
@@ -38,6 +40,9 @@ namespace gr::d3d11 {
     // While set, meshes draw with rf::gr::relevant_lights as they are instead of gathering the level's lights at
     // the mesh, for a mesh shown apart from the level such as a menu preview. Returns the previous setting.
     bool set_skip_mesh_light_gather(bool skip);
+    // In the vertex lighting modes an entity's static mesh is drawn in its ambient color alone, so it needs the scale
+    // and bias character meshes get.
+    void apply_entity_static_mesh_ambient(const rf::Entity& ep, rf::MeshRenderParams& params);
     void invalidate_texture_cache();
     int render_target_generation();
     void update_window_mode();
