@@ -67,6 +67,7 @@ private:
     // The user changed the filter, the sort or the list, which shows at once even under the cursor.
     bool rebuild_view_ = false;
     int top_ = 0;
+    float analog_rows_ = 0.0f; // controller scroll short of a whole row
     int visible_ = 1;
     bool scroll_to_selection_ = false;
     // The keyboard moved the selection last, so the card follows it.

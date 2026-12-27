@@ -99,7 +99,7 @@ FormLine form_row(UiContext& ctx, const FormRow& row, const FormFonts& fonts)
     }
 
     FormLine line{r, line_ctl_right, row.enabled, hovered || focused, false, fonts.body};
-    if (row.modified && row.enabled && row.reset_id != 0) {
+    if (row.modified && (row.enabled || row.resettable_while_disabled) && row.reset_id != 0) {
         const UiRect reset_rect{ctl_right - reset_w, r.y + (r.h - reset_w) / 2, reset_w, reset_w};
         line.reset = skin_icon_button(ctx, reset_rect, "af_reset_icon", skin::amber, skin::ink_title, row.reset_id);
     }

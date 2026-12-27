@@ -77,6 +77,7 @@
 #include "../input/bind_context.h"
 #include "../input/input.h"
 #include "../input/gamepad.h"
+#include "../input/rumble.h"
 #include "../rf/gr/gr.h"
 #include "../rf/multi.h"
 #include "../rf/level.h"
@@ -170,6 +171,7 @@ CodeInjection cleanup_game_hook{
         cancel_awp_download();
         menu_scene_stop();
         discord_presence_shutdown();
+        gamepad_shutdown();
         debug_cleanup();
     },
 };
@@ -198,12 +200,12 @@ FunHook<int()> rf_do_frame_hook{
         debug_do_frame_pre();
         rf::os_poll();
         high_fps_update();
+        gamepad_do_frame();
         server_do_frame();
         riot_shield_do_frame();
         client_bot_do_frame();
         koth_do_frame();
         payload_do_frame(); // before the stock frame moves the cart
-        gamepad_do_frame(); // Gamepad support
         bagman_do_frame();
         powerups_do_frame();
         jetpack_do_frame();
@@ -309,6 +311,8 @@ FunHook<int(rf::String&, rf::String&, char*)> level_load_hook{
     0x0045C540,
     [](rf::String& level_filename, rf::String& save_filename, char* error) {
         xlog::info("Loading level: {}", level_filename);
+        gamepad_stop_rumble(); // SDL does not run during the load, so a rumble would last all of it
+        rumble_weapon_reset();
         evaluate_pow2tex(level_filename);
         waypoints_level_reset();
         projector_clear_all();
@@ -432,9 +436,6 @@ FunHook<void(bool)> level_init_post_hook{
                 && g_alpine_game_config.autodl_download_awps && !waypoints_awp_download_pending()) {
                 start_awp_download_for_installed_map(std::string{rf::level.filename.c_str()}, 1);
             }
-
-            gamepad_stop_rumble(); // ensure no rumble bleeds in from the previous level
-            waypoints_level_init();
 
             apply_maximum_fps(); // set maximum FPS based on game state
             process_queued_spawn_points_from_items();

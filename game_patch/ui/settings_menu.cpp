@@ -447,8 +447,8 @@ const char* bind_context_description(BindContextId ctx)
     }
 }
 
-// The device the columns describe. The keyboard/mouse pair and the controller have a runtime; VR
-// is selectable but every cap is inert.
+// The device the columns describe. The keyboard/mouse pair and the controller have a runtime; VR,
+// whose caps are inert, is not offered (see the device strip).
 enum class BindDevice
 {
     Keyboard,
@@ -478,7 +478,6 @@ bool bind_pad_live()
     return g_bind_device == BindDevice::Controller;
 }
 
-// True when the action rows can be edited on the current device.
 bool bind_rows_live()
 {
     return bind_device_live() || bind_pad_live();
@@ -625,6 +624,9 @@ struct BindPending
     // The focus the dialog took, handed back as it closes.
     UiId focus = 0;
     bool focus_visible = false;
+    // Set for a controller capture; scan then holds the controller code.
+    bool pad = false;
+    int pad_slot = 0;
 };
 
 BindPending g_bind_pending;
@@ -719,6 +721,20 @@ BindOverride bind_override_or_inherit(int index)
         return *value;
     }
     return BindOverride{{bind_inherit, bind_inherit}, bind_inherit, {bind_inherit, bind_inherit}};
+}
+
+// Drops one device's fields from the edited context's override, keeping the other device's. An
+// all-inherit result drops the override.
+void bind_override_drop_device(int index, bool pad)
+{
+    BindOverride value = bind_override_or_inherit(index);
+    if (pad) {
+        value.pad_codes[0] = value.pad_codes[1] = bind_inherit;
+    }
+    else {
+        value.scan_codes[0] = value.scan_codes[1] = value.mouse_btn_id = bind_inherit;
+    }
+    bind_context_set_override(g_bind_context, index, value);
 }
 
 // Exclusive assignment inside a non-Global context: the conflicting action gets an override of
@@ -906,10 +922,9 @@ void bind_clear(int index, bool mouse)
     bind_note_changed();
 }
 
-// Controller bindings use separate gameplay, menu, and multiplayer tables.
-// Exclusive assignment inside a non-Global context, as for keys: the conflicting action gets an
-// override of its own that unbinds the slot here, leaving its Global binding untouched.
-void bind_pad_assign_context(UiContext& ctx, int index, int slot, int code)
+// Exclusive within the action's controller table (gameplay, menu or multiplayer), as for keys: the
+// conflicting action gets a context override that unbinds the slot, leaving its Global binding alone.
+void bind_pad_assign_context(int index, int slot, int code, std::vector<std::string>& cleared)
 {
     const int total = bind_context_binding_count();
     const bool menu_only = gamepad_is_menu_only_action(index);
@@ -920,7 +935,6 @@ void bind_pad_assign_context(UiContext& ctx, int index, int slot, int code)
     }
     self.pad_codes[slot] = static_cast<int16_t>(code);
 
-    std::vector<std::string> cleared;
     for (int i = 0; i < total; ++i) {
         // Actions in separate tables may use the same controller input.
         if (i == index || gamepad_is_menu_only_action(i) != menu_only
@@ -942,8 +956,25 @@ void bind_pad_assign_context(UiContext& ctx, int index, int slot, int code)
         }
     }
     bind_context_set_override(g_bind_context, index, self);
-    bind_note_changed();
-    bind_toast_unbound(ctx, cleared);
+}
+
+// The first other action in the edited context whose controller table holds this code, or -1.
+int bind_pad_conflict(int index, int code)
+{
+    const bool menu_only = gamepad_is_menu_only_action(index);
+    const bool multiplayer_only = gamepad_is_multiplayer_action(index);
+    const int total = bind_context_binding_count();
+    for (int i = 0; i < total; ++i) {
+        if (i == index || gamepad_is_menu_only_action(i) != menu_only
+            || gamepad_is_multiplayer_action(i) != multiplayer_only) {
+            continue;
+        }
+        const BindOverride other = bind_effective(i);
+        if (other.pad_codes[0] == code || other.pad_codes[1] == code) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 void bind_pad_assign(UiContext& ctx, int index, int slot, int code)
@@ -951,11 +982,13 @@ void bind_pad_assign(UiContext& ctx, int index, int slot, int code)
     if (!bind_pad_live() || index < 0 || index >= bind_context_binding_count()) {
         return;
     }
+    std::vector<std::string> cleared;
     if (g_bind_context != BindContextId::Global) {
-        bind_pad_assign_context(ctx, index, slot, code);
+        bind_pad_assign_context(index, slot, code, cleared);
+        bind_note_changed();
+        bind_toast_unbound(ctx, cleared);
         return;
     }
-    std::vector<std::string> cleared;
     const int displaced = gamepad_bind_action(index, slot, code);
     if (displaced >= 0) {
         cleared.push_back(std::string{bind_action_name(displaced)});
@@ -986,11 +1019,53 @@ void bind_pad_clear(int index, int slot)
     bind_note_changed();
 }
 
-// Puts bindings [first, last) of the edited context back: the factory values on Global, the Global
-// values (no override) in a context. They win: any other action holding an input they take back
-// loses it. Not stock's reset, which leaves scan_codes[1] alone and cannot restore the Alpine rows.
+// The controller side of bindings_reset_range: the default codes on Global; in a context, the
+// Global values plus the context's own defaults. Other actions in the same table lose what they take.
+void bindings_pad_reset_range(UiContext& ctx, int first, int last)
+{
+    first = std::max(first, 0);
+    last = std::min(last, bind_context_binding_count());
+    std::vector<std::string> cleared;
+    if (g_bind_context == BindContextId::Global) {
+        for (int i = first; i < last; ++i) {
+            const std::array<int, 2> codes = gamepad_default_action_codes(i);
+            for (int slot = 0; slot < 2; ++slot) {
+                const int displaced = gamepad_bind_action(i, slot, codes[slot]);
+                if (displaced >= 0 && (displaced < first || displaced >= last)) {
+                    cleared.emplace_back(bind_action_name(displaced));
+                }
+            }
+        }
+        if (bind_context_dedupe_against_global()) {
+            ctx.push_toast("CONTEXT OVERRIDES UNBOUND");
+        }
+    }
+    else {
+        for (int i = first; i < last; ++i) {
+            bind_override_drop_device(i, true);
+        }
+        for (int i = first; i < last; ++i) {
+            if (const int code = gamepad_context_default_code(g_bind_context, i); code >= 0) {
+                bind_pad_assign_context(i, 0, code, cleared);
+            }
+        }
+    }
+    std::ranges::sort(cleared);
+    cleared.erase(std::unique(cleared.begin(), cleared.end()), cleared.end());
+    bind_note_changed();
+    bind_toast_unbound(ctx, cleared);
+}
+
+// Puts the bindings [first, last) of the edited context and shown device back: for keys and mouse,
+// the factory values on Global, the Global values in a context. They win: any other action holding an
+// input they take back loses it. Not stock's reset, which leaves scan_codes[1] alone and cannot restore
+// the Alpine rows.
 void bindings_reset_range(UiContext& ctx, int first, int last)
 {
+    if (bind_pad_live()) {
+        bindings_pad_reset_range(ctx, first, last);
+        return;
+    }
     rf::ControlConfig* cc = bind_context_controls();
     const int total = bind_context_binding_count();
     if (!cc) {
@@ -1009,7 +1084,7 @@ void bindings_reset_range(UiContext& ctx, int first, int last)
             item.aux_btn_id = item.default_aux_btn_id;
         }
         else {
-            bind_context_clear_override(g_bind_context, i);
+            bind_override_drop_device(i, false);
         }
         restored.push_back(bind_effective(i));
     }
@@ -1117,8 +1192,17 @@ void bind_poll_capture(UiContext& ctx)
     }
     if (ctx.take_key_capture(g_capture.id, scan, mouse, cancelled)) {
         if (!cancelled) {
+            // Taking an input from another action asks first; the dialog seats on CANCEL.
             if (g_capture.pad) {
-                bind_pad_assign(ctx, g_capture.row, g_capture.pad_slot, scan);
+                if (const int other = bind_pad_conflict(g_capture.row, scan); other >= 0) {
+                    g_bind_pending = BindPending{g_capture.row, scan, -1, false, other, ctx.focus_id(),
+                                                 ctx.focus_visible(), true, g_capture.pad_slot};
+                    g_modal = Modal::RebindConflict;
+                    ctx.set_focus(ui_id("modal_cancel"), false);
+                }
+                else {
+                    bind_pad_assign(ctx, g_capture.row, g_capture.pad_slot, scan);
+                }
             }
             else if (const int other = bind_conflict(g_capture.row, scan, mouse); other >= 0) {
                 g_bind_pending = BindPending{g_capture.row, scan, mouse, g_capture.mouse, other,
@@ -1374,27 +1458,11 @@ void nest_sub_options(std::vector<Entry>& entries)
     }
 }
 
-bool row_hidden_without_dual_touchpads(const SettingRow& row)
-{
-    if (row.category != SettingCategory::Input || !row.subcategory
-        || std::string_view{row.subcategory} != "Controller - Touchpad") {
-        return false;
-    }
-    const std::string_view id{row.id};
-    if (id == "gamepad_single_touchpad_camera") {
-        return !gamepad_is_touchpad_supported() || gamepad_has_dual_touchpads();
-    }
-    if (id == "gamepad_swap_touchpads") {
-        return !gamepad_has_dual_touchpads();
-    }
-    return !gamepad_touchpad_camera_available();
-}
-
 std::vector<Entry> build_category_entries(SettingCategory category)
 {
     std::vector<const SettingRow*> rows;
     for (const SettingRow* row : settings_in_category(category)) {
-        if (!setting_hidden_in_menu(*row) && !row_hidden_without_dual_touchpads(*row)) {
+        if (!setting_hidden_in_menu(*row)) {
             rows.push_back(row);
         }
     }
@@ -1466,7 +1534,7 @@ std::vector<Entry> build_search_entries(std::string_view query, std::vector<std:
     for (const SettingCategory category : category_order) {
         bool captioned = false;
         for (const SettingRow* row : settings_in_category(category)) {
-            if ((row->flags & SF_HIDDEN) || row_hidden_without_dual_touchpads(*row) || !row_matches(*row, query)) {
+            if (setting_hidden_in_search(*row) || !row_matches(*row, query)) {
                 continue;
             }
             if (!captioned) {
@@ -1495,7 +1563,8 @@ std::vector<Entry> build_search_entries(std::string_view query, std::vector<std:
             }
             if (!captioned) {
                 entries.push_back(Entry{EntryKind::SubHeader,
-                                        g_bind_device == BindDevice::Controller ? "Controller bindings" : "Key bindings",
+                                        g_bind_device == BindDevice::Controller ? "Controller bindings"
+                                                                                : "Key bindings",
                                         nullptr, nullptr, -1, form_sub_header_h});
                 captioned = true;
             }
@@ -1549,7 +1618,7 @@ int panel_slider_readout_w(const UiContext& ctx, const std::vector<Entry>& entri
     }
     else {
         for (const SettingRow* row : settings_in_category(*category)) {
-            if (!(row->flags & SF_HIDDEN) && !row_hidden_without_dual_touchpads(*row)) {
+            if (!setting_hidden_in_search(*row)) {
                 out = std::max(out, row_slider_readout_w(ctx, *row, font));
             }
         }
@@ -1625,11 +1694,6 @@ void do_action_choice_widget(UiContext& ctx, const SettingRow& row, const FormLi
     if (form_dropdown(ctx, line, id, choices.items, pos, font)) {
         write_row(row, std::to_string(choices.actions[pos]));
     }
-}
-
-bool is_controller_debug_action(std::string_view action)
-{
-    return action == "gyro_reset_partial" || action == "gyro_reset_full" || action == "joy_reset";
 }
 
 void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, const Fonts& fonts,
@@ -1759,7 +1823,8 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
             const int count = static_cast<int>(offered.size());
             const int value = static_cast<int>(std::lround(row_float(row,
                 static_cast<float>(setting_enum_value(row, offered[0])))));
-            int pos = -1;
+            const bool dropdown = (row.flags & SF_DROPDOWN) != 0;
+            int pos = dropdown ? -1 : 0;
             for (int i = 0; i < count; ++i) {
                 if (setting_enum_value(row, offered[i]) == value) {
                     pos = i;
@@ -1771,8 +1836,6 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
             for (const int i : offered) {
                 items.emplace_back(row.enum_labels[i]);
             }
-            const std::string_view row_id{row.id};
-            const bool dropdown = pos < 0 || row_id == "gamepad_gyro_ratcheting";
             if (dropdown ? form_dropdown(ctx, line, id, items, pos, font)
                          : form_choice(ctx, line, id, items, pos, font)) {
                 write_row(row, std::to_string(setting_enum_value(row, offered[pos])));
@@ -1826,21 +1889,11 @@ void do_row_widget(UiContext& ctx, const SettingRow& row, const FormLine& line, 
             break;
         }
         case SettingWidget::Action: {
-            const std::string_view action{row.id};
-            if (is_controller_debug_action(action)) {
-                const UiRect r = form_control_rect(ctx, line, skin::control_w, 44.0f);
-                if (skin_button(ctx, r, "RESET", fonts.body_bold, SkinButton::Secondary, enabled, id)) {
-                    if (action == "gyro_reset_partial") {
-                        rf::console::do_command("gyro_reset partial");
-                    }
-                    else if (action == "gyro_reset_full") {
-                        rf::console::do_command("gyro_reset full");
-                    }
-                    else {
-                        rf::console::do_command("joy_reset");
-                    }
-                    ui_play_click();
-                }
+            const UiRect r = form_control_rect(ctx, line, skin::control_w, 44.0f);
+            const char* caption = row.action_label ? row.action_label : "RESET";
+            if (skin_button(ctx, r, caption, fonts.body_bold, SkinButton::Secondary, enabled, id)) {
+                setting_run_apply(row);
+                ui_play_click();
             }
             break;
         }
@@ -1888,6 +1941,7 @@ void do_row(UiContext& ctx, const SettingRow& row, const UiRect& row_rect, const
         .enabled = row_widget_enabled(row),
         .modified = setting_is_modified_from_default(row),
         .reset_id = ui_id("rowreset", desc_id_for(row)),
+        .resettable_while_disabled = !setting_locked_reason(row) && setting_has_setter(row),
         .badges = std::span{badges, static_cast<std::size_t>(badge_count)},
         .desc_id = desc_id_for(row),
         .tree = tree,
@@ -2034,7 +2088,7 @@ void do_bind_group(UiContext& ctx, const UiRect& r, const char* caption, int gro
         rf::gr::string(d.x + (mouse_x - r.x), dy, col2, fonts.caption);
     }
 
-    if (!bind_device_live() || g_capture.row >= 0) {
+    if (!bind_rows_live() || g_capture.row >= 0) {
         return;
     }
     // In line with the rows' override revert arrows.
@@ -2053,137 +2107,22 @@ void do_bind_group(UiContext& ctx, const UiRect& r, const char* caption, int gro
     }
 }
 
-// Context override affordance: gold chip plus the revert arrow, which drops the override of the
-// shown device and puts the row back on its Global binding.
-void do_bind_override_badge(UiContext& ctx, const UiRect& r, int key_x, int index, const Fonts& fonts)
+// What one device shows in a binding row's two caps.
+struct BindCaps
 {
-    if (!bind_is_override(index)) {
-        return;
-    }
-    const int badge_h = skin_px(ctx, skin::badge_h);
-    const int badge_w = skin_badge_width(ctx, "OVERRIDE", fonts.caption, false);
-    const int icon = skin_px(ctx, skin::icon_size);
-    const UiRect badge{key_x - badge_w - icon - skin_px(ctx, 20.0f),
-                       r.y + (r.h - badge_h) / 2, badge_w, badge_h};
-    skin_badge(ctx, badge, "OVERRIDE", skin::badge_override, fonts.caption, nullptr, false);
-    const UiRect revert{badge.x + badge_w + skin_px(ctx, 6.0f), r.y + (r.h - icon) / 2, icon, icon};
-    if (!ctx.draw && ui_hover(ctx, revert)) {
-        g_desc_custom = "Use the global binding again.";
-    }
-    if (skin_icon_button(ctx, revert, "af_revert_icon", skin::amber, skin::ink_title,
-                         ui_id("bindrevert", index))) {
-        // An all-inherit value drops the override, so only the other device's fields can survive.
-        BindOverride value = bind_override_or_inherit(index);
-        if (bind_pad_live()) {
-            value.pad_codes[0] = value.pad_codes[1] = bind_inherit;
-        }
-        else {
-            value.scan_codes[0] = value.scan_codes[1] = value.mouse_btn_id = bind_inherit;
-        }
-        bind_context_set_override(g_bind_context, index, value);
-        bind_note_changed();
-        ui_play_click();
-    }
-}
+    std::string text[2];
+    bool bound[2] = {};
+    bool inherited[2] = {};
+    bool capturing[2] = {};
+    const char* prompt[2] = {};
+    bool enabled = false;
+    void (*activate)(UiContext& ctx, int index, int slot) = nullptr;
+    void (*clear)(int index, int slot) = nullptr;
+};
 
-// A controller row: BUTTON and ALT each hold one button or trigger.
-void do_pad_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
+void do_bind_row_frame(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts, const char* hover_desc,
+                       const BindCaps& caps)
 {
-    const int inset = skin_px(ctx, form_row_inset);
-    int key_x = 0;
-    int mouse_x = 0;
-    int col_w = 0;
-    bind_columns(ctx, r, key_x, mouse_x, col_w);
-    const int cap_w = skin_px(ctx, skin::keycap_w);
-    const int cap_h = skin_px(ctx, skin::keycap_h);
-    const int cap_y = r.y + (r.h - cap_h) / 2;
-
-    const bool live = bind_pad_live();
-    const bool capturing_main = live && g_capture.row == index && g_capture.pad && g_capture.pad_slot == 0;
-    const bool capturing_alt = live && g_capture.row == index && g_capture.pad && g_capture.pad_slot == 1;
-    // While one row listens, no other cap may start a second capture.
-    const bool enabled = live && (g_capture.row < 0 || g_capture.row == index);
-
-    const bool hovered = ui_hover(ctx, r);
-    const bool focused = ctx.focus_visible()
-        && (ctx.focus_id() == ui_id("bindkey", index) || ctx.focus_id() == ui_id("bindmouse", index));
-    if (!ctx.draw && hovered) {
-        g_desc_custom = std::format(
-            "Click a cap, then press a controller button or trigger. ESC Key or {} Button cancels.",
-            gamepad_get_scan_code_name(CTRL_GAMEPAD_SCAN_BASE + SDL_GAMEPAD_BUTTON_START));
-    }
-
-    if (ctx.draw) {
-        const UiRect d = ui_draw_rect(ctx, r);
-        form_draw_row_backing(ctx, d, focused);
-        rf::gr::set_color(form_label_color(true, hovered, focused));
-        const int label_w = std::max(0, (key_x - r.x) - inset - skin_px(ctx, 12.0f));
-        rf::gr::string(d.x + inset, d.y + (d.h - rf::gr::get_font_height(fonts.body)) / 2,
-                       ui_fit_middle(bind_action_name(index), label_w, fonts.body).c_str(), fonts.body);
-    }
-
-    do_bind_override_badge(ctx, r, key_x, index, fonts);
-
-    // A cap the context does not override shows the Global value dimmed; inheritance is per cap.
-    const BindOverride* override_value = g_bind_context != BindContextId::Global
-        ? bind_context_override(g_bind_context, index) : nullptr;
-    const BindOverride values = bind_effective(index);
-    std::string texts[2];
-    bool bound[2];
-    bool inherited[2];
-    for (int slot = 0; slot < 2; ++slot) {
-        const int code = values.pad_codes[slot];
-        const std::string name = code >= 0 ? std::string{gamepad_get_scan_code_name(code)} : std::string{};
-        bound[slot] = !name.empty();
-        inherited[slot] = g_bind_context != BindContextId::Global
-            && (!override_value || override_value->pad_codes[slot] == bind_inherit);
-        // An inherited cap shows the Global value behind a globe, and nothing when Global has none.
-        texts[slot] = name.empty() && !inherited[slot] ? std::string{"-"} : name;
-    }
-    // A listening cap takes both columns and the sibling stands down.
-    const int span_w = mouse_x + col_w - key_x;
-
-    if (!capturing_alt) {
-        const UiRect key_rect{key_x, cap_y, capturing_main ? span_w : cap_w, cap_h};
-        const SkinKeyCapResult key_cap = skin_key_cap(ctx, key_rect,
-            capturing_main ? "PRESS A BUTTON..." : texts[0].c_str(), bound[0], capturing_main, enabled,
-            ui_id("bindkey", index), fonts.body, inherited[0]);
-        if (key_cap.activated) {
-            bind_begin_capture(ctx, index, false, ui_id("bindkey", index), true, 0);
-            ui_play_click();
-        }
-        else if (key_cap.cleared) {
-            bind_pad_clear(index, 0);
-            ui_play_click();
-        }
-    }
-
-    if (!capturing_main) {
-        const UiRect alt_rect{capturing_alt ? key_x : mouse_x, cap_y, capturing_alt ? span_w : cap_w, cap_h};
-        const SkinKeyCapResult alt_cap = skin_key_cap(ctx, alt_rect,
-            capturing_alt ? "PRESS A BUTTON..." : texts[1].c_str(), bound[1], capturing_alt, enabled,
-            ui_id("bindmouse", index), fonts.body, inherited[1]);
-        if (alt_cap.activated) {
-            bind_begin_capture(ctx, index, false, ui_id("bindmouse", index), true, 1);
-            ui_play_click();
-        }
-        else if (alt_cap.cleared) {
-            bind_pad_clear(index, 1);
-            ui_play_click();
-        }
-    }
-}
-
-void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
-{
-    rf::ControlConfig* cc = bind_context_controls();
-    if (!cc || index < 0 || index >= bind_context_binding_count()) {
-        return;
-    }
-    if (g_bind_device == BindDevice::Controller) {
-        do_pad_bind_row(ctx, r, index, fonts);
-        return;
-    }
     const int pad = skin_px(ctx, form_row_inset);
     int key_x = 0;
     int mouse_x = 0;
@@ -2193,19 +2132,11 @@ void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
     const int cap_h = skin_px(ctx, skin::keycap_h);
     const int cap_y = r.y + (r.h - cap_h) / 2;
 
-    const bool live = bind_device_live();
-    const bool capturing_key = live && g_capture.row == index && !g_capture.mouse;
-    const bool capturing_mouse = live && g_capture.row == index && g_capture.mouse;
-    // While one row listens, no other cap may start a second capture.
-    const bool enabled = live && (g_capture.row < 0 || g_capture.row == index);
-
     const bool hovered = ui_hover(ctx, r);
     const bool focused = ctx.focus_visible()
         && (ctx.focus_id() == ui_id("bindkey", index) || ctx.focus_id() == ui_id("bindmouse", index));
     if (!ctx.draw && hovered) {
-        g_desc_custom = live
-            ? "Click a key to rebind it. Esc cancels; right-click or the x unbinds."
-            : bind_device_description(g_bind_device);
+        g_desc_custom = hover_desc;
     }
 
     if (ctx.draw) {
@@ -2218,76 +2149,144 @@ void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
                        fonts.body);
     }
 
-    // Context override affordance: gold chip plus the revert arrow, which drops the override and
-    // puts the row back on its Global binding.
-    do_bind_override_badge(ctx, r, key_x, index, fonts);
+    // Context override affordance: gold chip plus the revert arrow, which drops the override of the
+    // shown device and puts the row back on its Global binding.
+    if (bind_is_override(index)) {
+        const int badge_h = skin_px(ctx, skin::badge_h);
+        const int badge_w = skin_badge_width(ctx, "OVERRIDE", fonts.caption, false);
+        const int icon = skin_px(ctx, skin::icon_size);
+        const UiRect badge{key_x - badge_w - icon - skin_px(ctx, 20.0f),
+                           r.y + (r.h - badge_h) / 2, badge_w, badge_h};
+        skin_badge(ctx, badge, "OVERRIDE", skin::badge_override, fonts.caption, nullptr, false);
+        const UiRect revert{badge.x + badge_w + skin_px(ctx, 6.0f), r.y + (r.h - icon) / 2, icon, icon};
+        if (!ctx.draw && ui_hover(ctx, revert)) {
+            g_desc_custom = "Use the global binding again.";
+        }
+        if (skin_icon_button(ctx, revert, "af_revert_icon", skin::amber, skin::ink_title,
+                             ui_id("bindrevert", index))) {
+            bind_override_drop_device(index, bind_pad_live());
+            bind_note_changed();
+            ui_play_click();
+        }
+    }
 
-    // A cap the context does not override shows the Global value dimmed; the non-keyboard devices
-    // have nothing to show at all. Inheritance is per field, so one cap can be overridden while the
-    // other still follows Global.
+    // A listening cap takes both columns and the sibling stands down: the prompt is far wider
+    // than one column, and the sibling could otherwise start a second capture underneath it.
+    const int span_w = mouse_x + col_w - key_x;
+    if (!ctx.draw && g_capture.row < 0
+        && ((caps.inherited[0] && ui_hover(ctx, UiRect{key_x, cap_y, cap_w, cap_h}))
+            || (caps.inherited[1] && ui_hover(ctx, UiRect{mouse_x, cap_y, cap_w, cap_h})))) {
+        g_desc_custom = "Inherited from Global. Bind here to override it.";
+    }
+
+    for (int slot = 0; slot < 2; ++slot) {
+        if (caps.capturing[1 - slot]) {
+            continue;
+        }
+        const UiId id = ui_id(slot == 0 ? "bindkey" : "bindmouse", index);
+        const UiRect cap_rect{caps.capturing[slot] || slot == 0 ? key_x : mouse_x, cap_y,
+                              caps.capturing[slot] ? span_w : cap_w, cap_h};
+        const SkinKeyCapResult cap = skin_key_cap(ctx, cap_rect,
+            caps.capturing[slot] ? caps.prompt[slot] : caps.text[slot].c_str(),
+            caps.bound[slot], caps.capturing[slot], caps.enabled, id, fonts.body, caps.inherited[slot]);
+        if (cap.activated) {
+            caps.activate(ctx, index, slot);
+            ui_play_click();
+        }
+        else if (cap.cleared) {
+            caps.clear(index, slot);
+            ui_play_click();
+        }
+    }
+}
+
+void do_pad_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
+{
+    const bool live = bind_pad_live();
+    BindCaps caps;
+    for (int slot = 0; slot < 2; ++slot) {
+        caps.capturing[slot] = live && g_capture.row == index && g_capture.pad && g_capture.pad_slot == slot;
+        caps.prompt[slot] = "PRESS A BUTTON...";
+    }
+    // While one row listens, no other cap may start a second capture.
+    caps.enabled = live && (g_capture.row < 0 || g_capture.row == index);
+
+    // A cap the context does not override shows the Global value dimmed; inheritance is per cap.
+    const BindOverride* override_value = g_bind_context != BindContextId::Global
+        ? bind_context_override(g_bind_context, index) : nullptr;
+    const BindOverride values = bind_effective(index);
+    for (int slot = 0; slot < 2; ++slot) {
+        const int code = values.pad_codes[slot];
+        const std::string name = code >= 0 ? std::string{gamepad_get_scan_code_name(code)} : std::string{};
+        caps.bound[slot] = !name.empty();
+        caps.inherited[slot] = g_bind_context != BindContextId::Global
+            && (!override_value || override_value->pad_codes[slot] == bind_inherit);
+        // An inherited cap shows the Global value behind a globe, and nothing when Global has none.
+        caps.text[slot] = name.empty() && !caps.inherited[slot] ? std::string{"-"} : name;
+    }
+    caps.activate = [](UiContext& ctx, int index, int slot) {
+        bind_begin_capture(ctx, index, false, ui_id(slot == 0 ? "bindkey" : "bindmouse", index), true, slot);
+    };
+    caps.clear = [](int index, int slot) { bind_pad_clear(index, slot); };
+
+    const std::string hover_desc = std::format(
+        "Click a button to rebind it. Esc or {} cancels; right-click or the x unbinds.",
+        gamepad_get_start_button_name());
+    do_bind_row_frame(ctx, r, index, fonts, hover_desc.c_str(), caps);
+}
+
+void do_bind_row(UiContext& ctx, const UiRect& r, int index, const Fonts& fonts)
+{
+    rf::ControlConfig* cc = bind_context_controls();
+    if (!cc || index < 0 || index >= bind_context_binding_count()) {
+        return;
+    }
+    if (g_bind_device == BindDevice::Controller) {
+        do_pad_bind_row(ctx, r, index, fonts);
+        return;
+    }
+    const bool live = bind_device_live();
+    BindCaps caps;
+    caps.capturing[0] = live && g_capture.row == index && !g_capture.mouse;
+    caps.capturing[1] = live && g_capture.row == index && g_capture.mouse;
+    caps.prompt[0] = "PRESS A KEY...";
+    caps.prompt[1] = "PRESS A BUTTON...";
+    // While one row listens, no other cap may start a second capture.
+    caps.enabled = live && (g_capture.row < 0 || g_capture.row == index);
+
+    // A cap the context does not override shows the Global value dimmed. Inheritance is per field,
+    // so one cap can be overridden while the other still follows Global.
     const BindOverride* override_value = live && g_bind_context != BindContextId::Global
         ? bind_context_override(g_bind_context, index) : nullptr;
-    const bool key_inherited = live && g_bind_context != BindContextId::Global
+    caps.inherited[0] = live && g_bind_context != BindContextId::Global
         && (!override_value || override_value->scan_codes[0] == bind_inherit);
     // The MOUSE cap also shows a Mouse 4+ in scan_codes[1], so an override of that slot counts when
     // either it or the Global value there is such a button.
     const bool slot1_overrides_mouse = override_value && override_value->scan_codes[1] != bind_inherit
         && (ctrl_is_extra_mouse_scan(override_value->scan_codes[1])
             || ctrl_is_extra_mouse_scan(bind_context_global_binding(index).scan_codes[1]));
-    const bool mouse_inherited = live && g_bind_context != BindContextId::Global
+    caps.inherited[1] = live && g_bind_context != BindContextId::Global
         && (!override_value || (override_value->mouse_btn_id == bind_inherit && !slot1_overrides_mouse));
     const BindOverride values = bind_effective(index);
-    std::string key_name;
-    std::string mouse_name;
+    std::string names[2];
     if (live) {
-        key_name = bind_key_name(values.scan_codes[0]);
-        mouse_name = bind_mouse_cap_name(values);
+        names[0] = bind_key_name(values.scan_codes[0]);
+        names[1] = bind_mouse_cap_name(values);
     }
-    // An inherited cap shows the Global value behind a globe, and nothing when Global has none.
-    const std::string key_text = key_name.empty() && !key_inherited ? std::string{"-"} : key_name;
-    const std::string mouse_text = mouse_name.empty() && !mouse_inherited ? std::string{"-"} : mouse_name;
+    for (int slot = 0; slot < 2; ++slot) {
+        caps.bound[slot] = !names[slot].empty();
+        // An inherited cap shows the Global value behind a globe, and nothing when Global has none.
+        caps.text[slot] = names[slot].empty() && !caps.inherited[slot] ? std::string{"-"} : names[slot];
+    }
+    caps.activate = [](UiContext& ctx, int index, int slot) {
+        bind_begin_capture(ctx, index, slot == 1, ui_id(slot == 0 ? "bindkey" : "bindmouse", index));
+    };
+    caps.clear = [](int index, int slot) { bind_clear(index, slot == 1); };
 
-    // A listening cap takes both columns and the sibling stands down: the prompt is far wider
-    // than one column, and the sibling could otherwise start a second capture underneath it.
-    const int span_w = mouse_x + col_w - key_x;
-    if (!ctx.draw && g_capture.row < 0
-        && ((key_inherited && ui_hover(ctx, UiRect{key_x, cap_y, cap_w, cap_h}))
-            || (mouse_inherited && ui_hover(ctx, UiRect{mouse_x, cap_y, cap_w, cap_h})))) {
-        g_desc_custom = "Inherited from Global. Bind here to override it.";
-    }
-
-    if (!capturing_mouse) {
-        const UiRect key_rect{key_x, cap_y, capturing_key ? span_w : cap_w, cap_h};
-        const SkinKeyCapResult key_cap = skin_key_cap(ctx, key_rect,
-            capturing_key ? "PRESS A KEY..." : key_text.c_str(),
-            !key_name.empty(), capturing_key, enabled, ui_id("bindkey", index), fonts.body,
-            key_inherited);
-        if (key_cap.activated) {
-            bind_begin_capture(ctx, index, false, ui_id("bindkey", index));
-            ui_play_click();
-        }
-        else if (key_cap.cleared) {
-            bind_clear(index, false);
-            ui_play_click();
-        }
-    }
-
-    if (!capturing_key) {
-        const UiRect mouse_rect{capturing_mouse ? key_x : mouse_x, cap_y,
-                                capturing_mouse ? span_w : cap_w, cap_h};
-        const SkinKeyCapResult mouse_cap = skin_key_cap(ctx, mouse_rect,
-            capturing_mouse ? "PRESS A BUTTON..." : mouse_text.c_str(),
-            !mouse_name.empty(), capturing_mouse, enabled, ui_id("bindmouse", index), fonts.body,
-            mouse_inherited);
-        if (mouse_cap.activated) {
-            bind_begin_capture(ctx, index, true, ui_id("bindmouse", index));
-            ui_play_click();
-        }
-        else if (mouse_cap.cleared) {
-            bind_clear(index, true);
-            ui_play_click();
-        }
-    }
+    do_bind_row_frame(ctx, r, index, fonts,
+                      live ? "Click a key to rebind it. Esc cancels; right-click or the x unbinds."
+                           : bind_device_description(g_bind_device),
+                      caps);
 }
 
 void do_reorder_block(UiContext& ctx, const UiRect& r, const SettingRow& row, const Fonts& fonts)
@@ -2386,7 +2385,7 @@ const char* category_summary(SettingCategory category)
             return "Heads-up display, crosshair, minimap, spectating and demos.";
         case SettingCategory::Interface: return "Menus, notifications, downloads and the console.";
         case SettingCategory::Audio: return "Volumes, voice messages and audio feedback.";
-        case SettingCategory::Bindings: return "Keyboard, mouse and controller binding for every action.";
+        case SettingCategory::Bindings: return "Keyboard, mouse and controller bindings for every action.";
         case SettingCategory::Input: return "Mouse, keyboard, controller and scope behavior.";
         case SettingCategory::Gameplay: return "Single-player options, view, autoswitch, gore, weapons and vehicles.";
         case SettingCategory::Multiplayer: return "Identity, sprays, network, hosting and FactionFiles.";
@@ -2440,11 +2439,26 @@ ModalCopy modal_copy()
         case Modal::ResetBindings:
             if (g_bind_device == BindDevice::Controller) {
                 if (g_bind_context != BindContextId::Global) {
-                    if (g_bind_context == BindContextId::Vehicles) {
+                    std::vector<int> defaults;
+                    for (int i = 0; i < bind_context_binding_count(); ++i) {
+                        if (gamepad_context_default_code(g_bind_context, i) >= 0) {
+                            defaults.push_back(i);
+                        }
+                    }
+                    if (defaults.size() == 1) {
+                        const int code = gamepad_context_default_code(g_bind_context, defaults[0]);
                         return ModalCopy{"RESET BINDINGS",
-                                         std::string{"Restore vehicle controller bindings to their defaults?"},
-                                         std::string{"Change View uses D-Pad Left; other controller overrides are cleared."},
+                                         std::format("Restore the {} controller bindings to their defaults?",
+                                                     bind_context_label(g_bind_context)),
+                                         std::format("{} uses {}. Other controller overrides are removed.",
+                                                     bind_action_name(defaults[0]), gamepad_get_scan_code_name(code)),
                                          "RESET BINDINGS"};
+                    }
+                    if (!defaults.empty()) {
+                        return ModalCopy{"RESET BINDINGS",
+                                         std::format("Restore the {} controller bindings to their defaults?",
+                                                     bind_context_label(g_bind_context)),
+                                         std::string{"Other controller overrides are removed."}, "RESET BINDINGS"};
                     }
                     return ModalCopy{"RESET BINDINGS",
                                      std::format("Remove every controller override in the {} context?",
@@ -2459,9 +2473,9 @@ ModalCopy modal_copy()
             }
             if (g_bind_context != BindContextId::Global) {
                 return ModalCopy{"RESET BINDINGS",
-                                 std::format("Remove every override in the {} context?",
+                                 std::format("Remove every key and mouse override in the {} context?",
                                              bind_context_label(g_bind_context)),
-                                 std::string{"Every action here falls back to its global binding."},
+                                 std::string{"Every action here falls back to its global key and mouse binding."},
                                  "RESET OVERRIDES"};
             }
             return ModalCopy{"RESET BINDINGS",
@@ -2470,11 +2484,24 @@ ModalCopy modal_copy()
                              "RESET BINDINGS"};
         case Modal::ResetBindGroup: {
             const std::string title = std::format("RESET {}", g_reset_group.caption);
-            std::string note{"Other actions using those keys will be unbound."};
+            const bool pad = bind_pad_live();
+            std::string note{pad ? "Other actions using those buttons will be unbound."
+                                 : "Other actions using those keys will be unbound."};
             if (g_bind_context != BindContextId::Global) {
+                const char* label = bind_context_label(g_bind_context);
+                bool restores = false;
+                for (int i = g_reset_group.first; pad && i < g_reset_group.last; ++i) {
+                    restores = restores || gamepad_context_default_code(g_bind_context, i) >= 0;
+                }
+                if (restores) {
+                    return ModalCopy{title,
+                                     std::format("Restore this group's controller bindings in the {} context to "
+                                                 "their defaults?", label),
+                                     std::move(note), "RESET"};
+                }
                 return ModalCopy{title,
-                                 std::format("Remove this group's overrides in the {} context?",
-                                             bind_context_label(g_bind_context)),
+                                 std::format("Remove this group's {} overrides in the {} context?",
+                                             pad ? "controller" : "key and mouse", label),
                                  std::move(note), "RESET OVERRIDES"};
             }
             return ModalCopy{title, std::string{"Reset this group's bindings to their defaults?"}, std::move(note),
@@ -2482,8 +2509,8 @@ ModalCopy modal_copy()
         }
         case Modal::RebindConflict: {
             const BindPending& pending = g_bind_pending;
-            const std::string input =
-                pending.scan >= 0 ? bind_key_name(pending.scan) : bind_mouse_name(pending.mouse_btn);
+            const std::string input = pending.pad ? std::string{gamepad_get_scan_code_name(pending.scan)}
+                : pending.scan >= 0 ? bind_key_name(pending.scan) : bind_mouse_name(pending.mouse_btn);
             std::string other{bind_action_name(pending.other)};
             if (other.empty()) {
                 other = "another action";
@@ -2493,8 +2520,9 @@ ModalCopy modal_copy()
                 ? std::format("{} is already bound to {} in the {} context. Bind it to {} instead?", input, other,
                               bind_context_label(g_bind_context), self)
                 : std::format("{} is already bound to {}. Bind it to {} instead?", input, other, self);
-            return ModalCopy{pending.mouse ? "BUTTON ALREADY IN USE" : "KEY ALREADY IN USE", std::move(body),
-                             std::format("{} loses this {}.", other, pending.mouse ? "button" : "key"),
+            const bool button = pending.mouse || pending.pad;
+            return ModalCopy{button ? "BUTTON ALREADY IN USE" : "KEY ALREADY IN USE", std::move(body),
+                             std::format("{} loses this {}.", other, button ? "button" : "key"),
                              "REBIND"};
         }
         case Modal::RevertSession:
@@ -2611,7 +2639,7 @@ bool category_has_resettable_rows(SettingCategory category)
 {
     for (const SettingRow* row : settings_in_category(category)) {
         if (!(row->flags & SF_READ_ONLY) && !setting_hidden_by_flags(*row) && setting_has_setter(*row)
-            && setting_is_enabled(*row)) {
+            && !setting_locked_reason(*row)) {
             return true;
         }
     }
@@ -2622,54 +2650,18 @@ void modal_confirmed(UiContext& ctx)
 {
     switch (g_modal) {
         case Modal::ResetBindings:
-            if (g_bind_device == BindDevice::Controller) {
-                if (g_bind_context != BindContextId::Global) {
-                    // Only the controller fields go; a keyboard override in the same row stays.
-                    for (int i = 0; i < bind_context_binding_count(); ++i) {
-                        if (const BindOverride* stored = bind_context_override(g_bind_context, i)) {
-                            BindOverride value = *stored;
-                            value.pad_codes[0] = value.pad_codes[1] = bind_inherit;
-                            bind_context_set_override(g_bind_context, i, value);
-                        }
-                    }
-                    if (g_bind_context == BindContextId::Vehicles) {
-                        const int index = static_cast<int>(get_af_control(rf::AF_ACTION_SPECTATE_CHANGE_VIEW));
-                        if (alpine_control_start_index() >= 0 && index < bind_context_binding_count()) {
-                            bind_pad_assign_context(ctx, index, 0, gamepad_vehicle_change_view_default_code());
-                        }
-                        else {
-                            ctx.push_toast("CHANGE VIEW BINDING UNAVAILABLE");
-                        }
-                    }
-                    else if (g_bind_context == BindContextId::Spectator) {
-                        for (const auto& [action, code] : gamepad_spectator_default_bindings()) {
-                            if (alpine_control_start_index() >= 0 && action >= 0
-                                && action < bind_context_binding_count()) {
-                                bind_pad_assign_context(ctx, action, 0, code);
-                            }
-                            else {
-                                ctx.push_toast("SPECTATOR BINDING UNAVAILABLE");
-                            }
-                        }
-                    }
-                }
-                else {
-                    gamepad_reset_to_defaults();
-                    if (bind_context_dedupe_against_global()) {
-                        ctx.push_toast("CONTEXT OVERRIDES UNBOUND");
-                    }
-                }
-                bind_note_changed();
-            }
-            else {
-                bindings_reset_range(ctx, 0, bind_context_binding_count());
-            }
+            bindings_reset_range(ctx, 0, bind_context_binding_count());
             break;
         case Modal::ResetBindGroup:
             bindings_reset_range(ctx, g_reset_group.first, g_reset_group.last);
             break;
         case Modal::RebindConflict:
-            bind_assign(ctx, g_bind_pending.row, g_bind_pending.scan, g_bind_pending.mouse_btn);
+            if (g_bind_pending.pad) {
+                bind_pad_assign(ctx, g_bind_pending.row, g_bind_pending.pad_slot, g_bind_pending.scan);
+            }
+            else {
+                bind_assign(ctx, g_bind_pending.row, g_bind_pending.scan, g_bind_pending.mouse_btn);
+            }
             break;
         case Modal::RevertSession:
             g_ui.release_text_focus(false);
@@ -3162,9 +3154,8 @@ void build_bindings_header(UiContext& ctx, const UiRect& line, const Fonts& font
         ctx_total += ctx_w[i];
     }
 
-    // VR bindings are planned for 1.6; until then the keyboard alone is offered, which needs no strip.
-    // constexpr int dev_count = static_cast<int>(BindDevice::_count);
-    constexpr int dev_count = static_cast<int>(BindDevice::_count);
+    // VR has no runtime yet, so its tab is left out.
+    constexpr int dev_count = static_cast<int>(BindDevice::VR);
     static const char* const dev_long[] = {"KEYBOARD", "CONTROLLER", "VR"};
     static const char* const dev_short[] = {"KB", "PAD", "VR"};
     const char* const* dev_labels = dev_long;
@@ -4158,13 +4149,8 @@ void settings_menu_input()
     g_ui.begin_frame(x, y, capturing ? 0 : wheel, !capturing && rf::mouse_button_is_down(0),
         !capturing && rf::mouse_was_button_pressed(0) != 0,
         !capturing && rf::mouse_was_button_pressed(1) != 0);
-    const float touchpad_scroll_steps = gamepad_consume_touchpad_menu_scroll_steps();
-    if (!capturing && !g_ui.lmb_down && !rf::console::console_is_visible()) {
-        constexpr float scroll_speed = 880.0f;
-        const float scale = menu_screen_scale();
-        g_ui.analog_scroll = gamepad_consume_menu_scroll() * scroll_speed * scale
-                * std::max(0.0f, rf::frametime)
-            + touchpad_scroll_steps * skin::row_h * 3.0f * scale;
+    if (!capturing) {
+        menu_take_gamepad_scroll(g_ui);
     }
     g_ui.begin_pass(UiPass::HitTest);
     settings_menu_build(g_ui);
@@ -4276,8 +4262,6 @@ void settings_menu_do_frame(bool paused)
     // paused = 1 means a stock popup owns input this frame; it renders after us and on top.
     if (!paused && !g_closing) {
         settings_menu_input();
-    } else {
-        gamepad_consume_touchpad_menu_scroll_steps();
     }
 
     // Before any of the frame's 2D: the preview switches the render target.

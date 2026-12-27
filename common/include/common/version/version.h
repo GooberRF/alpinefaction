@@ -32,7 +32,7 @@
 
 // Version used for Alpine settings files
 #define ADS_VERSION            2      // .toml dedicated server config files
-#define AFS_VERSION            14     // alpine_settings.ini
+#define AFS_VERSION            15     // alpine_settings.ini
 #define AFCC_VERSION           2      // alpine_system.ini
 #define AFES_VERSION           1      // alpine_editor.ini
 #define AFL_VERSION            1      // .afl per-level saved info

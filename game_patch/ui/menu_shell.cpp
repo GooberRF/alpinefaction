@@ -9,6 +9,7 @@
 #include "../graphics/gr.h"
 #include "../graphics/ui_draw.h"
 #include "../hud/hud_internal.h"
+#include "../input/gamepad.h"
 #include "../misc/misc.h"
 #include "../misc/settings_registry.h"
 #include "../multi/map_thumbnails.h"
@@ -16,6 +17,8 @@
 #include "../rf/gr/gr.h"
 #include "../rf/gr/gr_font.h"
 #include "../rf/gameseq.h"
+#include "../rf/os/console.h"
+#include "../rf/os/frametime.h"
 #include "../rf/input.h"
 #include "../rf/level.h"
 #include "../rf/localize.h"
@@ -866,6 +869,18 @@ void menu_ui_reset(UiContext& ctx)
     ctx.set_hover_sound_enabled(true);
 }
 
+void menu_take_gamepad_scroll(UiContext& ctx)
+{
+    const float touchpad_steps = gamepad_consume_touchpad_menu_scroll_steps();
+    if (ctx.lmb_down || rf::console::console_is_visible()) {
+        return;
+    }
+    constexpr float stick_speed = 880.0f;
+    const float scale = menu_screen_scale();
+    ctx.analog_scroll = gamepad_consume_menu_scroll() * stick_speed * scale * std::max(0.0f, rf::frametime)
+        + touchpad_steps * skin::row_h * 3.0f * scale;
+}
+
 void menu_run_hit_test(UiContext& ctx, void (*key_callback)(int), const std::function<void(UiContext&)>& build)
 {
     if (key_callback) {
@@ -878,6 +893,7 @@ void menu_run_hit_test(UiContext& ctx, void (*key_callback)(int), const std::fun
     rf::mouse_get_pos(x, y, z);
     ctx.begin_frame(x, y, rf::mouse_dz, rf::mouse_button_is_down(0), rf::mouse_was_button_pressed(0) != 0,
                     rf::mouse_was_button_pressed(1) != 0, rf::mouse_was_button_pressed(2) != 0);
+    menu_take_gamepad_scroll(ctx);
     ctx.begin_pass(UiPass::HitTest);
     build(ctx);
     ctx.end_pass();

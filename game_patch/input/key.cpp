@@ -4,13 +4,11 @@
 #include <patch_common/CodeInjection.h>
 #include <patch_common/AsmWriter.h>
 #include <xlog/xlog.h>
-#include <SDL3/SDL.h>
 #include "bind_context.h"
 #include "../hud/multi_spectate.h"
 #include "../hud/hud.h"
 #include "../misc/player.h"
 #include "../misc/achievements.h"
-#include "../misc/misc.h"
 #include "../misc/alpine_settings.h"
 #include "../misc/misc.h"
 #include "../misc/settings_registry.h"
@@ -28,6 +26,7 @@
 #include "../rf/os/console.h"
 #include "../rf/os/os.h"
 #include "../rf/ui.h"
+#include "../rf/misc.h"
 #include "../multi/alpine_packets.h"
 #include "../multi/pit.h"
 #include "../multi/sprays.h"
@@ -42,7 +41,6 @@ static int starting_alpine_control_index = -1;
 
 rf::String get_action_bind_name(int action)
 {
-    // Prefer gamepad button name when a controller is active
     if (input_prompt_device() == InputDevice::Gamepad) {
         if (const char* name = gamepad_get_action_bind_name(action))
             return name;
@@ -51,12 +49,7 @@ rf::String get_action_bind_name(int action)
     auto& config_item = rf::local_player->settings.controls.bindings[action];
     rf::String name;
     if (config_item.scan_codes[0] >= 0) {
-        int sc = static_cast<int>(config_item.scan_codes[0]);
-        if (sc >= CTRL_GAMEPAD_SCAN_BASE && sc <= CTRL_GAMEPAD_RIGHT_TRIGGER) {
-            name = gamepad_get_scan_code_name(sc);
-        } else {
-            rf::control_config_get_key_name(&name, sc);
-        }
+        rf::control_config_get_key_name(&name, config_item.scan_codes[0]);
     }
     else if (config_item.mouse_btn_id >= 0) {
         rf::control_config_get_mouse_button_name(&name, config_item.mouse_btn_id);
@@ -212,19 +205,9 @@ FunHook<int(rf::String&, int)> get_key_name_hook{
 CodeInjection key_name_in_options_patch{
     0x00450328,
     [](auto& regs) {
-        static char buf[64];
+        static char buf[32];
         int key = regs.edx;
-        // Gamepad scan codes in the stock options controls list.
-        if (key >= CTRL_GAMEPAD_SCAN_BASE && key <= CTRL_GAMEPAD_RIGHT_TRIGGER) {
-            std::strncpy(buf, gamepad_get_scan_code_name(key), std::size(buf) - 1);
-            buf[std::size(buf) - 1] = '\0';
-        } else if (key >= CTRL_GAMEPAD_MENU_BASE && key < CTRL_GAMEPAD_MENU_BASE + gamepad_get_button_count()) {
-            // Menu-only action: separate namespace, never carries a secondary binding.
-            std::strncpy(buf, gamepad_get_scan_code_name(key), std::size(buf) - 1);
-            buf[std::size(buf) - 1] = '\0';
-        } else {
-            get_key_name(key, buf, std::size(buf));
-        }
+        get_key_name(key, buf, std::size(buf));
         regs.edi = buf;
         regs.eip = 0x0045032F;
     },
@@ -248,22 +231,11 @@ FunHook<rf::Key()> key_get_hook{
             rf::gameseq_set_state(rf::GameState::GS_QUIT_GAME, false);
         MAYBE_CANCEL_BINK:
             // If we are playing a video, cancel it.
-            const int bink_handle = addr_as_ref<int>(0x018871E4);
-            return bink_handle ? rf::KEY_ESC : rf::KEY_NONE;
+            return rf::bink_handle ? rf::KEY_ESC : rf::KEY_NONE;
         }
 
-        // Also allow a Gamepad's Start button to cancel a playing video.
-        const int bink_handle = addr_as_ref<int>(0x018871E4);
-        if (bink_handle) {
-            SDL_PumpEvents();
-            SDL_Event sdl_ev;
-            while (SDL_PeepEvents(&sdl_ev, 1, SDL_GETEVENT,
-                                  SDL_EVENT_GAMEPAD_BUTTON_DOWN,
-                                  SDL_EVENT_GAMEPAD_BUTTON_DOWN) > 0) {
-                if (sdl_ev.gbutton.button == SDL_GAMEPAD_BUTTON_START) {
-                    return rf::KEY_ESC;
-                }
-            }
+        if (rf::bink_handle && gamepad_video_skip_requested()) {
+            return rf::KEY_ESC;
         }
 
         return key;
@@ -323,7 +295,8 @@ CodeInjection control_config_init_patch{
         // set the starting index for Alpine controls
         // needed because some mods have a different number of weapons, so we can't hardcode the indices
         // overall limit on number of controls (stock + weapons + alpine) is 128
-        if (starting_alpine_control_index == -1) {
+        const bool first_init = starting_alpine_control_index == -1;
+        if (first_init) {
             starting_alpine_control_index = ccp->num_bindings;
         }
 
@@ -369,14 +342,13 @@ CodeInjection control_config_init_patch{
                                        rf::AlpineControlConfigAction::AF_ACTION_VOTE_MENU);
         alpine_control_config_add_item(ccp, "Show Map", false, rf::KEY_Q, -1, -1,
                                        rf::AlpineControlConfigAction::AF_ACTION_BIG_MAP);
-        alpine_control_config_add_item(ccp, "Reset Camera View", false, -1, -1, -1, 
+        alpine_control_config_add_item(ccp, "Reset Camera View", false, -1, -1, -1,
                                        rf::AlpineControlConfigAction::AF_ACTION_CENTER_VIEW);
         alpine_control_config_add_item(ccp, "Gyro Ratcheting", false, -1, -1, -1,
                                        rf::AlpineControlConfigAction::AF_ACTION_GYRO_RATCHETING);
 
-        // Only reset gamepad defaults if settings were not loaded (first run / no settings file).
-        // If the user's settings file was already loaded, skip this reset to preserve saved bindings.
-        if (!g_loaded_alpine_settings_file) {
+        // This runs for every player created, but the controller bindings are the local player's alone.
+        if (first_init) {
             gamepad_reset_to_defaults();
         }
     },

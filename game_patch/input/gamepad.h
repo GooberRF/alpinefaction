@@ -1,72 +1,72 @@
 #pragma once
 #include <array>
 #include <cstdint>
-#include <utility>
-#include <SDL3/SDL.h>
 #include "rumble.h"
 
-// Maximum number of simultaneously connected gamepads.
-// Note: if planning to add Local multiplayer support, please upgrade the rest of the gamepad input functionality 
-// to be per-gamepad instead of global, then increase the max gamepad to 4...or higher? (wink wink)
+struct SDL_Gamepad;
+
+// Input state is global, not per pad, so more pads would need per-pad state first.
 inline constexpr int k_max_gamepads = 2;
-SDL_Gamepad* gamepad_get_slot(int idx);      // direct slot access by index
-SDL_Gamepad* gamepad_get_primary();          // first open slot
-SDL_Gamepad* gamepad_get_last_active();      // slot that most recently produced input
-bool         gamepad_any_open();             // true if at least one slot is occupied
+SDL_Gamepad* gamepad_get_primary();
+SDL_Gamepad* gamepad_get_last_active();      // the pad that last produced input, else the primary
+bool         gamepad_any_open();
+bool         gamepad_any_connected();        // also counts a controller that is plugged in but not open
+// Closes and reopens the open controllers, or opens the connected ones when none is open. False
+// when SDL's gamepad subsystem is not running.
+bool         gamepad_reconnect();
 
 void gamepad_apply_patch();
 void gamepad_sdl_init();
-void process_gamepad_event(const SDL_Event& ev);
+void gamepad_shutdown();
 
 void gamepad_rumble(uint16_t low_freq, uint16_t high_freq, uint32_t duration_ms, bool ignore_filter = false);
 void gamepad_play_rumble(const RumbleEffect& effect, bool is_alt_fire = false);
-void gamepad_stop_rumble(); // immediately silence all rumble motors
+void gamepad_stop_rumble();
 
 void gamepad_do_frame();
+// Polled while a video plays: true when Start was pressed.
+bool gamepad_video_skip_requested();
 void gamepad_draw_menu_toasts();
 void consume_raw_gamepad_deltas(float& pitch_delta, float& yaw_delta);
 void consume_vehicle_orbit_gamepad_deltas(float& pitch_delta, float& yaw_delta);
 void flush_freelook_gamepad_deltas();
 
 namespace rf { struct ControlConfig; struct Entity; }
+enum class BindContextId : uint8_t;
 void gamepad_apply_vehicle_driver_input(rf::Entity* vehicle);
 bool gamepad_is_motionsensors_supported();
 bool gamepad_is_trigger_rumble_supported();
+bool gamepad_is_led_supported();
 bool gamepad_is_touchpad_supported();
 bool gamepad_has_dual_touchpads();
 bool gamepad_touchpad_camera_available();
-bool gamepad_is_touchpad_touched();
+// The camera touchpad or stick is touched, or a grip when the grip sensor setting names one.
+bool gamepad_is_gyro_touch_active();
+bool gamepad_is_grip_held();
 bool gamepad_has_capsense_grip();
 bool gamepad_has_capsense_stick();
 
-// Controller binding UI
 int         gamepad_get_button_for_action(int action_idx);  // -1 if unbound
 int         gamepad_get_trigger_for_action(int action_idx); // 0=LT, 1=RT, -1 if unbound
 const char* gamepad_get_action_bind_name(int action_idx);
 const char* gamepad_get_scan_code_name(int scan_code);
-const char* gamepad_get_menu_cancel_button_name();
-int         gamepad_get_button_count();
-void        gamepad_reset_to_defaults(const rf::ControlConfig* new_profile_controls = nullptr);
-void        gamepad_set_context_defaults(const rf::ControlConfig& controls);
-int         gamepad_vehicle_change_view_default_code();
-std::array<std::pair<int, int>, 4> gamepad_spectator_default_bindings();
+const char* gamepad_get_start_button_name();
+void        gamepad_reset_to_defaults();
+std::array<int, 2> gamepad_default_action_codes(int action_idx); // -1 for an empty slot
+int         gamepad_context_default_code(BindContextId context, int action_idx); // -1 if none
+// Adds each context's default controller code where the context overrides neither controller slot.
+// False until the Alpine actions are registered.
+bool        gamepad_set_context_defaults(const rf::ControlConfig& controls);
 
-// Scan codes for controller inputs (unused gap in RF's key table)
-static constexpr int CTRL_GAMEPAD_SCAN_BASE    = 0x59; // SDL button 0
-static constexpr int CTRL_GAMEPAD_LEFT_TRIGGER  = 0x73; // SCAN_BASE + 26
-static constexpr int CTRL_GAMEPAD_RIGHT_TRIGGER = 0x74; // SCAN_BASE + 27
-// Separate scan-code namespace for menu-only actions (spectate, vote, menus).
-// Placed after the trigger slots so it never overlaps gameplay button codes.
-static constexpr int CTRL_GAMEPAD_MENU_BASE    = 0x75; // SCAN_BASE + 28
+// Controller input codes. They have their own namespace (pad_codes and the gamepad tables) and are
+// never stored in ControlConfigItem::scan_codes or passed to the keyboard input path.
+inline constexpr int CTRL_GAMEPAD_SCAN_BASE    = 0x59; // SDL button 0
+inline constexpr int CTRL_GAMEPAD_LEFT_TRIGGER  = 0x73;
+inline constexpr int CTRL_GAMEPAD_RIGHT_TRIGGER = 0x74;
 
-// Returns true if an action index should live in g_menu_button_map
+// Menu-only and multiplayer-only actions have their own button tables.
 bool gamepad_is_menu_only_action(int action_idx);
-// Returns true if an action index should live in the multiplayer-only gamepad maps.
 bool gamepad_is_multiplayer_action(int action_idx);
-
-// Per-input setters for legacy config keys.
-void gamepad_set_button_binding(int button_idx, int action_idx);
-void gamepad_set_trigger_action(int trigger_idx, int action_idx);
 
 // Menu binding capture: after begin, the next button or trigger press is held instead of acting.
 void gamepad_bind_capture_begin();
@@ -82,11 +82,11 @@ int  gamepad_bind_action(int action_idx, int slot, int code);
 // Raw write of one slot, with no exclusivity: for the bind context layer, which resolves
 // conflicts itself.
 void gamepad_set_action_code(int action_idx, int slot, int code);
+// False for START, GUIDE and anything that is not a controller code.
+bool gamepad_is_bindable_code(int code);
+// Unbinds every slot whose code an earlier action or slot in the same table already holds.
+void gamepad_resolve_conflicts();
 
-// Menu scroll direction and magnitude (-1=up, +1=down).
-float gamepad_consume_menu_scroll();
-// Dual-touchpad swipe distance in fractional wheel steps; consumed once by the SVG settings menu.
+float gamepad_consume_menu_scroll(); // -1 (up) to 1 (down)
+// Swipe distance on the scroll touchpad this frame, in wheel steps.
 float gamepad_consume_touchpad_menu_scroll_steps();
-
-// Returns true if grip capsense is active (respects gamepad_gyro_gripsense setting; ignores touchpad and stick caps)
-bool gamepad_is_grip_held();

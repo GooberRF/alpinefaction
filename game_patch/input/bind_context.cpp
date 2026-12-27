@@ -151,21 +151,6 @@ bool valid_override_slot(BindContextId ctx, int index)
     return c > 0 && c < ctx_count && index >= 0 && index < bind_context_max_bindings;
 }
 
-void update_override(BindContextId ctx, int index, std::optional<BindOverride> value)
-{
-    if (!valid_override_slot(ctx, index)) {
-        return;
-    }
-    const bool live = g_active == ctx;
-    if (live) {
-        restore();
-    }
-    g_overrides[static_cast<int>(ctx)][index] = value;
-    if (live) {
-        apply(ctx);
-    }
-}
-
 } // namespace
 
 rf::ControlConfig* bind_context_controls()
@@ -274,16 +259,36 @@ BindOverride bind_context_effective(BindContextId ctx, int index)
 
 void bind_context_set_override(BindContextId ctx, int index, BindOverride value)
 {
-    if (all_inherit(value)) {
-        update_override(ctx, index, std::nullopt);
+    if (!valid_override_slot(ctx, index)) {
         return;
     }
-    update_override(ctx, index, value);
+    if (all_inherit(value)) {
+        bind_context_clear_override(ctx, index);
+        return;
+    }
+    const bool live = g_active == ctx;
+    if (live) {
+        restore();
+    }
+    g_overrides[static_cast<int>(ctx)][index] = value;
+    if (live) {
+        apply(ctx);
+    }
 }
 
 void bind_context_clear_override(BindContextId ctx, int index)
 {
-    update_override(ctx, index, std::nullopt);
+    if (!valid_override_slot(ctx, index)) {
+        return;
+    }
+    const bool live = g_active == ctx;
+    if (live) {
+        restore();
+    }
+    g_overrides[static_cast<int>(ctx)][index].reset();
+    if (live) {
+        apply(ctx);
+    }
 }
 
 void bind_context_clear_all(BindContextId ctx)
