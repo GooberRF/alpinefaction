@@ -17,6 +17,7 @@
 #include <common/utils/list-utils.h>
 #include "../main/main.h"
 #include "../misc/alpine_settings.h"
+#include "../misc/misc.h"
 
 static std::vector<rf::Object*> g_objects_to_check;
 static std::vector<rf::MoverBrush*> g_mover_brushes_to_check;
@@ -216,6 +217,32 @@ CodeInjection glare_host_orient_injection{
     },
 };
 
+// Stock draws every glare bitmap in white. Glares made by Alpine objects have no effects.tbl index and
+// can be tinted on v307+ levels.
+static void glare_apply_tint(const rf::Glare& glare)
+{
+    if (glare.info_index < 0 && rfl_version_minimum(307)) {
+        const rf::gr::Color& color = glare.info->light_color;
+        rf::gr::set_color(color.red, color.green, color.blue);
+    }
+}
+
+CodeInjection glare_corona_tint_injection{
+    0x00414D99,
+    [](auto& regs) {
+        rf::Glare* glare = regs.esi;
+        glare_apply_tint(*glare);
+    },
+};
+
+CodeInjection glare_volumetric_tint_injection{
+    0x00414466,
+    [](auto& regs) {
+        rf::Glare* glare = regs.edi;
+        glare_apply_tint(*glare);
+    },
+};
+
 void glare_patches_patches()
 {
     // Support disabling glares and optimize rendering
@@ -229,4 +256,8 @@ void glare_patches_patches()
 
     // Alpine coronas on movers
     glare_host_orient_injection.install();
+
+    // Alpine corona and rope glare colors
+    glare_corona_tint_injection.install();
+    glare_volumetric_tint_injection.install();
 }
