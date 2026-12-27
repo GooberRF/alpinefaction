@@ -2042,6 +2042,8 @@ static bool* d3d11_view_option(UINT id)
             return &g_editor_settings.wireframe_overlay;
         case ID_VIEW_SHOW_DECALS:
             return &g_editor_settings.show_decals;
+        case ID_VIEW_ANIMATE_TEXTURES:
+            return &g_editor_settings.animate_textures;
         default:
             return nullptr;
     }
@@ -2242,6 +2244,7 @@ BOOL __fastcall CMainFrame_OnCmdMsg(CWnd* this_, int, UINT nID, int nCode, void*
             case ID_VIEW_FULLBRIGHT_MESHES:
             case ID_VIEW_WIREFRAME_OVERLAY:
             case ID_VIEW_SHOW_DECALS:
+            case ID_VIEW_ANIMATE_TEXTURES:
                 if (d3d11_options_available) {
                     handler = [d3d11_option] {
                         *d3d11_option = !*d3d11_option;

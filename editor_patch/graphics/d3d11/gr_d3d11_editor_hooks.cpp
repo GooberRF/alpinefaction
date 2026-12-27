@@ -14,6 +14,7 @@
 #include <xlog/xlog.h>
 #include <common/gr_d3d11/gr_d3d11_mesh.h>
 #include <common/scope_guard.h>
+#include "../../bitmap_loaders.h"
 #include "../../brush_preview.h"
 #include "../../editor_settings.h"
 #include "../../headless_bake.h"
@@ -546,6 +547,17 @@ namespace gr::d3d11
             const ScopeGuard style_reset{[] {
                 if (EditorRenderer* live = live_renderer()) {
                     live->set_level_view_style({});
+                }
+            }};
+            r->texture_forget_current();
+            editor_texture_animation_begin();
+            const ScopeGuard animation_end{[view] {
+                if (EditorRenderer* live = live_renderer()) {
+                    live->texture_forget_current();
+                }
+                // RED repaints a view only when something in it changed
+                if (editor_texture_animation_end()) {
+                    editor_view_mark_repaint(view);
                 }
             }};
             const CDedLevel* level = CDedLevel::Get();

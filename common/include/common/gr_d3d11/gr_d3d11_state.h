@@ -25,7 +25,9 @@ namespace gr::d3d11
             return p.first->second;
         }
 
-        ID3D11SamplerState* lookup_sampler_state(rf::gr::TextureSource ts, int slot, bool picmip_active = false)
+        // render: the diffuse texture's own options, used by slot 0 only
+        ID3D11SamplerState* lookup_sampler_state(rf::gr::TextureSource ts, int slot, bool picmip_active = false,
+                                                 AtxSpec::Render render = {})
         {
             if (ts == rf::gr::TEXTURE_SOURCE_NONE) {
                 // we are binding a dummy white textures
@@ -34,19 +36,21 @@ namespace gr::d3d11
 
             if (slot == 1) {
                 ts = rf::gr::TEXTURE_SOURCE_CLAMP;
+                render = {};
             }
 
             // At r_picmip == 1 the two variants are identical — collapse the key so we
             // don't allocate duplicate D3D11 samplers and don't cause no-op PSSetSamplers
             // calls when geometry scopes toggle picmip_active.
             bool needs_variant = picmip_active && engine::picmip() > 1;
-            int key = static_cast<int>(ts) | (needs_variant ? 0x10000 : 0);
+            int key = static_cast<int>(ts) | (needs_variant ? 0x10000 : 0) | (render.nearest ? 0x20000 : 0)
+                | (static_cast<int>(render.wrap_u) << 18) | (static_cast<int>(render.wrap_v) << 20);
             auto it = sampler_state_cache_.find(key);
             if (it != sampler_state_cache_.end()) {
                 return it->second;
             }
 
-            auto p = sampler_state_cache_.emplace(key, create_sampler_state(ts, needs_variant));
+            auto p = sampler_state_cache_.emplace(key, create_sampler_state(ts, needs_variant, render));
             return p.first->second;
         }
 
@@ -90,7 +94,8 @@ namespace gr::d3d11
 
     private:
         ComPtr<ID3D11RasterizerState> create_rasterizer_state(D3D11_CULL_MODE cull_mode, int depth_bias, bool depth_clip_enable);
-        ComPtr<ID3D11SamplerState> create_sampler_state(rf::gr::TextureSource ts, bool picmip_active);
+        ComPtr<ID3D11SamplerState> create_sampler_state(rf::gr::TextureSource ts, bool picmip_active,
+                                                        const AtxSpec::Render& render);
         ComPtr<ID3D11BlendState> create_blend_state(rf::gr::AlphaBlend ab);
         ComPtr<ID3D11DepthStencilState> create_depth_stencil_state(rf::gr::ZbufferType zbt);
 

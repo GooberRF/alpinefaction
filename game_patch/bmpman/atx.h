@@ -15,7 +15,7 @@
 // The `atx_filename` argument is the resolved .atx filename (e.g. "mytexture.atx"), regardless
 // of which extension the caller originally requested.
 rf::bm::Type read_atx_header(const char* atx_filename, int* width_out, int* height_out,
-    rf::bm::Format* format_out, int* num_levels_out, int* num_frames_out);
+    rf::bm::Format* format_out, int* num_levels_out, int* num_levels_external_mips_out, int* num_frames_out);
 
 // True while parse_and_load is loading a child texture. The bm_read_header hook checks this to
 // suppress .atx supercede during ATX child loads, which prevents both nested-ATX and
@@ -29,13 +29,17 @@ rf::bm::Format lock_atx_bitmap(rf::bm::BitmapEntry& bm_entry, void** pixels_out,
 // Called from bm_unlock_hook for TYPE_ATX bitmaps (no-op; child stays locked for fast frame swaps).
 void unlock_atx_bitmap(rf::bm::BitmapEntry& bm_entry);
 
-// Called from the bm_get_cached_material_idx hook. Returns the effective material override for
+// Called from bm_get_surface_material_hook. Returns the effective material override for
 // the ATX's current frame, or nullopt if the ATX has no overrides configured (caller falls
 // through to the stock material logic in that case).
 std::optional<uint8_t> atx_material_override(const rf::bm::BitmapEntry& bm_entry);
 
 // Null when none. Valid until atx_level_reset.
 const AtxSpec::Detail* atx_detail_texture(const rf::bm::BitmapEntry& bm_entry);
+
+// The [render] options of an ATX bitmap, null for any other bitmap or when it has none. Called per texture change
+// from the D3D11 renderer. Valid until atx_level_reset.
+const AtxSpec::Render* atx_render_params(int bm_handle);
 
 // Called from bm_free_entry_hook for TYPE_ATX bitmaps. Removes this handle from the
 // controller's tracking set so subsequent dirty marks don't reach a freed handle. Does NOT

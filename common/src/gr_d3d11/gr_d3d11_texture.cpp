@@ -293,7 +293,7 @@ namespace gr::d3d11
 
         if (rf::bm::get_type(bm_handle) == rf::bm::TYPE_USER) {
             xlog::trace("Creating user bitmap texture: handle {}", bm_handle);
-            if (engine::bitmap_user_mipmap(bm_handle)) {
+            if (engine::bitmap_auto_mips(bm_handle)) {
                 return create_texture_auto_mips(bm_handle, fmt, w, h, nullptr, nullptr);
             }
             auto texture = create_texture(bm_handle, fmt, w, h, nullptr, nullptr, 1, staging);
@@ -328,12 +328,13 @@ namespace gr::d3d11
             }
         }
 
-        // When r_picmip > 1, auto-generate a full mip chain for every eligible texture so
-        // the geometry sampler's MinLOD clamp has lower mips to sample from. Sprites/UI are
-        // unaffected because they're drawn with a separate sampler that forces mip 0.
+        // Auto-generate a full mip chain for a bitmap that asks for one, and when r_picmip > 1
+        // for every eligible texture, so the geometry sampler's MinLOD clamp has lower mips to
+        // sample from. Sprites/UI are unaffected by r_picmip because they're drawn with a
+        // separate sampler that forces mip 0.
         // Skip: pow2-padded (zero-bleed), BC-compressed (can't be render target), tiny dims,
         // staging use, and textures that already have a mip chain.
-        bool auto_mips = engine::picmip() > 1
+        bool auto_mips = (engine::picmip() > 1 || engine::bitmap_auto_mips(bm_handle))
             && !staging
             && mip_levels == 1
             && u_scale == 1.0f && v_scale == 1.0f
@@ -607,7 +608,7 @@ namespace gr::d3d11
             if (lock->mode != rf::gr::LOCK_READ_ONLY && texture.gpu_texture) {
                 device_context_->CopySubresourceRegion(texture.gpu_texture, 0, 0, 0, 0, texture.cpu_texture, 0, nullptr);
                 // The copy above only refreshes mip 0, so the rest of the chain is now stale.
-                if (engine::bitmap_user_mipmap(lock->bm_handle)) {
+                if (engine::bitmap_auto_mips(lock->bm_handle)) {
                     D3D11_TEXTURE2D_DESC desc{};
                     texture.gpu_texture->GetDesc(&desc);
                     if (desc.MiscFlags & D3D11_RESOURCE_MISC_GENERATE_MIPS) {

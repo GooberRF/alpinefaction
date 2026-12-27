@@ -143,6 +143,41 @@ namespace gr::d3d11
         }
     }
 
+    // Follows the texture's own lookup, which locks the bitmap when its GPU texture has to be created
+    void RenderContext::load_texture_render_params(int tex_handle)
+    {
+        const AtxSpec::Render* found = engine::texture_render_params(tex_handle);
+        AtxSpec::Render render = found ? *found : AtxSpec::Render{};
+        if (found) {
+            // Past the edge of a texture p2t padded is padding
+            const auto [srv, u_scale, v_scale] = texture_manager_.lookup_texture_with_scale(tex_handle);
+            if (u_scale != 1.0f || v_scale != 1.0f) {
+                render.wrap_u = AtxSpec::Render::Wrap::Repeat;
+                render.wrap_v = AtxSpec::Render::Wrap::Repeat;
+                render.scroll_u = 0.0f;
+                render.scroll_v = 0.0f;
+            }
+        }
+        if (current_tex_render_ != render) {
+            current_tex_render_ = render;
+            update_sampler_states();
+        }
+    }
+
+    void RenderContext::update_texture_render_constants()
+    {
+        const auto scroll_offset = [](float speed) {
+            // A mirrored texture repeats every second tile
+            return speed == 0.0f
+                ? 0.0f
+                : static_cast<float>(std::fmod(rf::frametime_total_milliseconds / 1000.0 * speed, 2.0));
+        };
+        texture_scale_cbuffer_.update_render(scroll_offset(current_tex_render_.scroll_u),
+                                             scroll_offset(current_tex_render_.scroll_v),
+                                             current_tex_render_.self_illumination, current_tex_render_.alpha_test,
+                                             device_context_);
+    }
+
     void RenderContext::clear()
     {
         // Note: original code clears clip rect only but it is not trivial in D3D11
@@ -576,14 +611,20 @@ namespace gr::d3d11
         float detail_texels;
         float detail_strength;
         float detail_inv_mean;
+        float tex0_self_illumination;
+        std::array<float, 2> tex0_uv_offset;
+        float tex0_alpha_test;
         float pad;
     };
-    static_assert(sizeof(TextureScaleBufferData) == 32);
+    static_assert(sizeof(TextureScaleBufferData) == 48);
     static_assert(offsetof(TextureScaleBufferData, ghost_fill_y) == 8);
     static_assert(offsetof(TextureScaleBufferData, ghost_alpha_ratio) == 12);
     static_assert(offsetof(TextureScaleBufferData, detail_texels) == 16);
     static_assert(offsetof(TextureScaleBufferData, detail_strength) == 20);
     static_assert(offsetof(TextureScaleBufferData, detail_inv_mean) == 24);
+    static_assert(offsetof(TextureScaleBufferData, tex0_self_illumination) == 28);
+    static_assert(offsetof(TextureScaleBufferData, tex0_uv_offset) == 32);
+    static_assert(offsetof(TextureScaleBufferData, tex0_alpha_test) == 40);
     static_assert(sizeof(TextureScaleBufferData) % 16 == 0);
 
     TextureScaleBuffer::TextureScaleBuffer(ID3D11Device* device)
@@ -611,6 +652,9 @@ namespace gr::d3d11
         data.detail_texels = current_detail_texels_;
         data.detail_strength = current_detail_strength_;
         data.detail_inv_mean = current_detail_inv_mean_;
+        data.tex0_self_illumination = current_self_illumination_;
+        data.tex0_uv_offset = {current_u_offset_, current_v_offset_};
+        data.tex0_alpha_test = current_alpha_test_;
 
         D3D11_MAPPED_SUBRESOURCE mapped_subres;
         DF_GR_D3D11_CHECK_HR(
