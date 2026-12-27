@@ -27,9 +27,7 @@ Version 1.6.0 (TBD): Not yet released
 - Add `Select All` and `Select None` to the level editor `Tools` menu
 
 [@jyh9521](https://github.com/jyh9521)
-- Add subtitles for spoken voice lines and for the in-engine cutscenes, neither of which had any in the original game (`Subtitles` in the HUD settings, or `cl_subtitles`)
-  - Driven by optional TOML tables in a packfile, looked up per language, so a translation can supply its own
-  - English tables included: the level dialogue text the game already ships but never displays, plus transcriptions of the ambient lines that have no text anywhere
+- Add optional subtitles for dialogue, cutscenes, and ambient NPC lines (`cl_subtitles`, `cl_subtitles_barks`)
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

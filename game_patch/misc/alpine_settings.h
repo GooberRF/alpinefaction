@@ -396,7 +396,8 @@ struct AlpineGameSettings
     bool vehicle_horns = true; // other players' jeep horns; your own always plays
 
     bool show_domination_msgs = true;
-    bool subtitles = true; // voice lines and cutscenes
+    bool subtitles = false; // dialogue and cutscenes
+    bool subtitles_barks = false; // ambient NPC lines
 
     bool spray_display = true;
     int selected_spray_index = 0;

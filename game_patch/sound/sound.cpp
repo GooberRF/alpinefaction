@@ -257,8 +257,6 @@ FunHook<int(int, int, float, float)> snd_play_hook{
             return -1;
         }
 
-        // Only once the sound is actually playing: a saturated channel pool returns
-        // -1, and a subtitle for a line nobody heard is worse than none.
         subtitles_on_sound_play(handle, nullptr);
 
         instance.sig = sig;

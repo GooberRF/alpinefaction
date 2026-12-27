@@ -48,10 +48,7 @@ FunHook<void(bool)> cutscene_do_frame_hook{
         if (!skip_cutscene) {
             cutscene_do_frame_hook.call_target(dlg_open);
             render_skip_cutscene_hint_text(skip_cutscene_ctrl);
-            // HUD is not drawn during cutscenes, so the voice subtitle channel
-            // has to be driven from here as well. subtitles_render() skips
-            // repeat calls within the same frame, so this is safe even if the
-            // HUD path happens to run too.
+            // The HUD, which normally draws these, is not rendered during cutscenes.
             subtitles_render();
         }
         else {

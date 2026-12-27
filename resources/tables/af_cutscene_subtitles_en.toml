@@ -3,8 +3,7 @@
 # Each scene streams one pre-mixed track, so these are timed phrases rather than
 # one entry per sound. Times are milliseconds from the start of the track.
 #
-# Transcribed from the audio - the game ships no text for these scenes - so
-# corrections are welcome.
+# Transcribed from the game audio.
 
 [[track]]
 name = "rfcs_02_finalmix.wav"

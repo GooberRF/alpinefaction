@@ -142,6 +142,11 @@ bool big_hud_shown()
     return g_alpine_game_config.big_hud;
 }
 
+bool subtitles_shown()
+{
+    return g_alpine_game_config.subtitles;
+}
+
 bool crosshair_shown()
 {
     return !rf::local_player || rf::local_player->settings.show_crosshair;
@@ -220,12 +225,24 @@ const SettingRow rows[] = {
         .id = "subtitles",
         .key = "Subtitles",
         .label = "Subtitles",
-        .tooltip = "Show subtitles for spoken voice lines and cutscenes.",
+        .tooltip = "Show subtitles for dialogue and cutscenes.",
         .category = Cat::Hud,
         .subcategory = "Core",
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::subtitles},
         .console_cmd = "cl_subtitles",
+    },
+    {
+        .id = "subtitles_barks",
+        .key = "SubtitlesBarks",
+        .label = "Ambient subtitles",
+        .tooltip = "Also show subtitles for ambient NPC lines, such as guards shouting.",
+        .category = Cat::Hud,
+        .subcategory = "Core",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::subtitles_barks},
+        .console_cmd = "cl_subtitles_barks",
+        .sub_option_shown = subtitles_shown,
     },
     {
         .id = "show_hud_ammo",
