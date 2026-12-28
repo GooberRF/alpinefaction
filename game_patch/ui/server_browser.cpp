@@ -75,7 +75,7 @@ struct StatusToggle
 };
 constexpr std::array<StatusToggle, 2> status_toggles{{
     {"Server Details Hints", &AlpineGameSettings::server_browser_details, "server_browser_details"},
-    {"Automatic Refresh", &AlpineGameSettings::server_browser_auto_refresh, "server_browser_auto_refresh"},
+    {"Auto-refresh", &AlpineGameSettings::server_browser_auto_refresh, "server_browser_auto_refresh"},
 }};
 
 enum Column
@@ -916,7 +916,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     const int body_font = fonts.body;
     const int tab_font = menu_font(true, 20.0f, scale);
     const int chip_font = menu_font(false, 18.0f, scale);
-    const int row_font = menu_font(false, 17.0f, scale);
+    const int row_font = menu_font(true, 19.0f, scale);
     const int head_font = menu_font(true, 16.0f, scale);
     const int button_font = menu_font(true, 20.0f, scale);
     const int content_x = panel.content_x;
