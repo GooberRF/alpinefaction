@@ -43,6 +43,7 @@ constexpr float card_ref_w = 640.0f;
 ServerFilter g_filter;
 ServerSortColumn g_sort = ServerSortColumn::players;
 bool g_reverse = false;
+// The server the player picked; until then, or while the list lacks it, the top row is the selected one.
 std::optional<rf::NetAddr> g_selected;
 
 constexpr std::array<const char*, 3> tab_labels{"INTERNET", "FAVORITES", "LAN"};
@@ -631,12 +632,12 @@ int ServerBrowserPanel::selected_entry() const
 
 int ServerBrowserPanel::selected_row() const
 {
-    if (!g_selected) {
+    if (view_.empty()) {
         return -1;
     }
-    const int entry = server_browser_find(*g_selected);
+    const int entry = g_selected ? server_browser_find(*g_selected) : -1;
     const auto it = std::ranges::find(view_, entry);
-    return entry >= 0 && it != view_.end() ? static_cast<int>(it - view_.begin()) : -1;
+    return it != view_.end() ? static_cast<int>(it - view_.begin()) : 0;
 }
 
 int ServerBrowserPanel::card_entry() const
@@ -679,16 +680,16 @@ bool ServerBrowserPanel::key(UiContext& ctx, int key)
     const int row = selected_row();
     switch (code) {
     case rf::KEY_UP:
-        move_selection(row < 0 ? 0 : row - 1);
+        move_selection(row - 1);
         return true;
     case rf::KEY_DOWN:
-        move_selection(row < 0 ? 0 : row + 1);
+        move_selection(row + 1);
         return true;
     case rf::KEY_PAGEUP:
-        move_selection(row < 0 ? 0 : row - visible_);
+        move_selection(row - visible_);
         return true;
     case rf::KEY_PAGEDOWN:
-        move_selection(row < 0 ? 0 : row + visible_);
+        move_selection(row + visible_);
         return true;
     case rf::KEY_HOME:
         move_selection(0);
@@ -790,6 +791,12 @@ void ServerBrowserPanel::commit()
 
 void ServerBrowserPanel::run(Action action)
 {
+    // Acting on the top row picks it, so it stays selected when the list reorders.
+    if (action == Action::join || action == Action::refresh_selected || action == Action::favorite) {
+        if (const int entry = selected_entry(); entry >= 0) {
+            g_selected = server_browser_entries()[entry].addr;
+        }
+    }
     switch (action) {
     case Action::join:
         if (const int entry = selected_entry(); entry >= 0) {

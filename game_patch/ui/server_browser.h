@@ -54,6 +54,7 @@ private:
 
     void refresh_view();
     [[nodiscard]] int selected_entry() const;
+    // The top row unless the player picked another, -1 only in an empty list.
     [[nodiscard]] int selected_row() const;
     // The server the details card shows, -1 for none.
     [[nodiscard]] int card_entry() const;
