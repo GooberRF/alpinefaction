@@ -107,6 +107,7 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Highlight menu text fields on hover
 - Make the vote menu's lamp toggles look clickable
 - Make menu lists scroll three rows per mouse wheel notch
+- Draw the menu scrollbars' arrows dark on steel, as in stock menus, and light them on hover
 - Keep the `Host Game` map preview card a constant size while it loads
 - Redraw the `Host Game` edit icon as a pencil
 - Use sentence case for the `Host Game` option labels

@@ -68,10 +68,6 @@ namespace skin
     inline constexpr rf::Color team_red{0xFF, 0x5A, 0x5A, 255};
     inline constexpr rf::Color team_blue{0x64, 0x8C, 0xFF, 255};
 
-    inline constexpr rf::Color scroll_box{0x18, 0x20, 0x10, 255};
-    inline constexpr rf::Color scroll_box_edge{0x30, 0x48, 0x18, 255};
-    inline constexpr rf::Color scroll_arrow{0x80, 0xC0, 0x20, 255};
-
     inline constexpr rf::Color badge_mp{0x4D, 0xE8, 0xE8, 255};
     inline constexpr rf::Color badge_d3d11{0x9A, 0xB8, 0xD8, 255};
     inline constexpr rf::Color badge_override = gold;

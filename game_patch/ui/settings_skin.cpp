@@ -672,24 +672,28 @@ CyclerParts cycler_parts(const UiContext& ctx, const UiRect& r)
                        UiRect{r.x + aw + gap, r.y, std::max(0, r.w - 2 * (aw + gap)), r.h}};
 }
 
+// An arrow centred in `d`, on steel, so it is dark; a lit one turns teal inside a dark outline, as stock's do.
+void draw_steel_arrow(const UiContext& ctx, SkinArrow arrow, const UiRect& d, int size, bool lit)
+{
+    const int edge = std::max(1, skin_px(ctx, 2.0f));
+    const int x = d.x + (d.w - size) / 2;
+    const int y = d.y + (d.h - size) / 2;
+    skin_arrow(arrow, x - edge, y - edge, size + 2 * edge, skin::ink_status);
+    if (lit) {
+        skin_arrow(arrow, x, y, size, skin::teal_led);
+    }
+}
+
 void draw_cycler_arrows(const UiContext& ctx, const UiRect& dl, const UiRect& dr, bool enabled, bool left_lit,
                         bool right_lit)
 {
-    // The arrows sit on the panel's steel, so they are dark; a lit one turns teal inside a dark
-    // outline, as stock's do.
     const int size = std::min(dl.h, skin_px(ctx, 30.0f));
-    const int edge = std::max(1, skin_px(ctx, 2.0f));
     const auto draw = [&](SkinArrow arrow, const UiRect& d, bool lit) {
-        const int x = d.x + (d.w - size) / 2;
-        const int y = d.y + (d.h - size) / 2;
         if (!enabled) {
-            skin_arrow(arrow, x, y, size, skin::ink_dim);
+            skin_arrow(arrow, d.x + (d.w - size) / 2, d.y + (d.h - size) / 2, size, skin::ink_dim);
             return;
         }
-        skin_arrow(arrow, x - edge, y - edge, size + 2 * edge, skin::ink_status);
-        if (lit) {
-            skin_arrow(arrow, x, y, size, skin::teal_led);
-        }
+        draw_steel_arrow(ctx, arrow, d, size, lit);
     };
     draw(SkinArrow::Left, dl, left_lit);
     draw(SkinArrow::Right, dr, right_lit);
@@ -2713,15 +2717,12 @@ void skin_scrollbar(const UiContext& ctx, const UiRect& view, int content_h, flo
     const UiRect& g = bar.gutter;
     skin_slot(ctx, g.x, g.y, g.w, g.h);
     const int cap = bar.track.y - g.y;
-    const int edge = skin_px(ctx, 1.0f);
-    const int arrow = cap - 2 * edge;
     if (cap > 0) {
         for (const bool top : {true, false}) {
-            const int by = top ? g.y : bar.track.y + bar.track.h;
-            fill(g.x, by, g.w, cap, skin::scroll_box);
-            frame(g.x, by, g.w, cap, edge, skin::scroll_box_edge);
-            skin_arrow(top ? SkinArrow::UpOutline : SkinArrow::DownOutline, g.x + (g.w - arrow) / 2, by + edge,
-                       arrow, skin::scroll_arrow);
+            const UiRect box{g.x, top ? g.y : bar.track.y + bar.track.h, g.w, cap};
+            skin_brushed_plate(ctx, box.x, box.y, box.w, box.h, false);
+            draw_steel_arrow(ctx, top ? SkinArrow::Up : SkinArrow::Down, box, cap - skin_px(ctx, 4.0f),
+                             !dragging && ui_hover(ctx, box));
         }
     }
 
