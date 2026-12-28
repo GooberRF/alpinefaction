@@ -1384,13 +1384,14 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         const rf::Color color = server_entry_humans(e) > 0 ? row_color_players
             : e.mod.empty()                                ? row_color
                                                            : row_color_mod;
-        if (sel) {
-            rf::gr::set_color(color);
-            rf::gr::rect(r.x, r.y, r.w, r.h);
-        }
-        else if (over) {
-            rf::gr::set_color(row_hover);
-            rf::gr::rect(r.x, r.y, r.w, r.h);
+        if (sel || over) {
+            // Out over the list's edge, which would show as a gap beside the bar.
+            const int left = list.x;
+            const int right = has_bar ? r.x + r.w : list.x + list.w;
+            const int top = i == 0 ? list.y : r.y;
+            const int bottom = i == visible_ - 1 ? list.y + list.h : r.y + r.h;
+            rf::gr::set_color(sel ? color : row_hover);
+            rf::gr::rect(left, top, right - left, bottom - top);
         }
         const rf::Color ink = sel ? row_selected_ink : color;
         const int ty = r.y + (row_h - rf::gr::get_font_height(row_font)) / 2;
