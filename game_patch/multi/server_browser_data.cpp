@@ -509,6 +509,7 @@ void finish_ping(int index, bool answered, Clock::time_point now)
         --g_in_flight;
     }
     g_entries[index].ping_ms = answered ? elapsed_ms(state.sent_at, now) : -1;
+    g_entries[index].refreshing = false;
     state.ping_state = PingState::idle;
     if (state.counts_for_batch) {
         state.counts_for_batch = false;
@@ -549,6 +550,17 @@ int next_to_send()
     return -1;
 }
 
+void send_ping(int index, Clock::time_point now)
+{
+    EntryState& state = g_states[index];
+    state.ping_state = PingState::in_flight;
+    state.queried = true;
+    state.sent_at = now;
+    ++state.attempts;
+    ++g_in_flight;
+    send_to(g_entries[index].addr, make_game_info_request());
+}
+
 void send_pings(Clock::time_point now)
 {
     while (g_in_flight < max_in_flight && now >= g_next_send) {
@@ -556,13 +568,7 @@ void send_pings(Clock::time_point now)
         if (index < 0) {
             return;
         }
-        EntryState& state = g_states[index];
-        state.ping_state = PingState::in_flight;
-        state.queried = true;
-        state.sent_at = now;
-        ++state.attempts;
-        ++g_in_flight;
-        send_to(g_entries[index].addr, make_game_info_request());
+        send_ping(index, now);
         if (!g_entries[index].lan) {
             g_next_send = now + request_gap;
         }
@@ -900,6 +906,9 @@ void reset_queries()
         state.counts_for_batch = false;
         state.roster_slices.clear();
     }
+    for (ServerBrowserEntry& entry : g_entries) {
+        entry.refreshing = false;
+    }
     g_queue.clear();
     g_batch = Batch{};
     g_in_flight = 0;
@@ -907,6 +916,29 @@ void reset_queries()
     g_pending_refresh.reset();
     g_auto_query = false;
     g_tracker.phase = TrackerPhase::idle;
+}
+
+// The entries stay, as their indices must stay valid, but as good as new. A favorite keeps what it last answered, as in
+// stock, and so does a server on the LAN tab.
+void clear_internet_list()
+{
+    for (size_t i = 0; i < g_entries.size(); ++i) {
+        ServerBrowserEntry& entry = g_entries[i];
+        if (!server_entry_in_tab(entry, ServerTab::internet)) {
+            continue;
+        }
+        if (!entry.favorite && !entry.lan) {
+            const rf::NetAddr addr = entry.addr;
+            entry = ServerBrowserEntry{};
+            entry.addr = addr;
+            g_states[i].roster_first_sent.reset();
+            g_states[i].roster_sent.reset();
+            g_states[i].roster_slices.clear();
+        }
+        entry.listed = false;
+        entry.added = false;
+        entry.ping_ms = -1;
+    }
 }
 
 // A manual query replaces an automatic batch rather than running beside it. A LAN window runs out, as cutting it
@@ -1012,12 +1044,14 @@ void server_browser_frame()
 
 // ─── Queries ───
 
-void server_browser_get_servers()
+void server_browser_get_servers(bool clear_list)
 {
     if (!server_browser_can_get_servers()) {
         return;
     }
-    drop_auto_query();
+    if (clear_list) {
+        clear_internet_list();
+    }
     const Clock::time_point now = Clock::now();
     g_tracker.host = g_alpine_game_config.multiplayer_tracker;
     ++g_tracker.gen;
@@ -1054,7 +1088,7 @@ void server_browser_get_servers()
 bool server_browser_can_get_servers()
 {
     // The cooldown also lets a late list from the last request drain before the next one is sent.
-    return g_socket != INVALID_SOCKET && !server_browser_busy()
+    return g_socket != INVALID_SOCKET && server_browser_idle()
         && (!g_tracker.finished || Clock::now() - *g_tracker.finished >= get_servers_cooldown);
 }
 
@@ -1078,12 +1112,60 @@ void server_browser_refresh(ServerTab tab)
 
 void server_browser_auto_refresh(ServerTab tab)
 {
-    if (g_socket == INVALID_SOCKET || server_browser_status().activity != ServerBrowserActivity::idle
-        || g_pending_refresh) {
+    if (g_socket == INVALID_SOCKET || !server_browser_idle() || g_pending_refresh) {
         return;
     }
     server_browser_refresh(tab);
     g_auto_query = true;
+}
+
+void server_browser_refresh_server(const rf::NetAddr& addr)
+{
+    if (!server_browser_can_refresh_server(addr)) {
+        return;
+    }
+    const int index = server_browser_find(addr);
+    EntryState& state = g_states[index];
+    const Clock::time_point now = Clock::now();
+    g_entries[index].refreshing = true;
+    state.last_quiet = now;
+    // Ahead of the batch and its limits, which unanswered servers can hold up for seconds. One already out will do.
+    if (state.ping_state != PingState::in_flight) {
+        state.attempts = 0;
+        send_ping(index, now);
+    }
+    server_browser_request_roster(addr);
+}
+
+bool server_browser_can_refresh_server(const rf::NetAddr& addr)
+{
+    const int index = server_browser_find(addr);
+    return index >= 0 && g_socket != INVALID_SOCKET && !g_entries[index].refreshing;
+}
+
+void server_browser_cancel()
+{
+    if (!server_browser_can_cancel()) {
+        return;
+    }
+    reset_queries();
+    // Answers still on their way go to the old socket's port, so none come in after this.
+    const SOCKET old_socket = std::exchange(g_socket, INVALID_SOCKET);
+    if (open_socket()) {
+        closesocket(old_socket);
+        // The cooldown only lets a late list drain.
+        g_tracker.finished.reset();
+    }
+    else {
+        g_socket = old_socket;
+        g_tracker.finished = Clock::now();
+    }
+}
+
+bool server_browser_can_cancel()
+{
+    return g_socket != INVALID_SOCKET
+        && (!server_browser_idle() || std::ranges::any_of(g_entries, &ServerBrowserEntry::refreshing));
 }
 
 void server_browser_refresh_quiet(const rf::NetAddr& addr)
@@ -1153,6 +1235,11 @@ ServerBrowserStatus server_browser_status()
         status.to_ping = static_cast<int>(g_batch.order.size());
     }
     return status;
+}
+
+bool server_browser_idle()
+{
+    return server_browser_status().activity == ServerBrowserActivity::idle;
 }
 
 bool server_browser_busy()

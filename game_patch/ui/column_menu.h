@@ -36,6 +36,11 @@ public:
     virtual bool back() = 0;
     // Either pass, inside the frame the column drew. A panel on its way out is only painted.
     virtual void build(UiContext& ctx, const MenuPanel& panel, const MenuFonts& fonts) = 0;
+    // Where the background shows through the panel, asked before the draw pass's build().
+    [[nodiscard]] virtual std::vector<UiRect> cutouts(const UiContext&, const MenuPanel&) const
+    {
+        return {};
+    }
     // Runs what the hit-test pass took, before the column's action.
     virtual void commit() {}
     // A key while open, ahead of the column's letters; false leaves it to the column.

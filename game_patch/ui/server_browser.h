@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <optional>
 #include <string>
 #include <vector>
 #include "column_menu.h"
@@ -24,6 +25,7 @@ public:
     void close() override;
     bool back() override;
     void build(UiContext& ctx, const MenuPanel& panel, const MenuFonts& fonts) override;
+    [[nodiscard]] std::vector<UiRect> cutouts(const UiContext& ctx, const MenuPanel& panel) const override;
     void commit() override;
     bool key(UiContext& ctx, int key) override;
     void hints(const UiContext& ctx, std::vector<MenuHint>& hints) const override;
@@ -36,18 +38,23 @@ private:
     // Longer than the shared delay: sweeping the cursor down the list would otherwise flash a card on every row.
     static constexpr std::chrono::milliseconds card_delay{600};
     static constexpr std::chrono::seconds auto_refresh_interval{30};
+    // A single server often answers within a frame or two, too soon to read the status line.
+    static constexpr std::chrono::milliseconds refreshed_status_time{700};
 
     enum class Action
     {
         join,
         get_servers,
         refresh_all,
+        refresh_selected,
+        cancel,
         add_server,
         favorite,
     };
 
     void refresh_view();
     [[nodiscard]] int selected_entry() const;
+    // The top row unless the player picked another, -1 only in an empty list.
     [[nodiscard]] int selected_row() const;
     // The server the details card shows, -1 for none.
     [[nodiscard]] int card_entry() const;
@@ -79,6 +86,9 @@ private:
     // Until auto refresh re-pings the tab.
     Clock::duration auto_refresh_left_{};
     Clock::time_point auto_refresh_last_{};
+    // The latest Refresh Selected, for the status line.
+    std::optional<rf::NetAddr> refreshed_;
+    Clock::time_point refreshed_at_{};
     // Taken by the hit-test pass: the cursor is on the panel's controls rather than the list.
     bool pointer_on_controls_ = false;
     // Taken by the hit-test pass, run after it.

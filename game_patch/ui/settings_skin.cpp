@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -32,6 +33,8 @@ constexpr rf::gr::Mode skin_bitmap_mode{
 constexpr rf::Color glow_hi{0x7C, 0x1C, 0x0A, 255};
 constexpr rf::Color glow_mid{0x4A, 0x0A, 0x06, 255};
 constexpr rf::Color glow_lo{0x1A, 0x03, 0x02, 255};
+// Every highlighted button and switch in one even red, rather than a glow that fades to black at its ends.
+constexpr bool flat_highlight = true;
 constexpr rf::Color focus_ring_color{0xD0, 0x30, 0x20, 230};
 
 void fill(int x, int y, int w, int h, rf::Color color)
@@ -217,6 +220,229 @@ rf::Color mix(rf::Color a, rf::Color b, float t)
     return rf::Color{lerp(a.red, b.red), lerp(a.green, b.green), lerp(a.blue, b.blue), 255};
 }
 
+// A pixel of stock's 640x480 panel art.
+float groove_line(const UiContext& ctx)
+{
+    return std::max(1.0f, 2.25f * ctx.scale());
+}
+
+// Texture pixels per art pixel.
+constexpr int art_detail = 4;
+// The art's column and row that stretch are three pixels wide in the texture, so that a piece of it is one plain color.
+constexpr int art_mid_extra = 2;
+
+// Pixels of stock's server_list_panel.vbm, smoothed as they are when stretched to the screen, for draw_art. Clear ones
+// lend no color. `mid_col` and `mid_row` stretch, -1 for none.
+int art_bitmap(std::span<const rf::Color> art, int cols, int mid_col = -1, int mid_row = -1)
+{
+    const int rows = static_cast<int>(art.size()) / cols;
+    const int last_col = cols + (mid_col >= 0 ? art_mid_extra : 0) - 1;
+    const int last_row = rows + (mid_row >= 0 ? art_mid_extra : 0) - 1;
+    return bm_create_procedural((last_col + 1) * art_detail, (last_row + 1) * art_detail, [&](int px, int py) {
+        const float x = std::clamp((static_cast<float>(px) + 0.5f) / art_detail - 0.5f, 0.0f, 1.0f * last_col);
+        const float y = std::clamp((static_cast<float>(py) + 0.5f) / art_detail - 0.5f, 0.0f, 1.0f * last_row);
+        const int x0 = std::min(static_cast<int>(x), last_col - 1);
+        const int y0 = std::min(static_cast<int>(y), last_row - 1);
+        const float fx = x - static_cast<float>(x0);
+        const float fy = y - static_cast<float>(y0);
+        const auto art_at = [](int i, int mid) {
+            return mid < 0 || i <= mid ? i : std::max(mid, i - art_mid_extra);
+        };
+        float red = 0.0f;
+        float green = 0.0f;
+        float blue = 0.0f;
+        float alpha = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+            const int dx = i & 1;
+            const int dy = i >> 1;
+            const rf::Color& p = art[art_at(y0 + dy, mid_row) * cols + art_at(x0 + dx, mid_col)];
+            const float k = (dx ? fx : 1.0f - fx) * (dy ? fy : 1.0f - fy) * static_cast<float>(p.alpha) / 255.0f;
+            red += k * p.red;
+            green += k * p.green;
+            blue += k * p.blue;
+            alpha += k;
+        }
+        if (alpha <= 0.0f) {
+            return 0u;
+        }
+        const auto channel = [alpha](float v) { return static_cast<rf::ubyte>(std::lround(v / alpha)); };
+        return argb({channel(red), channel(green), channel(blue)}, alpha);
+    });
+}
+
+// The pieces of `bm` between the cuts `sx` and `sy`, in its art's pixels, at `dx` and `dy` on the screen. No piece may
+// be empty in the art, as the renderers skip those.
+void draw_art(int bm, std::span<const float> sx, std::span<const float> sy, std::span<const float> dx,
+              std::span<const float> dy)
+{
+    if (bm == -1) {
+        return;
+    }
+    rf::gr::set_color(255, 255, 255, 255);
+    for (std::size_t row = 0; row + 1 < sy.size(); ++row) {
+        for (std::size_t col = 0; col + 1 < sx.size(); ++col) {
+            const float w = dx[col + 1] - dx[col];
+            const float h = dy[row + 1] - dy[row];
+            if (w > 0.0f && h > 0.0f) {
+                gr_bitmap_scaled_float(bm, dx[col], dy[row], w, h, sx[col] * art_detail, sy[row] * art_detail,
+                                       (sx[col + 1] - sx[col]) * art_detail, (sy[row + 1] - sy[row]) * art_detail,
+                                       false, false, skin_bitmap_mode);
+            }
+        }
+    }
+}
+
+// The groove around the art's button openings: its corners, with a column and a row in the middle to stretch. Clear
+// outside, where the steel shows, and in the opening.
+int groove_bitmap()
+{
+    static const int bm = [] {
+        constexpr rf::Color o{0, 0, 0, 0};
+        constexpr rf::Color a{90, 90, 90};
+        constexpr rf::Color b{131, 131, 123};
+        constexpr rf::Color d{106, 106, 106};
+        // Stock's follows the steel's own brightness.
+        constexpr rf::Color l{178, 178, 180};
+        constexpr rf::Color h{222, 222, 197};
+        constexpr rf::Color f{172, 172, 164, 110};
+        constexpr rf::Color art[] = {
+            o, o, o, o, o, o, o, o,
+            o, {98, 98, 98}, {82, 82, 82}, a, a, a, a, o,
+            o, d, {131, 131, 131}, b, b, b, b, o,
+            o, d, l, o, {106, 106, 98}, {131, 123, 115}, o, o,
+            o, d, l, o, {115, 115, 106}, {148, 139, 131}, o, o,
+            o, d, l, o, {123, 123, 115}, {164, 156, 148}, o, o,
+            o, d, l, o, {139, 131, 123}, {172, 164, 156}, o, o,
+            o, d, l, o, {123, 123, 115}, {156, 148, 139}, o, o,
+            o, d, l, o, {123, 115, 115}, {148, 148, 139}, o, o,
+            o, d, {115, 115, 106}, d, {115, 115, 115}, {139, 139, 131}, o, o,
+            o, {139, 139, 131}, {205, 205, 189}, h, h, h, h, o,
+            o, f, f, f, f, f, f, o,
+            o, o, o, o, o, o, o, o,
+        };
+        return art_bitmap(art, 8, 3, 6);
+    }();
+    return bm;
+}
+
+// `r` is the groove's outside, `line` the size of an art pixel.
+void button_groove(const UiRect& r, float line)
+{
+    const auto x = static_cast<float>(r.x);
+    const auto y = static_cast<float>(r.y);
+    const float right = x + static_cast<float>(r.w);
+    const float bottom = y + static_cast<float>(r.h);
+    // From the middle of the clear pixels outside, cut within the middle column and row.
+    draw_art(groove_bitmap(), std::array{0.5f, 4.0f, 5.0f, 9.5f}, std::array{0.5f, 7.0f, 8.0f, 14.5f},
+             std::array{x, x + 3.5f * line, right - 4.5f * line, right},
+             std::array{y, y + 6.5f * line, bottom - 6.5f * line, bottom});
+}
+
+// The opening inside a groove at `r`: under its inner line, where nothing shows through it. Stock's is a line wider at
+// the right and bottom.
+UiRect groove_hole(const UiRect& r, float line)
+{
+    const int near_rim = static_cast<int>(2.0f * line);
+    const int far_rim = static_cast<int>(3.0f * line);
+    return UiRect{r.x + near_rim, r.y + near_rim, r.w - near_rim - far_rim, r.h - near_rim - far_rim};
+}
+
+// The steel box left of the opening, which holds the lamp: a bright left edge, and the lines above and below, which run
+// on into the groove.
+int lamp_box_bitmap()
+{
+    static const int bm = [] {
+        constexpr rf::Color o{0, 0, 0, 0};
+        constexpr rf::Color a{98, 98, 90};
+        constexpr rf::Color l{213, 222, 230};
+        constexpr rf::Color f{172, 172, 164, 110};
+        constexpr rf::Color art[] = {
+            o, o, o,
+            o, {115, 106, 106}, a,
+            o, l, f,
+            o, l, o,
+            o, a, a,
+            o, f, f,
+            o, o, o,
+        };
+        return art_bitmap(art, 3, 2, 3);
+    }();
+    return bm;
+}
+
+int lamp_bitmap(bool lit)
+{
+    // 0xRRGGBB
+    static constexpr int cols = 8;
+    static constexpr uint32_t art[] = {
+        0x313131, 0x414141, 0x414141, 0x414141, 0x414141, 0x414141, 0x393941, 0x838373,
+        0x313131, 0x393939, 0x393139, 0x413131, 0x413131, 0x413139, 0x393131, 0xBDB494,
+        0x313131, 0x313139, 0x4A1818, 0x5A1010, 0x621010, 0x5A1010, 0x5A1818, 0xBDB494,
+        0x313131, 0x393939, 0x5A1010, 0x7B0808, 0x7B0808, 0x7B0808, 0x731008, 0xBDB494,
+        0x313131, 0x393939, 0x621010, 0x831010, 0x8B1010, 0x830808, 0x7B1008, 0xBDB494,
+        0x313131, 0x393139, 0x6A1010, 0x8B1818, 0x8B1818, 0x8B1010, 0x831810, 0xBDB494,
+        0x313131, 0x313131, 0x731818, 0x8B1818, 0x8B1818, 0x8B1818, 0x832018, 0xBDB494,
+        0x313131, 0x313131, 0x731818, 0x8B2020, 0x8B1820, 0x8B1818, 0x8B2018, 0xBDB494,
+        0x313131, 0x312931, 0x731818, 0x8B2929, 0x8B2929, 0x8B2020, 0x8B2020, 0xBDB494,
+        0x313131, 0x312929, 0x731818, 0x8B2929, 0x8B3131, 0x8B2929, 0x8B2018, 0xBDB494,
+        0x313131, 0x312929, 0x731818, 0x8B2929, 0x8B3131, 0x8B2929, 0x8B1818, 0xBDB494,
+        0x313131, 0x312929, 0x731818, 0x8B2020, 0x8B2929, 0x8B2929, 0x8B2018, 0xBDB494,
+        0x313131, 0x292929, 0x732020, 0x8B2020, 0x8B2020, 0x8B2020, 0x8B1818, 0xBDB494,
+        0x313131, 0x292929, 0x731818, 0x8B2020, 0x8B2020, 0x8B1818, 0x8B1810, 0xBDB494,
+        0x313131, 0x292929, 0x6A1818, 0x8B1818, 0x8B1818, 0x8B1818, 0x831818, 0xBDB494,
+        0x313131, 0x292929, 0x621010, 0x831818, 0x8B1818, 0x8B1818, 0x831010, 0xBDB494,
+        0x313131, 0x292929, 0x5A1010, 0x7B1010, 0x7B1010, 0x7B0808, 0x7B1010, 0xBDB494,
+        0x313131, 0x292929, 0x5A1010, 0x730808, 0x7B0808, 0x730000, 0x731010, 0xBDB494,
+        0x313131, 0x202020, 0x4A1010, 0x5A0808, 0x620808, 0x5A0808, 0x5A1810, 0xBDB494,
+        0x313131, 0x393941, 0x4A3939, 0x5A3939, 0x5A3939, 0x5A3939, 0x5A4141, 0x9C8B7B,
+    };
+    const auto create = [](bool bright) {
+        // A clear border, for the smoothing to fade out over.
+        constexpr int rows = static_cast<int>(std::size(art)) / cols;
+        std::vector<rf::Color> pixels((rows + 2) * (cols + 2), rf::Color{0, 0, 0, 0});
+        for (int i = 0; i < rows * cols; ++i) {
+            const uint32_t rgb = art[i];
+            rf::Color color{static_cast<rf::ubyte>(rgb >> 16), static_cast<rf::ubyte>(rgb >> 8),
+                            static_cast<rf::ubyte>(rgb)};
+            // The glass, not its frame.
+            if (bright && color.red > color.green + 0x28) {
+                color.red = static_cast<rf::ubyte>(std::min(255, color.red * 2));
+                color.green = static_cast<rf::ubyte>(std::min(255, color.green * 3 / 2));
+                color.blue = static_cast<rf::ubyte>(std::min(255, color.blue * 3 / 2));
+            }
+            pixels[(i / cols + 1) * (cols + 2) + i % cols + 1] = color;
+        }
+        return art_bitmap(pixels, cols + 2);
+    };
+    static const int dark_bm = create(false);
+    static const int lit_bm = create(true);
+    return lit ? lit_bm : dark_bm;
+}
+
+// A see-through button is stock's scaled to its height, so everything about it keeps stock's proportions. In art
+// pixels: its height, and from its left end to its groove.
+constexpr float clear_button_h = 28.0f;
+constexpr float lamp_box_w = 19.0f;
+
+float clear_button_line(int h)
+{
+    return static_cast<float>(h) / clear_button_h;
+}
+
+// `r` is the whole button.
+void button_lamp(const UiRect& r, float line, bool lit)
+{
+    const auto x = static_cast<float>(r.x);
+    const auto y = static_cast<float>(r.y);
+    const float bottom = y + static_cast<float>(r.h);
+    // To the middle of the groove's outer line, drawn over it.
+    draw_art(lamp_box_bitmap(), std::array{0.5f, 3.0f, 4.0f}, std::array{0.5f, 4.0f, 5.0f, 8.5f},
+             std::array{x, x + 2.5f * line, x + (lamp_box_w + 1.0f) * line},
+             std::array{y, y + 3.5f * line, bottom - 3.5f * line, bottom});
+    draw_art(lamp_bitmap(lit), std::array{0.5f, 9.5f}, std::array{0.5f, 21.5f},
+             std::array{x + 2.0f * line, x + 11.0f * line}, std::array{y + 3.0f * line, bottom - 4.0f * line});
+}
+
 int glow_bar_bitmap()
 {
     static const int bm = bm_create_procedural(256, 4, [](int x, int) {
@@ -285,8 +511,9 @@ int brushed_steel_bitmap()
 }
 
 // Brushed steel over a rect at the texture's own proportions: a long thin bar takes a slice of it
-// rather than the whole texture squashed, which would lose the grain. `tint` darkens it.
-void brushed_fill(int x, int y, int w, int h, rf::Color tint)
+// rather than the whole texture squashed, which would lose the grain. `tint` darkens it. `cutouts`, which must not
+// overlap, are left open.
+void brushed_fill(int x, int y, int w, int h, rf::Color tint, std::span<const UiRect> cutouts = {})
 {
     const int bm = brushed_steel_bitmap();
     if (bm == -1 || w <= 0 || h <= 0) {
@@ -302,11 +529,51 @@ void brushed_fill(int x, int y, int w, int h, rf::Color tint)
         sw = std::max(1, bh * w / h);
     }
     rf::gr::set_color(tint);
-    rf::gr::bitmap_scaled(bm, x, y, w, h, 0, 0, sw, sh, false, false, skin_bitmap_mode);
+    if (cutouts.empty()) {
+        rf::gr::bitmap_scaled(bm, x, y, w, h, 0, 0, sw, sh, false, false, skin_bitmap_mode);
+        return;
+    }
+    // Pieces around the cutouts, each showing its own part of the texture, so the grain runs on across them.
+    const float u = static_cast<float>(sw) / static_cast<float>(w);
+    const float v = static_cast<float>(sh) / static_cast<float>(h);
+    const auto piece = [&](int left, int top, int right, int bottom) {
+        if (left < right && top < bottom) {
+            const auto px = static_cast<float>(left);
+            const auto py = static_cast<float>(top);
+            const auto pw = static_cast<float>(right - left);
+            const auto ph = static_cast<float>(bottom - top);
+            gr_bitmap_scaled_float(bm, px, py, pw, ph, static_cast<float>(left - x) * u,
+                                   static_cast<float>(top - y) * v, pw * u, ph * v, false, false, skin_bitmap_mode);
+        }
+    };
+    std::vector<UiRect> holes{cutouts.begin(), cutouts.end()};
+    std::ranges::sort(holes, {}, &UiRect::x);
+    std::vector<int> edges{y, y + h};
+    for (const UiRect& hole : holes) {
+        edges.push_back(std::clamp(hole.y, y, y + h));
+        edges.push_back(std::clamp(hole.y + hole.h, y, y + h));
+    }
+    std::ranges::sort(edges);
+    for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
+        const int top = edges[i];
+        const int bottom = edges[i + 1];
+        int left = x;
+        for (const UiRect& hole : holes) {
+            if (hole.y <= top && hole.y + hole.h >= bottom) {
+                piece(left, top, std::min(hole.x, x + w), bottom);
+                left = std::max(left, hole.x + hole.w);
+            }
+        }
+        piece(left, top, x + w, bottom);
+    }
 }
 
 void red_glow(const UiRect& d)
 {
+    if (flat_highlight) {
+        fill(d.x, d.y, d.w, d.h, glow_hi);
+        return;
+    }
     stretch_bitmap(red_glow_bitmap(), d, rf::Color{255, 255, 255, 255}, false);
 }
 
@@ -405,24 +672,28 @@ CyclerParts cycler_parts(const UiContext& ctx, const UiRect& r)
                        UiRect{r.x + aw + gap, r.y, std::max(0, r.w - 2 * (aw + gap)), r.h}};
 }
 
+// An arrow centred in `d`, on steel, so it is dark; a lit one turns teal inside a dark outline, as stock's do.
+void draw_steel_arrow(const UiContext& ctx, SkinArrow arrow, const UiRect& d, int size, bool lit)
+{
+    const int edge = std::max(1, skin_px(ctx, 2.0f));
+    const int x = d.x + (d.w - size) / 2;
+    const int y = d.y + (d.h - size) / 2;
+    skin_arrow(arrow, x - edge, y - edge, size + 2 * edge, skin::ink_status);
+    if (lit) {
+        skin_arrow(arrow, x, y, size, skin::teal_led);
+    }
+}
+
 void draw_cycler_arrows(const UiContext& ctx, const UiRect& dl, const UiRect& dr, bool enabled, bool left_lit,
                         bool right_lit)
 {
-    // The arrows sit on the panel's steel, so they are dark; a lit one turns teal inside a dark
-    // outline, as stock's do.
     const int size = std::min(dl.h, skin_px(ctx, 30.0f));
-    const int edge = std::max(1, skin_px(ctx, 2.0f));
     const auto draw = [&](SkinArrow arrow, const UiRect& d, bool lit) {
-        const int x = d.x + (d.w - size) / 2;
-        const int y = d.y + (d.h - size) / 2;
         if (!enabled) {
-            skin_arrow(arrow, x, y, size, skin::ink_dim);
+            skin_arrow(arrow, d.x + (d.w - size) / 2, d.y + (d.h - size) / 2, size, skin::ink_dim);
             return;
         }
-        skin_arrow(arrow, x - edge, y - edge, size + 2 * edge, skin::ink_status);
-        if (lit) {
-            skin_arrow(arrow, x, y, size, skin::teal_led);
-        }
+        draw_steel_arrow(ctx, arrow, d, size, lit);
     };
     draw(SkinArrow::Left, dl, left_lit);
     draw(SkinArrow::Right, dr, right_lit);
@@ -764,23 +1035,24 @@ UiStyle settings_menu_style()
 // Surfaces
 // ---------------------------------------------------------------------------
 
-void skin_brushed_plate(const UiContext& ctx, int x, int y, int w, int h, bool shaded)
+void skin_brushed_plate(const UiContext& ctx, int x, int y, int w, int h, bool shaded,
+                        std::span<const UiRect> cutouts)
 {
     if (w <= 0 || h <= 0) {
         return;
     }
-    brushed_fill(x, y, w, h, shaded ? rf::Color{0xB8, 0xB8, 0xBE, 255} : rf::Color{255, 255, 255, 255});
+    brushed_fill(x, y, w, h, shaded ? rf::Color{0xB8, 0xB8, 0xBE, 255} : rf::Color{255, 255, 255, 255}, cutouts);
     const int t = skin_px(ctx, 1.0f);
     frame(x, y, w, h, t, skin::steel_edge);
     bevel(x, y, w, h, t, shaded ? skin::steel_lit : skin::steel_hi, skin::steel_dark);
 }
 
-void skin_steel_field(const UiContext& ctx, int x, int y, int w, int h)
+void skin_steel_field(const UiContext& ctx, int x, int y, int w, int h, std::span<const UiRect> cutouts)
 {
     if (w <= 0 || h <= 0) {
         return;
     }
-    brushed_fill(x, y, w, h, rf::Color{255, 255, 255, 255});
+    brushed_fill(x, y, w, h, rf::Color{255, 255, 255, 255}, cutouts);
     // Recessed: dark top and left edges, bright bottom and right.
     const int t = std::max(1, skin_px(ctx, 1.0f));
     fill(x, y, w, t, skin::steel_dark);
@@ -815,6 +1087,12 @@ void skin_screw(const UiContext& ctx, int cx, int cy, float size_ref)
 void skin_slot(const UiContext& ctx, int x, int y, int w, int h)
 {
     slot(ctx.scale(), x, y, w, h);
+}
+
+void skin_clear_slot(const UiContext& ctx, const UiRect& r)
+{
+    fill(r.x, r.y, r.w, r.h, skin::field_clear);
+    frame(r.x, r.y, r.w, r.h, skin_px(ctx, 1.0f), skin::field_edge);
 }
 
 void skin_led(const UiContext& ctx, int cx, int cy, float w_ref, float h_ref, bool lit)
@@ -863,6 +1141,17 @@ void skin_popup(const UiContext& ctx, const UiRect& dialog, const UiRect& band, 
 // Widgets
 // ---------------------------------------------------------------------------
 
+int skin_clear_button_lamp_w(int h)
+{
+    return static_cast<int>(std::lround(lamp_box_w * clear_button_line(h)));
+}
+
+UiRect skin_clear_button_hole(const UiRect& r)
+{
+    const int lamp_w = skin_clear_button_lamp_w(r.h);
+    return groove_hole(UiRect{r.x + lamp_w, r.y, r.w - lamp_w, r.h}, clear_button_line(r.h));
+}
+
 bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, SkinButton kind,
                  bool enabled, UiId id, bool lit)
 {
@@ -877,16 +1166,26 @@ bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, Sk
     if (ctx.draw) {
         const UiRect d = ui_draw_rect(ctx, r);
         const bool glow = enabled && (lit || hovered || focus_shown(ctx, id));
+        const bool clear = kind == SkinButton::Clear;
+        const int clear_lamp_w = clear ? skin_clear_button_lamp_w(d.h) : 0;
+        const UiRect face = clear ? skin_clear_button_hole(d) : d;
         if (glow) {
-            red_glow(d);
+            red_glow(face);
         }
         else {
-            fill(d.x, d.y, d.w, d.h, skin::field);
+            fill(face.x, face.y, face.w, face.h, clear ? skin::field_clear : skin::field);
         }
-        frame(d.x, d.y, d.w, d.h, skin_px(ctx, 1.0f), skin::field_edge);
+        if (clear) {
+            const float line = clear_button_line(d.h);
+            button_lamp(d, line, glow);
+            button_groove(UiRect{d.x + clear_lamp_w, d.y, d.w - clear_lamp_w, d.h}, line);
+        }
+        else {
+            frame(d.x, d.y, d.w, d.h, skin_px(ctx, 1.0f), skin::field_edge);
+        }
         const int pad = skin_px(ctx, 12.0f);
-        int text_x = d.x + d.w / 2;
-        int text_w = d.w - 2 * pad;
+        int text_x = face.x + face.w / 2;
+        int text_w = d.w - clear_lamp_w - 2 * pad;
         if (kind == SkinButton::Danger) {
             const int lamp_w = skin_px(ctx, 30.0f);
             skin_led(ctx, d.x + skin_px(ctx, 18.0f), d.y + d.h / 2, 7.0f, std::min(24.0f, d.h * 0.6f / ctx.scale()),
@@ -1025,7 +1324,14 @@ int skin_labeled_cycler(UiContext& ctx, const UiRect& label, const UiRect& toggl
     return step;
 }
 
-int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bool enabled, UiId id, bool hot)
+UiRect skin_clear_cycler_hole(const UiContext& ctx, const UiRect& r)
+{
+    const auto [left, right, plate] = cycler_parts(ctx, r);
+    return groove_hole(plate, groove_line(ctx));
+}
+
+int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bool enabled, UiId id, bool hot,
+                bool clear)
 {
     const auto [left, right, plate] = cycler_parts(ctx, r);
 
@@ -1045,13 +1351,28 @@ int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bo
         const UiRect dp = ui_draw_rect(ctx, plate);
         const bool active = focus_shown(ctx, id);
         draw_cycler_arrows(ctx, dl, dr, enabled, hl || active, hr || hm || active);
-        skin_slot(ctx, dp.x, dp.y, dp.w, dp.h);
+        const UiRect face = clear ? groove_hole(dp, groove_line(ctx)) : dp;
+        if (clear) {
+            fill(face.x, face.y, face.w, face.h, skin::field_clear);
+            button_groove(dp, groove_line(ctx));
+        }
+        else {
+            skin_slot(ctx, dp.x, dp.y, dp.w, dp.h);
+        }
         rf::gr::set_color(value_color(enabled, hot || hl || hr || hm || active));
         const SkinText fitted =
             skin_fit_text(ctx, value ? value : "", font, dp.w - skin_px(ctx, 20.0f));
-        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, dp.x + dp.w / 2,
-                               dp.y + (dp.h - font_h(fitted.font)) / 2, fitted.text.c_str(),
-                               fitted.font);
+        int text_y = dp.y + (dp.h - font_h(fitted.font)) / 2;
+        int cap_top = 0;
+        int cap_h = 0;
+        int tail_top = 0;
+        int tail_h = 0;
+        // The opening is tight, so there the letters are centred, from a capital's top to a tail's end, not their line.
+        if (clear && gr_font_glyph_rows(fitted.font, 'A', cap_top, cap_h)
+            && gr_font_glyph_rows(fitted.font, 'y', tail_top, tail_h)) {
+            text_y = face.y + (face.h - (tail_top + tail_h - cap_top)) / 2 - cap_top;
+        }
+        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, dp.x + dp.w / 2, text_y, fitted.text.c_str(), fitted.font);
         return 0;
     }
 
@@ -1150,7 +1471,7 @@ bool skin_labeled_switch(UiContext& ctx, const UiRect& label, const UiRect& togg
     return flip || (!ctx.draw && ctx.click && label_hovered);
 }
 
-bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id)
+bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id, bool boxed)
 {
     const bool hovered = ui_hover(ctx, r, id);
     if (hovered) {
@@ -1160,13 +1481,16 @@ bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool o
     if (ctx.draw) {
         const UiRect d = ui_draw_rect(ctx, r);
         const bool focused = focus_shown(ctx, id);
-        // A box like the select boxes', so it reads as a control rather than a heading's lamp.
-        skin_slot(ctx, d.x, d.y, d.w, d.h);
+        const bool hot = hovered || focused;
+        if (boxed) {
+            // Like the select boxes', so it reads as a control rather than a heading's lamp.
+            skin_slot(ctx, d.x, d.y, d.w, d.h);
+        }
         skin_led(ctx, d.x + skin_px(ctx, 12.0f), d.y + d.h / 2, 7.0f, 16.0f, on);
         const int text_x = d.x + skin_px(ctx, 24.0f);
         skin_draw_text(text_x, d.y + (d.h - font_h(font)) / 2,
                        ui_fit_end(label, d.x + d.w - skin_px(ctx, 12.0f) - text_x, font), font,
-                       value_color(true, hovered || focused));
+                       boxed || hot ? value_color(true, hot) : on ? skin::ink_title : skin::ink_status);
         if (focused) {
             skin_focus_ring(ctx, d.x, d.y, d.w, d.h);
         }
@@ -2398,24 +2722,26 @@ void skin_badge(const UiContext& ctx, const UiRect& r, const char* text, rf::Col
 }
 
 void skin_scrollbar(const UiContext& ctx, const UiRect& view, int content_h, float scroll,
-                    bool dragging)
+                    bool dragging, bool clear)
 {
     if (content_h <= view.h) {
         return;
     }
     const UiScrollbarGeometry bar = ui_scrollbar_geometry(ctx, view, content_h, scroll);
     const UiRect& g = bar.gutter;
-    skin_slot(ctx, g.x, g.y, g.w, g.h);
+    if (clear) {
+        frame(g.x, g.y, g.w, g.h, skin_px(ctx, 1.0f), skin::field_edge);
+    }
+    else {
+        skin_slot(ctx, g.x, g.y, g.w, g.h);
+    }
     const int cap = bar.track.y - g.y;
-    const int edge = skin_px(ctx, 1.0f);
-    const int arrow = cap - 2 * edge;
     if (cap > 0) {
         for (const bool top : {true, false}) {
-            const int by = top ? g.y : bar.track.y + bar.track.h;
-            fill(g.x, by, g.w, cap, skin::scroll_box);
-            frame(g.x, by, g.w, cap, edge, skin::scroll_box_edge);
-            skin_arrow(top ? SkinArrow::UpOutline : SkinArrow::DownOutline, g.x + (g.w - arrow) / 2, by + edge,
-                       arrow, skin::scroll_arrow);
+            const UiRect box{g.x, top ? g.y : bar.track.y + bar.track.h, g.w, cap};
+            skin_brushed_plate(ctx, box.x, box.y, box.w, box.h, false);
+            draw_steel_arrow(ctx, top ? SkinArrow::Up : SkinArrow::Down, box, cap - skin_px(ctx, 4.0f),
+                             !dragging && ui_hover(ctx, box));
         }
     }
 

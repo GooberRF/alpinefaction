@@ -31,6 +31,20 @@ Version 1.6.0 (TBD): Not yet released
 - Play animated textures continuously in the level editor's 3D view, including ATX ones (`Animate Textures` on the `View` menu, on by default, Direct3D 11 renderer only)
 - Generate mipmaps for `png` and `jpg` textures so they no longer shimmer in the distance (Direct3D 11 renderer only)
 
+[@is-this-c](https://github.com/is-this-c)
+- Select the top server in the server browser until another is picked, so `Enter` or `Join` works right away
+- Add a `Refresh Selected` button (`S` key) to the server browser to re-ping only the selected server
+- Rename the server browser's `Refresh` button to `Refresh All`
+- Add a `C` key to the server browser to cancel getting or refreshing servers
+- Clear the server browser's list when `Get Servers` is used, as in the stock server browser
+- Use the stock server browser's text and selection colors in the server list
+- Show servers with human players in mint green in the server browser list
+- Mark the server you are on with a `JOINED` tag in the server browser list
+- Turn the server browser's column headings and toggles white on hover, as in the stock server browser
+- Show favorites in the server browser as stock's checkboxes, in a `FAV` column
+- Make the server browser's list, buttons and filter selectors see-through, as in the stock server browser
+- Draw the menu scrollbars' arrows dark on steel, as in stock menus, and light them on hover
+
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
 - Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)

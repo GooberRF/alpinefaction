@@ -246,7 +246,7 @@ void ColumnMenu::build(UiContext& ctx)
             frame.enter_dx + static_cast<int>((1.0f - panel_slide_) * static_cast<float>(frame.slide_w));
         const MenuPanel panel = menu_panel(ctx, lay, panel_dx, frame.top, frame.canvas_y);
         if (ctx.draw) {
-            menu_draw_panel(ctx, panel);
+            menu_draw_panel(ctx, panel, shown_->cutouts(ctx, panel));
             if (const int slot = panel_slot(shown_); slot >= 0) {
                 menu_draw_connector(ctx, panel, frame.top + menu_slot_mid_y(ctx, button_size_, slot));
             }

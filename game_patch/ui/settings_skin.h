@@ -4,6 +4,7 @@
 #include <functional>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +32,8 @@ namespace skin
     inline constexpr rf::Color steel_edge{0x2E, 0x2E, 0x33, 255};
 
     inline constexpr rf::Color field{0x00, 0x00, 0x00, 255};
+    // A see-through button's face, the shade stock lays behind its server list panel.
+    inline constexpr rf::Color field_clear{0x00, 0x00, 0x00, 128};
     inline constexpr rf::Color field_edge{0x30, 0x30, 0x30, 255};
     inline constexpr rf::Color bevel_hi{0xC0, 0xC0, 0xC0, 255};
     inline constexpr rf::Color bevel_lo{0x58, 0x58, 0x58, 255};
@@ -64,10 +67,6 @@ namespace skin
 
     inline constexpr rf::Color team_red{0xFF, 0x5A, 0x5A, 255};
     inline constexpr rf::Color team_blue{0x64, 0x8C, 0xFF, 255};
-
-    inline constexpr rf::Color scroll_box{0x18, 0x20, 0x10, 255};
-    inline constexpr rf::Color scroll_box_edge{0x30, 0x48, 0x18, 255};
-    inline constexpr rf::Color scroll_arrow{0x80, 0xC0, 0x20, 255};
 
     inline constexpr rf::Color badge_mp{0x4D, 0xE8, 0xE8, 255};
     inline constexpr rf::Color badge_d3d11{0x9A, 0xB8, 0xD8, 255};
@@ -116,6 +115,7 @@ enum class SkinButton
 {
     Secondary,
     Danger,
+    Clear, // see-through with a lamp beside it, over a cutout in the panel at skin_clear_button_hole
 };
 
 UiStyle settings_menu_style();
@@ -157,17 +157,20 @@ int skin_inline_icon_px(const UiContext& ctx);
 void skin_draw_text(int x, int y, const std::string& text, int font, rf::Color color);
 
 // Brushed steel for the large plates, the panel frame and the title bar, as stock's are.
-// `shaded` gives the darker steel of their end block and channel.
-void skin_brushed_plate(const UiContext& ctx, int x, int y, int w, int h, bool shaded);
+// `shaded` gives the darker steel of their end block and channel; the steel leaves `cutouts` open.
+void skin_brushed_plate(const UiContext& ctx, int x, int y, int w, int h, bool shaded,
+                        std::span<const UiRect> cutouts = {});
 // The panel's content area: brushed steel recessed into the frame, which the rows and their dark
-// lettering sit on.
-void skin_steel_field(const UiContext& ctx, int x, int y, int w, int h);
+// lettering sit on. The steel leaves `cutouts` open.
+void skin_steel_field(const UiContext& ctx, int x, int y, int w, int h, std::span<const UiRect> cutouts = {});
 // Stock's ridge between rows of a steel panel: a dark line over a bright one.
 void skin_ridge(const UiContext& ctx, int x, int y, int w);
 // A stock cross-head screw centred on (cx, cy).
 void skin_screw(const UiContext& ctx, int cx, int cy, float size_ref);
 // A flat black box with a faint edge.
 void skin_slot(const UiContext& ctx, int x, int y, int w, int h);
+// The same see-through, over a cutout in the panel at `r`.
+void skin_clear_slot(const UiContext& ctx, const UiRect& r);
 // A capsule LED centred on (cx, cy); a lit one carries a halo.
 void skin_led(const UiContext& ctx, int cx, int cy, float w_ref, float h_ref, bool lit);
 // Stock list selection: a red glow fading out to the right, with a lit LED at its left end unless `with_led` is false
@@ -201,6 +204,10 @@ void skin_popup(const UiContext& ctx, const UiRect& dialog, const UiRect& band, 
 // `lit` shows it highlighted without the hover, as a popup's default button is.
 bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, SkinButton kind,
                  bool enabled, UiId id, bool lit = false);
+// Width of the lamp's box at the left end of a SkinButton::Clear `h` high.
+int skin_clear_button_lamp_w(int h);
+// The opening of a SkinButton::Clear at `r`, inside the groove around it.
+UiRect skin_clear_button_hole(const UiRect& r);
 // One stock menu button. `r` is the hit and layout rect, its face from `r.x`; clicks reach `hidden_w` further left,
 // under the left bar, where the plate carries on. `selected` lights it like the
 // highlight does; `arrow` marks a button that opens a panel. The label is centered on the face, left
@@ -215,15 +222,19 @@ bool skin_icon_button(UiContext& ctx, const UiRect& r, const char* icon, rf::Col
                       rf::Color tint_hover, UiId id);
 
 // ◀ value ▶. Returns the step taken: -1, 0 or +1; a click on the value and Enter step forward.
+// With `clear` the value is see-through, over a cutout in the panel at skin_clear_cycler_hole.
 int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bool enabled, UiId id,
-                bool hot);
+                bool hot, bool clear = false);
+UiRect skin_clear_cycler_hole(const UiContext& ctx, const UiRect& r);
 // On / Off: a steel plate slid over the half of the well it does not show. A click or Enter flips it; Left / Right set
 // it off / on. True when `on` should flip.
 bool skin_switch(UiContext& ctx, const UiRect& r, bool on, int font, bool enabled, UiId id, bool hot);
 bool skin_dropdown(UiContext& ctx, const UiRect& r, const std::vector<std::string>& items, int& sel,
                    int font, bool enabled, UiId id, bool hot);
-// A compact On / Off: a lamp, lit while `on`, and its label in a black box. True when clicked or Enter pressed on it.
-bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id);
+// A compact On / Off: a lamp, lit while `on`, and its label, in a black box or, not `boxed`, straight on the steel.
+// True when clicked or Enter pressed on it.
+bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id,
+                      bool boxed = true);
 int skin_lamp_toggle_width(const UiContext& ctx, const char* label, int font);
 struct SkinCyclerRects
 {
@@ -394,5 +405,6 @@ void skin_badge(const UiContext& ctx, const UiRect& r, const char* text, rf::Col
 
 // Stock scrollbar drawn over the gutter a UiScrollRegion manages: arrow boxes at both ends and a
 // steel thumb, placed by ui_scrollbar_geometry exactly where ui_scroll_end hit-tests them.
+// `clear` leaves the track see-through, for a list in a skin_clear_slot.
 void skin_scrollbar(const UiContext& ctx, const UiRect& view, int content_h, float scroll,
-                    bool dragging);
+                    bool dragging, bool clear = false);
