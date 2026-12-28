@@ -1008,8 +1008,8 @@ constexpr float chip_gap = 2.0f;
 // Between the last chip and the cyclers.
 constexpr float chips_margin = 8.0f;
 // The filter line's place between the ridge above it and the list's headings.
-constexpr float filter_line_top = 9.0f;
-constexpr float filter_line_bottom = 5.0f;
+constexpr float filter_line_top = 7.0f;
+constexpr float filter_line_bottom = 3.0f;
 
 // At the right of the filter line, wide enough for any value. They take a larger font and more room only as far as the
 // chips stay on one line.
@@ -1046,7 +1046,7 @@ CyclerLayout cycler_layout(const UiContext& ctx, const MenuPanel& panel)
     mod_w += pad;
     const int type_x = panel.content_r - type_w;
     const int y = panel.body.y + ctx.scaled(filter_line_top);
-    const int h = ctx.scaled(skin::widget_h + 10.0f);
+    const int h = ctx.scaled(skin::widget_h + 14.0f);
     return {{type_x - gap - mod_w, y, mod_w, h}, {type_x, y, type_w, h}, font};
 }
 

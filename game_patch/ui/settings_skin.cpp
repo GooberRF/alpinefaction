@@ -1345,8 +1345,8 @@ int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bo
         const UiRect dp = ui_draw_rect(ctx, plate);
         const bool active = focus_shown(ctx, id);
         draw_cycler_arrows(ctx, dl, dr, enabled, hl || active, hr || hm || active);
+        const UiRect face = clear ? groove_hole(dp, groove_line(ctx)) : dp;
         if (clear) {
-            const UiRect face = groove_hole(dp, groove_line(ctx));
             fill(face.x, face.y, face.w, face.h, skin::field_clear);
             button_groove(dp, groove_line(ctx));
         }
@@ -1356,9 +1356,17 @@ int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bo
         rf::gr::set_color(value_color(enabled, hot || hl || hr || hm || active));
         const SkinText fitted =
             skin_fit_text(ctx, value ? value : "", font, dp.w - skin_px(ctx, 20.0f));
-        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, dp.x + dp.w / 2,
-                               dp.y + (dp.h - font_h(fitted.font)) / 2, fitted.text.c_str(),
-                               fitted.font);
+        int text_y = dp.y + (dp.h - font_h(fitted.font)) / 2;
+        int cap_top = 0;
+        int cap_h = 0;
+        int tail_top = 0;
+        int tail_h = 0;
+        // The opening is tight, so there the letters are centred, from a capital's top to a tail's end, not their line.
+        if (clear && gr_font_glyph_rows(fitted.font, 'A', cap_top, cap_h)
+            && gr_font_glyph_rows(fitted.font, 'y', tail_top, tail_h)) {
+            text_y = face.y + (face.h - (tail_top + tail_h - cap_top)) / 2 - cap_top;
+        }
+        rf::gr::string_aligned(rf::gr::ALIGN_CENTER, dp.x + dp.w / 2, text_y, fitted.text.c_str(), fitted.font);
         return 0;
     }
 
