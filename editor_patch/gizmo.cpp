@@ -2249,7 +2249,7 @@ Vector3 snap_delta(const Drag& d, const Vector3& delta, float grid)
     return p - d.snap_origin;
 }
 
-// The world vertices of the pickable (not hidden) brushes, but `skip`'s.
+// The world vertices of the pickable (not hidden or locked) brushes, but `skip`'s.
 std::vector<Vector3> snap_vertices(const CDedLevel& level, std::vector<const BrushNode*> skip)
 {
     std::vector<Vector3> out;
