@@ -712,6 +712,9 @@ bool ServerBrowserPanel::key(UiContext& ctx, int key)
     case rf::KEY_S:
         actions_.push_back(Action::refresh_selected);
         return true;
+    case rf::KEY_C:
+        actions_.push_back(Action::cancel);
+        return true;
     case rf::KEY_A:
         actions_.push_back(Action::add_server);
         return true;
@@ -739,6 +742,9 @@ void ServerBrowserPanel::hints(const UiContext& ctx, std::vector<MenuHint>& hint
         if (selected) {
             hints.push_back({"ENTER", "Join"});
         }
+    }
+    if (server_browser_can_cancel()) {
+        hints.push_back({"C", "Cancel"});
     }
     if (const int entry = selected_entry(); entry >= 0) {
         hints.push_back({"F", server_browser_entries()[entry].favorite ? "Unfavorite" : "Favorite"});
@@ -808,6 +814,13 @@ void ServerBrowserPanel::run(Action action)
                 refreshed_ = addr;
                 refreshed_at_ = Clock::now();
             }
+        }
+        break;
+    case Action::cancel:
+        if (server_browser_can_cancel()) {
+            ui_play_click();
+            server_browser_cancel();
+            refreshed_.reset();
         }
         break;
     case Action::add_server:

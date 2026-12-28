@@ -47,6 +47,7 @@ private:
         get_servers,
         refresh_all,
         refresh_selected,
+        cancel,
         add_server,
         favorite,
     };

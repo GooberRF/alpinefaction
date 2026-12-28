@@ -98,6 +98,7 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Remove the selected server's client count from the server browser status line
 - Show `Unfavorite` on the server browser's Favorite button for favorite servers
 - Add a `Refresh Selected` button (`S` key) to the server browser to re-ping only the selected server
+- Add a `C` key to the server browser to cancel getting or refreshing servers
 - Enlarge the server browser's sort arrow
 - Use the stock server browser's text and selection colors in the server list
 - Make the server browser's buttons and filter selectors see-through, as in the stock server browser

@@ -1117,6 +1117,24 @@ bool server_browser_can_refresh_server(const rf::NetAddr& addr)
     return index >= 0 && g_socket != INVALID_SOCKET && !g_entries[index].refreshing;
 }
 
+void server_browser_cancel()
+{
+    if (!server_browser_can_cancel()) {
+        return;
+    }
+    // Its list may still be on the way, which the cooldown lets drain.
+    if (g_tracker.phase != TrackerPhase::idle) {
+        g_tracker.finished = Clock::now();
+    }
+    reset_queries();
+}
+
+bool server_browser_can_cancel()
+{
+    return g_socket != INVALID_SOCKET
+        && (!server_browser_idle() || std::ranges::any_of(g_entries, &ServerBrowserEntry::refreshing));
+}
+
 void server_browser_refresh_quiet(const rf::NetAddr& addr)
 {
     const int index = server_browser_find(addr);

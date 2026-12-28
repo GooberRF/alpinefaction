@@ -115,6 +115,10 @@ void server_browser_auto_refresh(ServerTab tab);
 void server_browser_refresh_server(const rf::NetAddr& addr);
 // The server's last server_browser_refresh_server has been answered or given up.
 bool server_browser_can_refresh_server(const rf::NetAddr& addr);
+// Stops Get Servers and every refresh; what has arrived is kept. Ignored unless server_browser_can_cancel().
+void server_browser_cancel();
+// Any activity, or a server_browser_refresh_server not yet answered.
+bool server_browser_can_cancel();
 // At most every 5 s, without touching the status. Call freely for the hovered or selected server.
 void server_browser_refresh_quiet(const rf::NetAddr& addr);
 // At most every 3 s.
