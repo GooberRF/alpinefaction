@@ -1,6 +1,6 @@
 # Console Commands
 
-Open the console with `~`. Press Tab to complete a command name; with a name and a space typed, Tab completes level names (`level`, `map`, `levelm`, `mapm`, `sv_gametype`, `gt`), player names (`kick`, `ban`), demo files (`demo_play`, `demo_info`) and command names (`rcon`, `help`), or prints the command's usage. `help <command>` prints usage, and `. <text>` lists every command whose name or description contains the text. Most settings changed here are saved to `alpine_settings.ini` (`alpine_settings_<mod>.ini` when a TC mod is loaded, or the file given with `-afs`); commands marked "not saved" only last for the session.
+Open the console with `~`. Press Tab to complete a command name; with a name and a space typed, Tab completes level names (`level`, `map`, `levelm`, `mapm`, `sv_gametype`, `gt`), player names (`kick`, `ban`), demo files (`demo_play`, `demo_info`) and command names (`rcon`, `help`, `cycle`), or prints the command's usage. `help <command>` prints usage, and `. <text>` lists every command whose name or description contains the text. Most settings changed here are saved to `alpine_settings.ini` (`alpine_settings_<mod>.ini` when a TC mod is loaded, or the file given with `-afs`); commands marked "not saved" only last for the session.
 
 While typing, Right arrow accepts the suggested command name, and `Ctrl+Left`/`Ctrl+Right`, `Ctrl+Backspace`/`Ctrl+Delete` and `Ctrl+U`/`Ctrl+K` move or delete by word or to the line start/end. `Ctrl+C` copies the selected output, or clears the line when nothing is selected. Page Up/Page Down and the mouse wheel (unless `ui_console_mousewheel` is off) scroll the output, `Ctrl+Home`/`Ctrl+End` jump to its start/end, and `Ctrl+F` filters it. Drag across the output to select and copy it, or click a command name to put it on the input line; in gameplay, first press the mouse button bound to Secondary Attack to show the cursor.
 
@@ -20,6 +20,7 @@ Argument notation: `<x>` is required, `[x]` is optional. A `[bool]` argument acc
 | `autodl_download_awps` | | Toggles downloading AWP waypoint files along with levels from the autodownloader. Default: off. |
 | `cl_discord_join_button` | `[bool]` | Offers a join link to public, password-free servers in your Discord activity. Default: on. |
 | `cl_discord_presence` | `[bool]` | Shows what you are playing (server, map and player count in multiplayer) as your Discord activity. Default: on. |
+| `cycle` | `<command>` | Switches a console command's value to its next value, going back to the first after the last, or on and off, e.g, `cycle r_colorblind`.  Works with commands of on or off and multiple choice settings in OPTIONS.  Tab completes them. |
 | `download_awp_force` | `<rfl_name>` | Downloads the AWP waypoint file for an installed level from the autodownloader, ignoring revision and settings. `.rfl` is added if there is no extension. |
 | `download_level` | `<rfl_name>` | Downloads a level from FactionFiles.com if it is not installed. Allowed via rcon. |
 | `download_level_force` | `<rfl_name>` | Downloads a level from FactionFiles.com, overwriting your local copy if one exists. |

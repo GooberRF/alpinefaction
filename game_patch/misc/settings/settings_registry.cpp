@@ -569,6 +569,30 @@ bool setting_console_set_bool(std::string_view key_or_id, std::optional<bool> en
     return setting_console_set(key_or_id, enabled ? (*enabled ? "1" : "0") : "toggle");
 }
 
+bool setting_can_cycle(const SettingRow& row)
+{
+    return row.console_cmd
+        && setting_has_setter(row)
+        && !(row.flags & (SF_READ_ONLY | SF_ACTION_CHOICE))
+        && (row.widget == SettingWidget::Toggle
+            || (row.widget == SettingWidget::Enum && row.enum_labels));
+}
+
+bool setting_cycle(const SettingRow& row)
+{
+    if (row.widget == SettingWidget::Toggle) {
+        return setting_set_from_string(row, "toggle");
+    }
+    const std::vector<int> offered = setting_enum_offered(row);
+    const std::string value = setting_get_as_string(row);
+    const auto it = std::ranges::find_if(offered, [&] (const int index) {
+        return std::to_string(setting_enum_value(row, index)) == value;
+    });
+    const int next =
+        it == offered.end() || it + 1 == offered.end() ? offered.front() : *(it + 1);
+    return setting_set_from_string(row, std::to_string(setting_enum_value(row, next)));
+}
+
 std::optional<bool> setting_parse_bool_word(std::string_view value)
 {
     for (const char* word : {"1", "on", "true", "yes"}) {

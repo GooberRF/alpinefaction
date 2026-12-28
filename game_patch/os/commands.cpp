@@ -442,6 +442,48 @@ ConsoleCommand2 af_get_cmd{
     "af_get <key>",
 };
 
+ConsoleCommand2 cycle_cmd{
+    "cycle",
+    [] (const std::optional<std::string> command) {
+        if (!command) {
+            rf::console::print("Usage: cycle <command>");
+            return;
+        }
+        const std::span<const SettingRow> rows = settings_registry_all();
+        const auto row = std::ranges::find_if(rows, [&] (const SettingRow& r) {
+            return setting_can_cycle(r) && string_iequals(r.console_cmd, *command);
+        });
+        if (row == rows.end()) {
+            rf::console::print(
+                "'{}' is not the command of an on or off or multiple choice setting",
+                *command
+            );
+            return;
+        } else if (!setting_cycle(*row)) {
+            rf::console::print("{} could not be changed", row->label);
+            return;
+        }
+        std::string value = setting_console_value(*row);
+        if (row->widget == SettingWidget::Toggle) {
+            value = value == "1" ? "On" : "Off";
+        } else {
+            for (int i = 0; i < row->enum_count; ++i) {
+                if (std::to_string(setting_enum_value(*row, i)) == value) {
+                    value = row->enum_labels[i];
+                    break;
+                }
+            }
+        }
+        rf::console::print("{}: {}{}",
+            row->label, value,
+            (row->flags & SF_RESTART_REQUIRED) ? " (restart required)" : ""
+        );
+        print_setting_gating(*row);
+    },
+    "Switch a console command's value to its next value, or on and off",
+    "cycle <command>",
+};
+
 void entities_go_berserk()
 {
     for (auto& entity : DoublyLinkedList{rf::entity_list}) {
@@ -810,6 +852,7 @@ void console_commands_init()
     version_cmd.register_cmd();
     af_set_cmd.register_cmd();
     af_get_cmd.register_cmd();
+    cycle_cmd.register_cmd();
     dbg_berserk_cmd.register_cmd();
     server_password_cmd.register_cmd();
     server_rcon_password_cmd.register_cmd();
