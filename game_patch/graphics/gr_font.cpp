@@ -83,6 +83,17 @@ public:
         return height_;
     }
 
+    bool get_glyph_rows(char ch, int& top, int& height) const
+    {
+        const int glyph_idx = char_map_[static_cast<uint8_t>(ch)];
+        if (glyph_idx == -1 || !glyphs_[glyph_idx].bm_h) {
+            return false;
+        }
+        top = baseline_y_ + glyphs_[glyph_idx].y;
+        height = glyphs_[glyph_idx].bm_h;
+        return true;
+    }
+
 private:
     struct GlyphInfo
     {
@@ -710,6 +721,12 @@ static const GrNewFont* resolve_ttf_font(const int font_num, const char* const c
         }
     }
     return nullptr;
+}
+
+bool gr_font_glyph_rows(int font, char ch, int& top, int& height)
+{
+    const GrNewFont* new_font = resolve_ttf_font(font, "gr_font_glyph_rows");
+    return new_font && new_font->get_glyph_rows(ch, top, height);
 }
 
 FunHook<int(int)> gr_get_font_height_hook{

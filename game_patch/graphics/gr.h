@@ -18,6 +18,8 @@ int gr_font_get_default();
 void gr_font_set_default(int font_id);
 int ui_ttf_font(bool bold, int pixel_size);
 bool ui_ttf_font_info(int font, bool& bold, int& pixel_size);
+// The rows a TrueType font's character covers, from top below the y it is drawn at, height high
+bool gr_font_glyph_rows(int font, char ch, int& top, int& height);
 bool gr_set_render_target(int bm_handle);
 void gr_invalidate_texture_cache();
 int gr_render_target_generation();
