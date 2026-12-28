@@ -918,6 +918,29 @@ void reset_queries()
     g_tracker.phase = TrackerPhase::idle;
 }
 
+// The entries stay, as their indices must stay valid, but as good as new. A favorite keeps what it last answered, as in
+// stock, and so does a server on the LAN tab.
+void clear_internet_list()
+{
+    for (size_t i = 0; i < g_entries.size(); ++i) {
+        ServerBrowserEntry& entry = g_entries[i];
+        if (!server_entry_in_tab(entry, ServerTab::internet)) {
+            continue;
+        }
+        if (!entry.favorite && !entry.lan) {
+            const rf::NetAddr addr = entry.addr;
+            entry = ServerBrowserEntry{};
+            entry.addr = addr;
+            g_states[i].roster_first_sent.reset();
+            g_states[i].roster_sent.reset();
+            g_states[i].roster_slices.clear();
+        }
+        entry.listed = false;
+        entry.added = false;
+        entry.ping_ms = -1;
+    }
+}
+
 // A manual query replaces an automatic batch rather than running beside it. A LAN window runs out, as cutting it
 // would lose the answers still on their way.
 void drop_auto_query()
@@ -1021,10 +1044,13 @@ void server_browser_frame()
 
 // ─── Queries ───
 
-void server_browser_get_servers()
+void server_browser_get_servers(bool clear_list)
 {
     if (!server_browser_can_get_servers()) {
         return;
+    }
+    if (clear_list) {
+        clear_internet_list();
     }
     const Clock::time_point now = Clock::now();
     g_tracker.host = g_alpine_game_config.multiplayer_tracker;
@@ -1122,11 +1148,18 @@ void server_browser_cancel()
     if (!server_browser_can_cancel()) {
         return;
     }
-    // Its list may still be on the way, which the cooldown lets drain.
-    if (g_tracker.phase != TrackerPhase::idle) {
+    reset_queries();
+    // Answers still on their way go to the old socket's port, so none come in after this.
+    const SOCKET old_socket = std::exchange(g_socket, INVALID_SOCKET);
+    if (open_socket()) {
+        closesocket(old_socket);
+        // The cooldown only lets a late list drain.
+        g_tracker.finished.reset();
+    }
+    else {
+        g_socket = old_socket;
         g_tracker.finished = Clock::now();
     }
-    reset_queries();
 }
 
 bool server_browser_can_cancel()

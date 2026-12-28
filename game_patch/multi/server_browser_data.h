@@ -101,8 +101,9 @@ void server_browser_frame();
 
 // ─── Queries (while open) ───
 
-// Ignored unless server_browser_can_get_servers().
-void server_browser_get_servers();
+// Ignored unless server_browser_can_get_servers(). `clear_list` first forgets every server but the favorites, as
+// stock does, even if the fetch then fails.
+void server_browser_get_servers(bool clear_list = false);
 // Idle and not within a few seconds of the last Get Servers' end.
 bool server_browser_can_get_servers();
 // Favorites first; a broadcast for LAN. Queued while busy.
@@ -115,7 +116,8 @@ void server_browser_auto_refresh(ServerTab tab);
 void server_browser_refresh_server(const rf::NetAddr& addr);
 // The server's last server_browser_refresh_server has been answered or given up.
 bool server_browser_can_refresh_server(const rf::NetAddr& addr);
-// Stops Get Servers and every refresh; what has arrived is kept. Ignored unless server_browser_can_cancel().
+// Stops Get Servers and every refresh, late answers included; what has arrived is kept.
+// Ignored unless server_browser_can_cancel().
 void server_browser_cancel();
 // Any activity, or a server_browser_refresh_server not yet answered.
 bool server_browser_can_cancel();

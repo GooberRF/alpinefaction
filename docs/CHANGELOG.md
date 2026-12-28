@@ -100,6 +100,7 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Select the top server in the server browser until another is picked, so `Enter` or `Join` works right away
 - Add a `Refresh Selected` button (`S` key) to the server browser to re-ping only the selected server
 - Add a `C` key to the server browser to cancel getting or refreshing servers
+- Clear the server browser's list when `Get Servers` is used, as in the stock server browser
 - Enlarge the server browser's sort arrow
 - Use the stock server browser's text and selection colors in the server list
 - Show servers with human players in mint green in the server browser list

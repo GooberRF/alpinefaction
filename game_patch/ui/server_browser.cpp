@@ -819,7 +819,9 @@ void ServerBrowserPanel::run(Action action)
     case Action::get_servers:
         if (server_browser_can_get_servers()) {
             ui_play_click();
-            server_browser_get_servers();
+            server_browser_get_servers(true);
+            g_selected.reset();
+            top_ = 0;
         }
         break;
     case Action::refresh_all:
