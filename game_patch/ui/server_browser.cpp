@@ -128,8 +128,8 @@ constexpr rf::Color row_hover{255, 255, 255, 14};
 constexpr rf::Color row_color{0x32, 0xC8, 0xC8, 0xC0};
 constexpr rf::Color row_color_mod{0xB4, 0xAC, 0x8D, 0xFF};
 constexpr rf::Color row_selected_ink{0x00, 0x00, 0x00, 0xFF};
-// A server with human players, modded or not.
-constexpr rf::Color row_color_players = skin::good;
+// A server with human players, modded or not. Not much brighter than row_color, or the other rows look dim.
+constexpr rf::Color row_color_players{0x7C, 0xDC, 0xAC, 0xFF};
 
 std::string game_type_name(int game_type)
 {
