@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <optional>
 #include <string>
 #include <vector>
 #include "column_menu.h"
@@ -36,6 +37,8 @@ private:
     // Longer than the shared delay: sweeping the cursor down the list would otherwise flash a card on every row.
     static constexpr std::chrono::milliseconds card_delay{600};
     static constexpr std::chrono::seconds auto_refresh_interval{30};
+    // A single server often answers within a frame or two, too soon to read the status line.
+    static constexpr std::chrono::milliseconds refreshed_status_time{700};
 
     enum class Action
     {
@@ -80,6 +83,9 @@ private:
     // Until auto refresh re-pings the tab.
     Clock::duration auto_refresh_left_{};
     Clock::time_point auto_refresh_last_{};
+    // The latest Refresh Selected, for the status line.
+    std::optional<rf::NetAddr> refreshed_;
+    Clock::time_point refreshed_at_{};
     // Taken by the hit-test pass: the cursor is on the panel's controls rather than the list.
     bool pointer_on_controls_ = false;
     // Taken by the hit-test pass, run after it.

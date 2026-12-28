@@ -802,6 +802,8 @@ void ServerBrowserPanel::run(Action action)
             if (server_browser_can_refresh_server(addr)) {
                 ui_play_click();
                 server_browser_refresh_server(addr);
+                refreshed_ = addr;
+                refreshed_at_ = Clock::now();
             }
         }
         break;
@@ -1351,13 +1353,23 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             x = r.x + r.w;
         }
     }
-    // Auto refresh's countdown, beside its toggle; its room stays while a query runs, so the status line holds.
-    // A hover tip takes the whole line.
-    if (g_alpine_game_config.server_browser_auto_refresh && !tip) {
+    const ServerBrowserStatus status = server_browser_status();
+    const bool idle = status.activity == ServerBrowserActivity::idle;
+    const int refreshed_entry = refreshed_ ? server_browser_find(*refreshed_) : -1;
+    const bool refreshed_pending = refreshed_entry >= 0 && entries[refreshed_entry].refreshing;
+    const bool refreshed_shown =
+        refreshed_pending || (refreshed_entry >= 0 && Clock::now() - refreshed_at_ < refreshed_status_time);
+    const bool progress = status.activity == ServerBrowserActivity::pinging || (idle && refreshed_shown);
+    // Over the tip of the button that started it, which the cursor is still on.
+    if (busy || refreshed_shown) {
+        tip = nullptr;
+    }
+    // Auto refresh's countdown, beside its toggle. A query's status or a hover tip takes the whole line.
+    if (g_alpine_game_config.server_browser_auto_refresh && !tip && idle && !progress) {
         const int countdown_w = rf::gr::get_string_size("Refresh in 30s", body_font).first;
         status_r -= countdown_w;
         // Hidden while it's paused, rather than showing a stuck number.
-        if (ctx.draw && !held() && server_browser_status().activity == ServerBrowserActivity::idle) {
+        if (ctx.draw && !held()) {
             const auto seconds = std::chrono::ceil<std::chrono::seconds>(auto_refresh_left_).count();
             rf::gr::set_color(skin::ink_status);
             rf::gr::string_aligned(rf::gr::ALIGN_RIGHT, status_r + countdown_w,
@@ -1367,9 +1379,10 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     }
 
     if (ctx.draw) {
-        const ServerBrowserStatus status = server_browser_status();
+        const int pinged = idle ? (refreshed_pending ? 0 : 1) : status.pinged;
+        const int to_ping = idle ? 1 : status.to_ping;
         std::string text;
-        bool progress = false;
+        bool show_bar = false;
         if (rf::gameseq_get_state() == rf::GS_MULTI_SERVER_LIST && rf::multi_join_game_is_connecting()) {
             text = "Joining...";
         }
@@ -1382,9 +1395,9 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         else if (status.activity == ServerBrowserActivity::searching_lan) {
             text = "Searching the LAN...";
         }
-        else if (status.activity == ServerBrowserActivity::pinging) {
-            text = std::format("Pinging servers... {} of {}", status.pinged, status.to_ping);
-            progress = true;
+        else if (progress) {
+            text = std::format("Pinging servers... ({} of {})", pinged, to_ping);
+            show_bar = true;
         }
         else if (status.tracker == TrackerResult::unreachable) {
             text = "The master server could not be reached";
@@ -1396,12 +1409,20 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             text = "The master server did not answer";
         }
         const int status_span = status_r - content_x;
-        const int status_w = progress ? status_span / 2 : status_span;
+        int status_w = status_span;
+        if (show_bar) {
+            // The text's room at its widest, so the bar holds as the count grows; the bar takes the rest, if any.
+            const std::string digits(std::to_string(to_ping).size(), '0');
+            const std::string widest = std::format("Pinging servers... {} of {}", digits, digits);
+            const int text_w = rf::gr::get_string_size(widest, body_font).first + s(16.0f);
+            show_bar = status_span - text_w >= s(40.0f);
+            status_w = show_bar ? text_w : status_span;
+        }
         // A smaller size before any cut, so a hover tip reads whole.
         const SkinText fitted = skin_fit_text(ctx, text, body_font, status_w - s(12.0f));
         const int ty = footer_y + (footer_h - rf::gr::get_font_height(fitted.font)) / 2;
         skin_draw_text(content_x, ty, fitted.text, fitted.font, skin::ink_status);
-        if (progress) {
+        if (show_bar) {
             const int bx = content_x + status_w;
             const int bw = status_span - status_w;
             const int bh = s(20.0f);
@@ -1410,9 +1431,8 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             rf::gr::rect(bx, by, bw, bh);
             rf::gr::set_color(0, 0, 0, 0xFF);
             rf::gr::rect(bx + 1, by + 1, bw - 2, bh - 2);
-            const float fraction = status.to_ping > 0
-                ? std::clamp(static_cast<float>(status.pinged) / static_cast<float>(status.to_ping), 0.0f, 1.0f)
-                : 0.0f;
+            const float fraction =
+                to_ping > 0 ? std::clamp(static_cast<float>(pinged) / static_cast<float>(to_ping), 0.0f, 1.0f) : 0.0f;
             rf::gr::set_color(0x17, 0x8C, 0x00, 0xFF);
             rf::gr::rect(bx + 1, by + 1, static_cast<int>(fraction * static_cast<float>(bw - 2)), bh - 2);
         }
