@@ -25,6 +25,7 @@ public:
     void close() override;
     bool back() override;
     void build(UiContext& ctx, const MenuPanel& panel, const MenuFonts& fonts) override;
+    [[nodiscard]] std::vector<UiRect> cutouts(const UiContext& ctx, const MenuPanel& panel) const override;
     void commit() override;
     bool key(UiContext& ctx, int key) override;
     void hints(const UiContext& ctx, std::vector<MenuHint>& hints) const override;

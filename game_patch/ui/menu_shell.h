@@ -116,7 +116,8 @@ float menu_slide_step();
 UiRect menu_draw_title_bar(const UiContext& ctx, int x, int right, int canvas_y, const char* title);
 // `dx` slides the panel off to the right; `top` is the column's first slot.
 MenuPanel menu_panel(const UiContext& ctx, const MenuLayout& lay, int dx, int top, int canvas_y);
-void menu_draw_panel(const UiContext& ctx, const MenuPanel& panel);
+// The background shows through `cutouts`.
+void menu_draw_panel(const UiContext& ctx, const MenuPanel& panel, std::span<const UiRect> cutouts = {});
 void menu_draw_panel_ridge(const UiContext& ctx, const MenuPanel& panel);
 // The panel's heading on its header line, and the ridge under it.
 void menu_draw_panel_heading(const UiContext& ctx, const MenuPanel& panel, const char* text, int font);

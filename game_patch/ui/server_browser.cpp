@@ -914,6 +914,80 @@ void ServerBrowserPanel::confirm_join(const rf::NetAddr& addr, const std::string
 
 // ─── Building ───
 
+namespace
+{
+
+struct ButtonLayout
+{
+    // Join, Get Servers, Add Server, Favorite, Refresh Selected, Refresh All, whatever the order shown.
+    std::array<UiRect, 6> rects{};
+    int font = -1;
+};
+
+// The same whatever is selected or enabled.
+ButtonLayout button_layout(const UiContext& ctx, const MenuPanel& panel)
+{
+    const auto s = [&](float v) { return ctx.scaled(v); };
+    constexpr int count = 6;
+    constexpr int rows = two_button_rows ? 2 : 1;
+    constexpr int columns = count / rows;
+    // Indices into the rects, in the order shown.
+    constexpr std::array<int, count> order =
+        two_button_rows ? std::array{0, 1, 2, 3, 4, 5} : std::array{0, 1, 5, 4, 2, 3};
+    // The favorite button is sized for its longer label.
+    const std::array<std::string, count> labels{
+        menu_stock_label(rf::strings::join),       menu_stock_label(rf::strings::get_servers),
+        menu_stock_label(rf::strings::add_server), menu_stock_label("Unfavorite"),
+        menu_stock_label("Refresh Selected"),      menu_stock_label(rf::strings::refresh_all),
+    };
+    const int content_w = panel.content_r - panel.content_x;
+    const int gap = s(12.0f);
+    const int row_gap = s(18.0f);
+    const int h = s(skin::widget_h + 24.0f);
+    const int top = panel.inset.y + panel.inset.h - s(menu_panel_footer_inset) - rows * (h + row_gap);
+    const int room = content_w - (columns - 1) * gap;
+    // The narrowest row that holds every label: equal buttons are as wide as the widest needs.
+    const auto labels_w = [&](int font) {
+        int total = 0;
+        int widest = 0;
+        for (const std::string& label : labels) {
+            const int w = rf::gr::get_string_size(label, font).first;
+            total += w;
+            widest = std::max(widest, w);
+        }
+        return two_button_rows ? columns * widest : total;
+    };
+    ButtonLayout lay;
+    lay.font = skin_fit_font_to(ctx, menu_font(true, 20.0f, ctx.scale()),
+                                [&](int f) { return labels_w(f) + columns * s(28.0f) <= room; });
+    const int share = (room - labels_w(lay.font)) / columns;
+    int x = panel.content_x;
+    for (int pos = 0; pos < count; ++pos) {
+        const int i = order[pos];
+        const int column = pos % columns;
+        if (column == 0) {
+            x = panel.content_x;
+        }
+        const int w = column == columns - 1 ? panel.content_r - x
+            : two_button_rows               ? room / columns
+                                            : rf::gr::get_string_size(labels[i], lay.font).first + share;
+        lay.rects[i] = UiRect{x, top + pos / columns * (h + row_gap), w, h};
+        x += w + gap;
+    }
+    return lay;
+}
+
+} // namespace
+
+std::vector<UiRect> ServerBrowserPanel::cutouts(const UiContext& ctx, const MenuPanel& panel) const
+{
+    std::vector<UiRect> holes;
+    for (const UiRect& r : button_layout(ctx, panel).rects) {
+        holes.push_back(skin_clear_button_hole(ctx, r));
+    }
+    return holes;
+}
+
 void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const MenuFonts& fonts)
 {
     const float scale = ctx.scale();
@@ -923,7 +997,6 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     const int chip_font = menu_font(false, 18.0f, scale);
     const int row_font = menu_font(true, 20.0f, scale);
     const int head_font = menu_font(true, 16.0f, scale);
-    const int button_font = menu_font(true, 20.0f, scale);
     const int content_x = panel.content_x;
     const int content_w = panel.content_r - panel.content_x;
     const std::vector<ServerBrowserEntry>& entries = server_browser_entries();
@@ -1053,10 +1126,8 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
 
     const int footer_y = panel.inset.y + panel.inset.h - s(menu_panel_footer_inset);
     const int footer_h = s(menu_panel_footer_h);
-    const int button_h = s(skin::widget_h + 6.0f);
-    const int button_gap = s(10.0f);
-    constexpr int button_rows = two_button_rows ? 2 : 1;
-    const int buttons_y = footer_y - button_rows * (button_h + button_gap);
+    const ButtonLayout button_lay = button_layout(ctx, panel);
+    const int buttons_y = button_lay.rects[0].y;
     const bool busy = server_browser_busy();
     const int selected = selected_entry();
     {
@@ -1067,6 +1138,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             bool enabled;
             const char* tip;
         };
+        // As ButtonLayout's rects.
         const std::array<Button, 6> buttons{{
             {rf::strings::join, Action::join, selected >= 0, "Join the selected server."},
             {rf::strings::get_servers, Action::get_servers, server_browser_can_get_servers(),
@@ -1079,53 +1151,15 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
              "Re-ping only the selected server."},
             {rf::strings::refresh_all, Action::refresh_all, server_browser_idle(), "Re-ping the servers on this tab."},
         }};
-        const int count = static_cast<int>(buttons.size());
-        const int columns = count / button_rows;
-        const int gap = s(12.0f);
-        const int room = content_w - (columns - 1) * gap;
-        // Indices into `buttons`, in the order shown.
-        constexpr std::array<int, 6> order =
-            two_button_rows ? std::array{0, 1, 2, 3, 4, 5} : std::array{0, 1, 5, 4, 2, 3};
-        std::vector<std::string> labels;
-        for (const Button& b : buttons) {
-            labels.push_back(menu_stock_label(b.label));
-        }
-        // The favorite button is sized for its longer label, so the layout holds as the selection changes.
-        const std::string unfavorite = menu_stock_label("Unfavorite");
-        const auto label_w = [&](int b, int font) {
-            const std::string& label = buttons[b].action == Action::favorite ? unfavorite : labels[b];
-            return rf::gr::get_string_size(label, font).first;
-        };
-        // The narrowest row that holds every label: equal buttons are as wide as the widest needs.
-        const auto labels_w = [&](int font) {
-            int total = 0;
-            int widest = 0;
-            for (int b = 0; b < count; ++b) {
-                total += label_w(b, font);
-                widest = std::max(widest, label_w(b, font));
-            }
-            return two_button_rows ? columns * widest : total;
-        };
-        const int font =
-            skin_fit_font_to(ctx, button_font, [&](int f) { return labels_w(f) + columns * s(28.0f) <= room; });
-        const int share = (room - labels_w(font)) / columns;
-        int x = content_x;
-        for (int pos = 0; pos < count; ++pos) {
-            const int i = order[pos];
-            const int column = pos % columns;
-            if (column == 0) {
-                x = content_x;
-            }
-            const int w = column == columns - 1 ? content_x + content_w - x
-                : two_button_rows               ? room / columns
-                                                : label_w(i, font) + share;
-            const UiRect r{x, buttons_y + pos / columns * (button_h + button_gap), w, button_h};
-            x += w + gap;
-            note_tip(r, ui_id("server_button", i), buttons[i].tip);
-            if (skin_button(ctx, r, labels[i].c_str(), font, SkinButton::Secondary, buttons[i].enabled,
-                            ui_id("server_button", i))
+        for (int i = 0; i < static_cast<int>(buttons.size()); ++i) {
+            const Button& b = buttons[i];
+            const UiRect& r = button_lay.rects[i];
+            const UiId id = ui_id("server_button", i);
+            note_tip(r, id, b.tip);
+            const std::string label = menu_stock_label(b.label);
+            if (skin_button(ctx, r, label.c_str(), button_lay.font, SkinButton::Clear, b.enabled, id)
                 && live) {
-                actions_.push_back(buttons[i].action);
+                actions_.push_back(b.action);
             }
         }
     }

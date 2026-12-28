@@ -100,6 +100,29 @@ void bevel(int x, int y, int w, int h, int t, rf::Color hi, rf::Color lo)
     fill(x + w - 2 * t, y + t, t, h - 2 * t, lo);
 }
 
+// One line of the groove around a see-through button: a pixel of stock's 640x480 panel art, a little finer.
+int groove_line(const UiContext& ctx)
+{
+    return std::max(1, skin_px(ctx, 2.0f));
+}
+
+// The two-line groove around the button openings of stock's server_list_panel.vbm, in its colors. `r` is its outside.
+void button_groove(const UiRect& r, int t)
+{
+    const int right = r.x + r.w;
+    const int bottom = r.y + r.h;
+    const int side_h = r.h - 4 * t;
+    fill(r.x, r.y, r.w, t, {90, 90, 90, 255});
+    fill(r.x + t, r.y + t, r.w - t, t, {131, 131, 123, 255});
+    fill(r.x, r.y + t, t, side_h + t, {106, 106, 106, 255});
+    // Stock's follows the steel's own brightness here.
+    fill(r.x + t, r.y + 2 * t, t, side_h, {255, 255, 255, 60});
+    fill(right - 2 * t, r.y + 2 * t, t, side_h, {139, 131, 123, 255});
+    fill(right - t, r.y + 2 * t, t, side_h, {172, 164, 156, 255});
+    fill(r.x, bottom - 2 * t, r.w, t, {106, 106, 106, 255});
+    fill(r.x, bottom - t, r.w, t, {222, 222, 197, 255});
+}
+
 void lamp_dot(const UiContext& ctx, int cx, int cy, float size, rf::Color color, bool lit)
 {
     const float s = std::max(2.0f, size * ctx.scale());
@@ -285,8 +308,9 @@ int brushed_steel_bitmap()
 }
 
 // Brushed steel over a rect at the texture's own proportions: a long thin bar takes a slice of it
-// rather than the whole texture squashed, which would lose the grain. `tint` darkens it.
-void brushed_fill(int x, int y, int w, int h, rf::Color tint)
+// rather than the whole texture squashed, which would lose the grain. `tint` darkens it. `cutouts`, which must not
+// overlap, are left open.
+void brushed_fill(int x, int y, int w, int h, rf::Color tint, std::span<const UiRect> cutouts = {})
 {
     const int bm = brushed_steel_bitmap();
     if (bm == -1 || w <= 0 || h <= 0) {
@@ -302,7 +326,43 @@ void brushed_fill(int x, int y, int w, int h, rf::Color tint)
         sw = std::max(1, bh * w / h);
     }
     rf::gr::set_color(tint);
-    rf::gr::bitmap_scaled(bm, x, y, w, h, 0, 0, sw, sh, false, false, skin_bitmap_mode);
+    if (cutouts.empty()) {
+        rf::gr::bitmap_scaled(bm, x, y, w, h, 0, 0, sw, sh, false, false, skin_bitmap_mode);
+        return;
+    }
+    // Pieces around the cutouts, each showing its own part of the texture, so the grain runs on across them.
+    const float u = static_cast<float>(sw) / static_cast<float>(w);
+    const float v = static_cast<float>(sh) / static_cast<float>(h);
+    const auto piece = [&](int left, int top, int right, int bottom) {
+        if (left < right && top < bottom) {
+            const auto px = static_cast<float>(left);
+            const auto py = static_cast<float>(top);
+            const auto pw = static_cast<float>(right - left);
+            const auto ph = static_cast<float>(bottom - top);
+            gr_bitmap_scaled_float(bm, px, py, pw, ph, static_cast<float>(left - x) * u,
+                                   static_cast<float>(top - y) * v, pw * u, ph * v, false, false, skin_bitmap_mode);
+        }
+    };
+    std::vector<UiRect> holes{cutouts.begin(), cutouts.end()};
+    std::ranges::sort(holes, {}, &UiRect::x);
+    std::vector<int> edges{y, y + h};
+    for (const UiRect& hole : holes) {
+        edges.push_back(std::clamp(hole.y, y, y + h));
+        edges.push_back(std::clamp(hole.y + hole.h, y, y + h));
+    }
+    std::ranges::sort(edges);
+    for (std::size_t i = 0; i + 1 < edges.size(); ++i) {
+        const int top = edges[i];
+        const int bottom = edges[i + 1];
+        int left = x;
+        for (const UiRect& hole : holes) {
+            if (hole.y <= top && hole.y + hole.h >= bottom) {
+                piece(left, top, std::min(hole.x, x + w), bottom);
+                left = std::max(left, hole.x + hole.w);
+            }
+        }
+        piece(left, top, x + w, bottom);
+    }
 }
 
 void red_glow(const UiRect& d)
@@ -764,23 +824,24 @@ UiStyle settings_menu_style()
 // Surfaces
 // ---------------------------------------------------------------------------
 
-void skin_brushed_plate(const UiContext& ctx, int x, int y, int w, int h, bool shaded)
+void skin_brushed_plate(const UiContext& ctx, int x, int y, int w, int h, bool shaded,
+                        std::span<const UiRect> cutouts)
 {
     if (w <= 0 || h <= 0) {
         return;
     }
-    brushed_fill(x, y, w, h, shaded ? rf::Color{0xB8, 0xB8, 0xBE, 255} : rf::Color{255, 255, 255, 255});
+    brushed_fill(x, y, w, h, shaded ? rf::Color{0xB8, 0xB8, 0xBE, 255} : rf::Color{255, 255, 255, 255}, cutouts);
     const int t = skin_px(ctx, 1.0f);
     frame(x, y, w, h, t, skin::steel_edge);
     bevel(x, y, w, h, t, shaded ? skin::steel_lit : skin::steel_hi, skin::steel_dark);
 }
 
-void skin_steel_field(const UiContext& ctx, int x, int y, int w, int h)
+void skin_steel_field(const UiContext& ctx, int x, int y, int w, int h, std::span<const UiRect> cutouts)
 {
     if (w <= 0 || h <= 0) {
         return;
     }
-    brushed_fill(x, y, w, h, rf::Color{255, 255, 255, 255});
+    brushed_fill(x, y, w, h, rf::Color{255, 255, 255, 255}, cutouts);
     // Recessed: dark top and left edges, bright bottom and right.
     const int t = std::max(1, skin_px(ctx, 1.0f));
     fill(x, y, w, t, skin::steel_dark);
@@ -863,6 +924,12 @@ void skin_popup(const UiContext& ctx, const UiRect& dialog, const UiRect& band, 
 // Widgets
 // ---------------------------------------------------------------------------
 
+UiRect skin_clear_button_hole(const UiContext& ctx, const UiRect& r)
+{
+    const int rim = 2 * groove_line(ctx);
+    return UiRect{r.x + rim, r.y + rim, r.w - 2 * rim, r.h - 2 * rim};
+}
+
 bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, SkinButton kind,
                  bool enabled, UiId id, bool lit)
 {
@@ -877,13 +944,20 @@ bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, Sk
     if (ctx.draw) {
         const UiRect d = ui_draw_rect(ctx, r);
         const bool glow = enabled && (lit || hovered || focus_shown(ctx, id));
+        const bool clear = kind == SkinButton::Clear;
+        const UiRect face = clear ? skin_clear_button_hole(ctx, d) : d;
         if (glow) {
-            red_glow(d);
+            red_glow(face);
         }
         else {
-            fill(d.x, d.y, d.w, d.h, skin::field);
+            fill(face.x, face.y, face.w, face.h, clear ? skin::field_clear : skin::field);
         }
-        frame(d.x, d.y, d.w, d.h, skin_px(ctx, 1.0f), skin::field_edge);
+        if (clear) {
+            button_groove(d, groove_line(ctx));
+        }
+        else {
+            frame(d.x, d.y, d.w, d.h, skin_px(ctx, 1.0f), skin::field_edge);
+        }
         const int pad = skin_px(ctx, 12.0f);
         int text_x = d.x + d.w / 2;
         int text_w = d.w - 2 * pad;

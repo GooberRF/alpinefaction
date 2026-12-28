@@ -571,10 +571,10 @@ void menu_draw_panel_heading(const UiContext& ctx, const MenuPanel& panel, const
     menu_draw_panel_ridge(ctx, panel);
 }
 
-void menu_draw_panel(const UiContext& ctx, const MenuPanel& panel)
+void menu_draw_panel(const UiContext& ctx, const MenuPanel& panel, std::span<const UiRect> cutouts)
 {
     const UiRect& f = panel.frame;
-    skin_brushed_plate(ctx, f.x, f.y, f.w, f.h, false);
+    skin_brushed_plate(ctx, f.x, f.y, f.w, f.h, false, cutouts);
     const int margin = skin_px(ctx, frame_margin);
     skin_brushed_plate(ctx, f.x + margin, f.y + margin, skin_px(ctx, frame_channel_w), f.h - 2 * margin, true);
 
@@ -591,7 +591,7 @@ void menu_draw_panel(const UiContext& ctx, const MenuPanel& panel)
         }
     }
 
-    skin_steel_field(ctx, panel.inset.x, panel.inset.y, panel.inset.w, panel.inset.h);
+    skin_steel_field(ctx, panel.inset.x, panel.inset.y, panel.inset.w, panel.inset.h, cutouts);
 }
 
 void menu_draw_connector(const UiContext& ctx, const MenuPanel& panel, int mid_y)

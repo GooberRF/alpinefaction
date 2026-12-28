@@ -4,6 +4,7 @@
 #include <functional>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,6 +32,8 @@ namespace skin
     inline constexpr rf::Color steel_edge{0x2E, 0x2E, 0x33, 255};
 
     inline constexpr rf::Color field{0x00, 0x00, 0x00, 255};
+    // A see-through button's face, the shade stock lays behind its server list panel.
+    inline constexpr rf::Color field_clear{0x00, 0x00, 0x00, 128};
     inline constexpr rf::Color field_edge{0x30, 0x30, 0x30, 255};
     inline constexpr rf::Color bevel_hi{0xC0, 0xC0, 0xC0, 255};
     inline constexpr rf::Color bevel_lo{0x58, 0x58, 0x58, 255};
@@ -116,6 +119,7 @@ enum class SkinButton
 {
     Secondary,
     Danger,
+    Clear, // see-through, over a cutout in the panel at skin_clear_button_hole
 };
 
 UiStyle settings_menu_style();
@@ -157,11 +161,12 @@ int skin_inline_icon_px(const UiContext& ctx);
 void skin_draw_text(int x, int y, const std::string& text, int font, rf::Color color);
 
 // Brushed steel for the large plates, the panel frame and the title bar, as stock's are.
-// `shaded` gives the darker steel of their end block and channel.
-void skin_brushed_plate(const UiContext& ctx, int x, int y, int w, int h, bool shaded);
+// `shaded` gives the darker steel of their end block and channel; the steel leaves `cutouts` open.
+void skin_brushed_plate(const UiContext& ctx, int x, int y, int w, int h, bool shaded,
+                        std::span<const UiRect> cutouts = {});
 // The panel's content area: brushed steel recessed into the frame, which the rows and their dark
-// lettering sit on.
-void skin_steel_field(const UiContext& ctx, int x, int y, int w, int h);
+// lettering sit on. The steel leaves `cutouts` open.
+void skin_steel_field(const UiContext& ctx, int x, int y, int w, int h, std::span<const UiRect> cutouts = {});
 // Stock's ridge between rows of a steel panel: a dark line over a bright one.
 void skin_ridge(const UiContext& ctx, int x, int y, int w);
 // A stock cross-head screw centred on (cx, cy).
@@ -201,6 +206,8 @@ void skin_popup(const UiContext& ctx, const UiRect& dialog, const UiRect& band, 
 // `lit` shows it highlighted without the hover, as a popup's default button is.
 bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, SkinButton kind,
                  bool enabled, UiId id, bool lit = false);
+// The opening of a SkinButton::Clear at `r`, inside the groove around it.
+UiRect skin_clear_button_hole(const UiContext& ctx, const UiRect& r);
 // One stock menu button. `r` is the hit and layout rect, its face from `r.x`; clicks reach `hidden_w` further left,
 // under the left bar, where the plate carries on. `selected` lights it like the
 // highlight does; `arrow` marks a button that opens a panel. The label is centered on the face, left
