@@ -305,6 +305,10 @@ void setting_run_apply(const SettingRow& row);
 bool setting_console_set(std::string_view key_or_id, const std::string& value, rf::Player* player = nullptr);
 // Same for a bool row: a value sets it, nullopt toggles it.
 bool setting_console_set_bool(std::string_view key_or_id, std::optional<bool> enabled);
+// Whether the cycle console command can step the row: it has a command of its own, and is a toggle or has labels.
+bool setting_can_cycle(const SettingRow& row);
+// Toggles the row, or moves it to the next label the menu offers, from the last back to the first.
+bool setting_cycle(const SettingRow& row);
 // Console spellings of a bool: 1/0, on/off, true/false, yes/no (case insensitive).
 std::optional<bool> setting_parse_bool_word(std::string_view value);
 

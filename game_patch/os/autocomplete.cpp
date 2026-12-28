@@ -1,12 +1,14 @@
 #include "console.h"
 #include "../main/main.h"
 #include "../misc/player.h"
+#include "../misc/settings_registry.h"
 #include "../misc/vpackfile.h"
 #include "../multi/demo/demo_file.h"
 #include "../multi/multi.h"
 #include "../rf/player/player.h"
 #include <patch_common/FunHook.h>
 #include <common/utils/string-utils.h>
+#include <algorithm>
 #include <cstring>
 
 void console_show_cmd_help(rf::console::Command* cmd)
@@ -143,6 +145,38 @@ void console_auto_complete_game_type(int offset)
     }
 }
 
+// Commands of settings cycle can step.  An empty prefix lists them all.
+void console_auto_complete_cycle(const int offset)
+{
+    std::string prefix{};
+    console_auto_complete_get_component(offset, prefix);
+
+    bool first = true;
+    std::string common_prefix{};
+    std::vector<std::string> matches{};
+    for (const SettingRow& row : settings_registry_all()) {
+        if (setting_can_cycle(row) && string_istarts_with(row.console_cmd, prefix)) {
+            matches.emplace_back(row.console_cmd);
+            console_auto_complete_update_common_prefix(
+                common_prefix,
+                matches.back(),
+                first
+            );
+        }
+    }
+
+    if (matches.size() == 1) {
+        console_auto_complete_put_component(offset, matches[0], true);
+    } else if (!matches.empty()) {
+        std::ranges::sort(matches);
+        console_auto_complete_print_suggestions(
+            matches,
+            [] (const std::string& name) { return name.c_str(); }
+        );
+        console_auto_complete_put_component(offset, common_prefix, false);
+    }
+}
+
 void console_auto_complete_demo_file(int offset)
 {
     std::string demo_name;
@@ -230,6 +264,8 @@ void console_auto_complete_command(int offset)
             console_auto_complete_demo_file(next_offset);
         else if (!_stricmp(cmd_name.c_str(), "rcon") || !_stricmp(cmd_name.c_str(), "help"))
             console_auto_complete_command(next_offset);
+        else if (!_stricmp(cmd_name.c_str(), "cycle"))
+            console_auto_complete_cycle(next_offset);
         else if (matching_cmds.size() != 1)
             return;
         else
