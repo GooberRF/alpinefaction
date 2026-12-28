@@ -64,7 +64,7 @@ constexpr std::array<Chip, 4> chips{{
     {"Hide Empty", &ServerFilter::hide_empty, "Hide servers with no human players."},
     {"Hide Full", &ServerFilter::hide_full, "Hide servers with no free slots."},
     {"Hide Locked", &ServerFilter::hide_passworded, "Hide servers that need a password."},
-    {"Alpine Faction Only", &ServerFilter::alpine_only, "Show only Alpine Faction servers."},
+    {"Hide Legacy", &ServerFilter::alpine_only, "Show only Alpine Faction servers."},
 }};
 
 // Options settings, also offered on the status line.
@@ -128,6 +128,8 @@ constexpr rf::Color row_hover{255, 255, 255, 14};
 constexpr rf::Color row_color{0x32, 0xC8, 0xC8, 0xC0};
 constexpr rf::Color row_color_mod{0xB4, 0xAC, 0x8D, 0xFF};
 constexpr rf::Color row_selected_ink{0x00, 0x00, 0x00, 0xFF};
+// A server with human players, modded or not.
+constexpr rf::Color row_color_players = skin::good;
 
 std::string game_type_name(int game_type)
 {
@@ -1379,7 +1381,9 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             continue;
         }
         const bool sel = entry == selected;
-        const rf::Color color = e.mod.empty() ? row_color : row_color_mod;
+        const rf::Color color = server_entry_humans(e) > 0 ? row_color_players
+            : e.mod.empty()                                ? row_color
+                                                           : row_color_mod;
         if (sel) {
             rf::gr::set_color(color);
             rf::gr::rect(r.x, r.y, r.w, r.h);
