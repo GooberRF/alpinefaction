@@ -74,8 +74,8 @@ struct StatusToggle
     const char* setting_id; // its tooltip is the hover tip
 };
 constexpr std::array<StatusToggle, 2> status_toggles{{
-    {"Show Server Details", &AlpineGameSettings::server_browser_details, "server_browser_details"},
-    {"Auto Refresh", &AlpineGameSettings::server_browser_auto_refresh, "server_browser_auto_refresh"},
+    {"Server Details Hints", &AlpineGameSettings::server_browser_details, "server_browser_details"},
+    {"Automatic Refresh", &AlpineGameSettings::server_browser_auto_refresh, "server_browser_auto_refresh"},
 }};
 
 enum Column
@@ -116,20 +116,10 @@ constexpr std::array<AfFlagBadge, 9> af_flag_badges{{
 }};
 
 constexpr rf::Color row_hover{255, 255, 255, 14};
-
-rf::Color ping_color(int ping)
-{
-    if (ping <= 80) {
-        return skin::good;
-    }
-    if (ping <= 150) {
-        return {0xD8, 0xD0, 0x5A, 255};
-    }
-    if (ping <= 250) {
-        return {0xE8, 0x9A, 0x40, 255};
-    }
-    return {0xE8, 0x5A, 0x4A, 255};
-}
+// Stock's row colors, as its row drawing at 0x0044BD10 uses them: the selected row's bar takes the row's color.
+constexpr rf::Color row_color{0x32, 0xC8, 0xC8, 0xC0};
+constexpr rf::Color row_color_mod{0xB4, 0xAC, 0x8D, 0xFF};
+constexpr rf::Color row_selected_ink{0x00, 0x00, 0x00, 0xFF};
 
 std::string game_type_name(int game_type)
 {
@@ -598,10 +588,7 @@ void ServerBrowserPanel::frame()
     // Not while the menus only pass through on a join or a level start, nor under a stock popup.
     if (!g_alpine_game_config.server_browser_help_seen && !held() && rf::gameseq_get_pending_state() == rf::GS_NONE) {
         g_alpine_game_config.server_browser_help_seen = true;
-        // Stock's help names the old Refresh All button.
-        notice(rf::strings::server_list,
-               "Click 'Get Servers' to get a fresh list of available servers. Click 'Refresh' to refresh the info in "
-               "the current list.");
+        notice(rf::strings::server_list, rf::strings::server_list_help);
     }
     const int entry = card_entry();
     if (entry >= 0) {
@@ -719,6 +706,9 @@ bool ServerBrowserPanel::key(UiContext& ctx, int key)
     case rf::KEY_R:
         actions_.push_back(Action::refresh_all);
         return true;
+    case rf::KEY_S:
+        actions_.push_back(Action::refresh_selected);
+        return true;
     case rf::KEY_A:
         actions_.push_back(Action::add_server);
         return true;
@@ -750,8 +740,12 @@ void ServerBrowserPanel::hints(const UiContext& ctx, std::vector<MenuHint>& hint
     if (const int entry = selected_entry(); entry >= 0) {
         hints.push_back({"F", server_browser_entries()[entry].favorite ? "Unfavorite" : "Favorite"});
     }
-    if (!server_browser_busy()) {
-        hints.push_back({"R", "Refresh"});
+    if (server_browser_idle()) {
+        hints.push_back({"R", "Refresh all"});
+    }
+    if (const int entry = selected_entry();
+        entry >= 0 && server_browser_can_refresh_server(server_browser_entries()[entry].addr)) {
+        hints.push_back({"S", "Refresh selected"});
     }
     if (server_browser_can_get_servers()) {
         hints.push_back({"G", "Get servers"});
@@ -783,7 +777,6 @@ void ServerBrowserPanel::commit()
 
 void ServerBrowserPanel::run(Action action)
 {
-    const bool busy = server_browser_busy();
     switch (action) {
     case Action::join:
         if (const int entry = selected_entry(); entry >= 0) {
@@ -798,9 +791,18 @@ void ServerBrowserPanel::run(Action action)
         }
         break;
     case Action::refresh_all:
-        if (!busy) {
+        if (server_browser_idle()) {
             ui_play_click();
             server_browser_refresh(g_filter.tab);
+        }
+        break;
+    case Action::refresh_selected:
+        if (const int entry = selected_entry(); entry >= 0) {
+            const rf::NetAddr addr = server_browser_entries()[entry].addr;
+            if (server_browser_can_refresh_server(addr)) {
+                ui_play_click();
+                server_browser_refresh_server(addr);
+            }
         }
         break;
     case Action::add_server:
@@ -1020,7 +1022,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             x = r.x + r.w + s(16.0f);
         }
         const std::string type_value =
-            g_filter.game_type < 0 ? std::string{"All types"} : game_type_name(g_filter.game_type);
+            g_filter.game_type < 0 ? std::string{"Any Type"} : game_type_name(g_filter.game_type);
         note_tip(type_r, ui_id("server_type"), "Show only servers running this game type.");
         if (const int step = skin_cycler(ctx, type_r, type_value.c_str(), chip_font, true, ui_id("server_type"), false);
             step != 0 && live) {
@@ -1058,32 +1060,47 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             bool enabled;
             const char* tip;
         };
-        const std::array<Button, 5> buttons{{
+        const std::array<Button, 6> buttons{{
             {rf::strings::join, Action::join, selected >= 0, "Join the selected server."},
             {rf::strings::get_servers, Action::get_servers, server_browser_can_get_servers(),
              "Fetch a fresh list from the master server."},
-            {"Refresh", Action::refresh_all, !busy, "Re-ping the servers on this tab."},
+            {rf::strings::refresh_all, Action::refresh_all, server_browser_idle(), "Re-ping the servers on this tab."},
+            {"Refresh Selected", Action::refresh_selected,
+             selected >= 0 && server_browser_can_refresh_server(entries[selected].addr),
+             "Re-ping only the selected server."},
             {rf::strings::add_server, Action::add_server, true, "Add a favorite by address."},
             {selected >= 0 && entries[selected].favorite ? "Unfavorite" : "Favorite", Action::favorite, selected >= 0,
              "Add or remove the selected server as a favorite."},
         }};
         const int count = static_cast<int>(buttons.size());
         const int gap = s(12.0f);
-        const int w = (content_w - (count - 1) * gap) / count;
-        // Either favorite label, so the font holds as the selection changes.
-        std::string widest = menu_stock_label("Unfavorite");
         std::vector<std::string> labels;
         for (const Button& b : buttons) {
             labels.push_back(menu_stock_label(b.label));
-            if (rf::gr::get_string_size(labels.back(), button_font).first
-                > rf::gr::get_string_size(widest, button_font).first) {
-                widest = labels.back();
-            }
         }
-        const int font = skin_fit_text(ctx, widest, button_font, w - s(20.0f)).font;
+        // Each button takes its label's width and an equal share of the rest. The favorite button is sized for its
+        // longer label, so the row holds as the selection changes.
+        const std::string unfavorite = menu_stock_label("Unfavorite");
+        const auto label_w = [&](int i, int font) {
+            const std::string& label = buttons[i].action == Action::favorite ? unfavorite : labels[i];
+            return rf::gr::get_string_size(label, font).first;
+        };
+        const auto labels_w = [&](int font) {
+            int total = 0;
+            for (int i = 0; i < count; ++i) {
+                total += label_w(i, font);
+            }
+            return total;
+        };
+        const int room = content_w - (count - 1) * gap;
+        const int font =
+            skin_fit_font_to(ctx, button_font, [&](int f) { return labels_w(f) + count * s(28.0f) <= room; });
+        const int share = (room - labels_w(font)) / count;
+        int x = content_x;
         for (int i = 0; i < count; ++i) {
-            const UiRect r{content_x + i * (w + gap), buttons_y, i == count - 1 ? content_w - i * (w + gap) : w,
-                           button_h};
+            const int w = i == count - 1 ? content_x + content_w - x : label_w(i, font) + share;
+            const UiRect r{x, buttons_y, w, button_h};
+            x += w + gap;
             note_tip(r, ui_id("server_button", i), buttons[i].tip);
             if (skin_button(ctx, r, labels[i].c_str(), font, SkinButton::Secondary, buttons[i].enabled,
                             ui_id("server_button", i))
@@ -1226,32 +1243,34 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             continue;
         }
         const bool sel = entry == selected;
-        const bool tc_mod = !e.mod.empty();
+        const rf::Color color = e.mod.empty() ? row_color : row_color_mod;
         if (sel) {
-            skin_selection_bar(ctx, r.x, r.y, r.w, r.h, false);
+            rf::gr::set_color(color);
+            rf::gr::rect(r.x, r.y, r.w, r.h);
         }
         else if (over) {
             rf::gr::set_color(row_hover);
             rf::gr::rect(r.x, r.y, r.w, r.h);
         }
-        const rf::Color ink = tc_mod ? skin::gold : sel ? skin::txt_hi : skin::txt;
-        const rf::Color dim = tc_mod ? skin::gold : sel ? skin::txt : skin::txt_hint;
+        const rf::Color ink = sel ? row_selected_ink : color;
         const int ty = r.y + (row_h - rf::gr::get_font_height(row_font)) / 2;
-        const auto cell = [&](int c, const std::string& text, rf::Color color) {
-            skin_draw_text(col_x[c], ty, ui_fit_end(text, col_w(c), row_font), row_font, color);
+        const auto cell = [&](int c, const std::string& text) {
+            skin_draw_text(col_x[c], ty, ui_fit_end(text, col_w(c), row_font), row_font, ink);
         };
         const int ix = col_x[col_icons];
         skin_led(ctx, ix + icon / 2, r.y + row_h / 2, 7.0f, 16.0f, e.favorite);
         if (e.passworded) {
             skin_icon("af_padlock_icon", padlock.x, padlock.y, icon, ink);
         }
-        cell(col_name, name_label(e), ink);
-        cell(col_type, type_label(e), ink);
-        cell(col_map, e.level, dim);
-        cell(col_players, players_label(e), ink);
-        rf::gr::set_color(e.ping_ms < 0 ? skin::txt_hint : ping_color(e.ping_ms));
+        cell(col_name, name_label(e));
+        cell(col_type, type_label(e));
+        cell(col_map, e.level);
+        cell(col_players, players_label(e));
+        // As stock, no ping until a refreshed server answers. It keeps its place in the list meanwhile.
+        const int ping = e.refreshing ? -1 : e.ping_ms;
+        rf::gr::set_color(ink);
         rf::gr::string_aligned(rf::gr::ALIGN_RIGHT, col_x[col_ping] + col_w(col_ping), ty,
-                               ping_label(e.ping_ms).c_str(), row_font);
+                               ping_label(ping).c_str(), row_font);
     }
     if (ctx.draw && n == 0) {
         const char* empty = busy ? "" : g_filter.tab == ServerTab::lan ? "No servers answered on the LAN"
@@ -1364,7 +1383,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             text = "Searching the LAN...";
         }
         else if (status.activity == ServerBrowserActivity::pinging) {
-            text = std::format("Pinging {}/{}", status.pinged, status.to_ping);
+            text = std::format("Pinging servers... {} of {}", status.pinged, status.to_ping);
             progress = true;
         }
         else if (status.tracker == TrackerResult::unreachable) {

@@ -42,6 +42,7 @@ private:
         join,
         get_servers,
         refresh_all,
+        refresh_selected,
         add_server,
         favorite,
     };

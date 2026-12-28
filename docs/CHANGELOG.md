@@ -97,8 +97,9 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Show descriptions of every server browser control on hover, shrinking long ones rather than cutting them
 - Remove the selected server's client count from the server browser status line
 - Show `Unfavorite` on the server browser's Favorite button for favorite servers
-- Rename the server browser's `Refresh all` button to `Refresh`
+- Add a `Refresh Selected` button (`S` key) to the server browser to re-ping only the selected server
 - Enlarge the server browser's sort arrow
+- Use the stock server browser's text and selection colors in the server list
 - Highlight only TC mod servers in the server browser list, not every modded server
 - Highlight menu text fields on hover
 - Make menu filter toggles look clickable

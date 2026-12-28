@@ -37,6 +37,7 @@ struct ServerBrowserEntry
     bool passworded = false;
     std::optional<AFGameInfoExtra> af;
     int ping_ms = -1; // -1: no answer to the latest query
+    bool refreshing = false; // server_browser_refresh_server's ping is out; ping_ms is the last one's
     std::optional<ServerRoster> roster;
 };
 
@@ -102,12 +103,18 @@ void server_browser_frame();
 
 // Ignored unless server_browser_can_get_servers().
 void server_browser_get_servers();
-// Not busy and not within a few seconds of the last Get Servers' end.
+// Idle and not within a few seconds of the last Get Servers' end.
 bool server_browser_can_get_servers();
 // Favorites first; a broadcast for LAN. Queued while busy.
 void server_browser_refresh(ServerTab tab);
-// As server_browser_refresh when idle, else ignored. It does not count as busy, so a manual query takes over.
+// As server_browser_refresh when idle, else ignored. It does not count as busy, so a tab switch's
+// refresh takes over.
 void server_browser_auto_refresh(ServerTab tab);
+// One server's info and players, sent at once even while busy and without touching the status. Ignored unless
+// server_browser_can_refresh_server().
+void server_browser_refresh_server(const rf::NetAddr& addr);
+// The server's last server_browser_refresh_server has been answered or given up.
+bool server_browser_can_refresh_server(const rf::NetAddr& addr);
 // At most every 5 s, without touching the status. Call freely for the hovered or selected server.
 void server_browser_refresh_quiet(const rf::NetAddr& addr);
 // At most every 3 s.
@@ -117,6 +124,8 @@ ServerRosterState server_browser_roster_state(const rf::NetAddr& addr);
 ServerBrowserStatus server_browser_status();
 // Any activity but an automatic one.
 bool server_browser_busy();
+// No activity at all, automatic ones included.
+bool server_browser_idle();
 
 // ─── The list ───
 
