@@ -1381,9 +1381,9 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             continue;
         }
         const bool sel = entry == selected;
-        const rf::Color color = server_entry_humans(e) > 0 ? row_color_players
-            : e.mod.empty()                                ? row_color
-                                                           : row_color_mod;
+        // The list file's counts are old and may include bots, so only a server that answered counts as played on.
+        const bool has_players = e.ping_ms >= 0 && server_entry_humans(e) > 0;
+        const rf::Color color = has_players ? row_color_players : e.mod.empty() ? row_color : row_color_mod;
         if (sel || over) {
             // Out over the list's edge, which would show as a gap beside the bar.
             const int left = list.x;
