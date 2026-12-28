@@ -490,10 +490,11 @@ void draw_card(const UiContext& ctx, const Card& card, const UiRect& row, int an
     rf::gr::set_color(skin::border_dim);
     rf::gr::rect(cx, cy + line_h + s(2.0f), inner, 1);
     cy += header_h;
+    const auto team_color = [](int team) { return team == 0 ? skin::team_red : skin::team_blue; };
     for (const Section& sec : sections) {
         const int indent = sec.team >= 0 ? s(10.0f) : 0;
         if (sec.team >= 0) {
-            const rf::Color color = sec.team == 0 ? skin::team_red : skin::team_blue;
+            const rf::Color color = team_color(sec.team);
             skin_draw_text(cx, cy, sec.team == 0 ? "RED TEAM" : "BLUE TEAM", font, color);
             if (card.team_scores) {
                 const int score = sec.team == 0 ? card.red_score : card.blue_score;
@@ -517,8 +518,13 @@ void draw_card(const UiContext& ctx, const Card& card, const UiRect& row, int an
             cy += line_h;
         }
         if (sec.bots > 0) {
-            skin_draw_text(cx + indent, cy, std::format("+ {} {}", sec.bots, sec.bots == 1 ? "bot" : "bots"), font,
-                           skin::txt_hint);
+            const std::string text = std::format("{} {}", sec.bots, sec.bots == 1 ? "BOT" : "BOTS");
+            const int text_pad = s(8.0f);
+            const int gap = std::max(1, s(2.0f));
+            rf::gr::set_color(sec.team < 0 ? skin::good : team_color(sec.team));
+            rf::gr::rect(cx + indent, cy + gap, rf::gr::get_string_size(text, font).first + 2 * text_pad,
+                         line_h - 2 * gap);
+            skin_draw_text(cx + indent + text_pad, cy, text, font, skin::ink_title);
             cy += line_h;
         }
     }
