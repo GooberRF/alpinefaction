@@ -313,7 +313,7 @@ namespace rf::gr
 
     enum WindowMode
     {
-        FULLSCREEN = 0xC9,
+        EXCLUSIVE_FULLSCREEN = 0xC9,
         WINDOWED = 0xC8,
     };
 

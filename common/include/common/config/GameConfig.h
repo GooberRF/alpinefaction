@@ -25,12 +25,12 @@ struct GameConfig
 
     enum WndMode
     {
-        FULLSCREEN,
+        EXCLUSIVE_FULLSCREEN,
         WINDOWED,
-        STRETCHED,
+        FULLSCREEN,
     };
 
-    CfgVar<WndMode> wnd_mode = FULLSCREEN;
+    CfgVar<WndMode> wnd_mode = EXCLUSIVE_FULLSCREEN;
     // Monitor device path; empty for the primary display
     CfgVar<std::string> display_device{""};
     CfgVar<bool> vsync = false;

@@ -171,9 +171,9 @@ bool GameConfig::visit_vars(T&& visitor, bool is_save)
 template<>
 bool is_valid_enum_value<GameConfig::WndMode>(int value)
 {
-    return value == GameConfig::FULLSCREEN
+    return value == GameConfig::EXCLUSIVE_FULLSCREEN
         || value == GameConfig::WINDOWED
-        || value == GameConfig::STRETCHED;
+        || value == GameConfig::FULLSCREEN;
 }
 
 template<>
