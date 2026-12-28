@@ -33,6 +33,8 @@ constexpr rf::gr::Mode skin_bitmap_mode{
 constexpr rf::Color glow_hi{0x7C, 0x1C, 0x0A, 255};
 constexpr rf::Color glow_mid{0x4A, 0x0A, 0x06, 255};
 constexpr rf::Color glow_lo{0x1A, 0x03, 0x02, 255};
+// Every highlighted button and switch in one even red, rather than a glow that fades to black at its ends.
+constexpr bool flat_highlight = true;
 constexpr rf::Color focus_ring_color{0xD0, 0x30, 0x20, 230};
 
 void fill(int x, int y, int w, int h, rf::Color color)
@@ -568,6 +570,10 @@ void brushed_fill(int x, int y, int w, int h, rf::Color tint, std::span<const Ui
 
 void red_glow(const UiRect& d)
 {
+    if (flat_highlight) {
+        fill(d.x, d.y, d.w, d.h, glow_hi);
+        return;
+    }
     stretch_bitmap(red_glow_bitmap(), d, rf::Color{255, 255, 255, 255}, false);
 }
 
