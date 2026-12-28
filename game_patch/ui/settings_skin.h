@@ -169,6 +169,8 @@ void skin_ridge(const UiContext& ctx, int x, int y, int w);
 void skin_screw(const UiContext& ctx, int cx, int cy, float size_ref);
 // A flat black box with a faint edge.
 void skin_slot(const UiContext& ctx, int x, int y, int w, int h);
+// The same see-through, over a cutout in the panel at `r`.
+void skin_clear_slot(const UiContext& ctx, const UiRect& r);
 // A capsule LED centred on (cx, cy); a lit one carries a halo.
 void skin_led(const UiContext& ctx, int cx, int cy, float w_ref, float h_ref, bool lit);
 // Stock list selection: a red glow fading out to the right, with a lit LED at its left end unless `with_led` is false
@@ -403,5 +405,6 @@ void skin_badge(const UiContext& ctx, const UiRect& r, const char* text, rf::Col
 
 // Stock scrollbar drawn over the gutter a UiScrollRegion manages: arrow boxes at both ends and a
 // steel thumb, placed by ui_scrollbar_geometry exactly where ui_scroll_end hit-tests them.
+// `clear` leaves the track see-through, for a list in a skin_clear_slot.
 void skin_scrollbar(const UiContext& ctx, const UiRect& view, int content_h, float scroll,
-                    bool dragging);
+                    bool dragging, bool clear = false);

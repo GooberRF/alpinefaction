@@ -123,6 +123,9 @@ constexpr std::array<AfFlagBadge, 9> af_flag_badges{{
 // The action buttons in two rows of equal buttons, or in one row of buttons sized by their labels.
 constexpr bool two_button_rows = true;
 
+// The server list darkens the background behind the menu, as stock's does, or is solid black.
+constexpr bool transparent_list = true;
+
 constexpr rf::Color row_hover{255, 255, 255, 14};
 // Stock's row colors, as its row drawing at 0x0044BD10 uses them: the selected row's bar takes the row's color.
 constexpr rf::Color row_color{0x32, 0xC8, 0xC8, 0xC0};
@@ -1066,17 +1069,70 @@ CyclerLayout cycler_layout(const UiContext& ctx, const MenuPanel& panel)
     return {{type_x - gap - mod_w, y, mod_w, h}, {type_x, y, type_w, h}, font};
 }
 
+// The filter toggles, left of the cyclers. One that would run under them starts a line of its own.
+std::array<UiRect, chips.size()> chip_rects(const UiContext& ctx, const MenuPanel& panel, const UiRect& mod_r)
+{
+    const int font = menu_font(false, chip_font_px, ctx.scale());
+    const int h = ctx.scaled(skin::widget_h);
+    const int first_y = mod_r.y + (mod_r.h - h) / 2;
+    std::array<UiRect, chips.size()> rects;
+    int x = panel.content_x;
+    int y = first_y;
+    for (std::size_t i = 0; i < chips.size(); ++i) {
+        const int w = skin_lamp_toggle_width(ctx, chips[i].label, font);
+        const int right = y == first_y ? mod_r.x - ctx.scaled(chips_margin) : panel.content_r;
+        if (x > panel.content_x && x + w > right) {
+            x = panel.content_x;
+            y += h + ctx.scaled(10.0f);
+        }
+        rects[i] = UiRect{x, y, w, h};
+        x += w + ctx.scaled(chip_gap);
+    }
+    return rects;
+}
+
+// The server list between the filter line and the action buttons, in whole rows.
+struct ListLayout
+{
+    int heading_y = 0;
+    int heading_h = 0;
+    int row_h = 0;
+    int rows = 0;
+    int inset = 0; // of the rows in `rect`
+    UiRect rect;
+};
+
+ListLayout list_layout(const UiContext& ctx, const MenuPanel& panel, const UiRect& mod_r, const UiRect& last_chip,
+                       int buttons_y)
+{
+    const auto s = [&](float v) { return ctx.scaled(v); };
+    ListLayout lay;
+    lay.heading_y = std::max(last_chip.y + last_chip.h, mod_r.y + mod_r.h) + s(filter_line_bottom);
+    lay.heading_h = s(36.0f);
+    lay.row_h = std::max(1, s(32.0f));
+    lay.inset = std::max(1, s(2.0f));
+    const int top = lay.heading_y + lay.heading_h + s(4.0f);
+    lay.rows = std::max(1, (buttons_y - s(12.0f) - top - 2 * lay.inset) / lay.row_h);
+    lay.rect = UiRect{panel.content_x, top, panel.content_r - panel.content_x, lay.rows * lay.row_h + 2 * lay.inset};
+    return lay;
+}
+
 } // namespace
 
 std::vector<UiRect> ServerBrowserPanel::cutouts(const UiContext& ctx, const MenuPanel& panel) const
 {
     std::vector<UiRect> holes;
-    for (const UiRect& r : button_layout(ctx, panel).rects) {
+    const ButtonLayout buttons = button_layout(ctx, panel);
+    for (const UiRect& r : buttons.rects) {
         holes.push_back(skin_clear_button_hole(r));
     }
     const CyclerLayout cyclers = cycler_layout(ctx, panel);
     holes.push_back(skin_clear_cycler_hole(ctx, cyclers.mod));
     holes.push_back(skin_clear_cycler_hole(ctx, cyclers.type));
+    if (transparent_list) {
+        const UiRect last_chip = chip_rects(ctx, panel, cyclers.mod).back();
+        holes.push_back(list_layout(ctx, panel, cyclers.mod, last_chip, buttons.rects[0].y).rect);
+    }
     return holes;
 }
 
@@ -1155,22 +1211,11 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         }
     }
 
-    int y = panel.body.y;
+    const auto chip_rs = chip_rects(ctx, panel, mod_r);
     {
-        const int h = s(skin::widget_h);
-        // A chip that would run under the cyclers starts a line of its own.
-        int x = content_x;
-        const int first_chips_y = mod_r.y + (mod_r.h - h) / 2;
-        int chips_y = first_chips_y;
         for (int i = 0; i < static_cast<int>(chips.size()); ++i) {
             const Chip& chip = chips[i];
-            const int w = skin_lamp_toggle_width(ctx, chip.label, chip_font);
-            const int right = chips_y == first_chips_y ? mod_r.x - s(chips_margin) : content_x + content_w;
-            if (x > content_x && x + w > right) {
-                x = content_x;
-                chips_y += h + s(10.0f);
-            }
-            const UiRect r{x, chips_y, w, h};
+            const UiRect& r = chip_rs[i];
             const UiId chip_id = ui_id("server_chip", i);
             note_tip(r, chip_id, chip.tip);
             if (skin_lamp_toggle(ctx, r, chip.label, g_filter.*chip.flag, chip_font, chip_id, false) && live) {
@@ -1178,7 +1223,6 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
                 top_ = 0;
                 rebuild_view_ = true;
             }
-            x = r.x + r.w + s(chip_gap);
         }
         const std::string type_value =
             g_filter.game_type < 0 ? std::string{"Any Type"} : game_type_name(g_filter.game_type);
@@ -1203,7 +1247,6 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             rebuild_view_ = true;
             ui_play_click();
         }
-        y = std::max(chips_y + h, mod_r.y + mod_r.h) + s(filter_line_bottom);
     }
 
     const int footer_y = panel.inset.y + panel.inset.h - s(menu_panel_footer_inset);
@@ -1246,12 +1289,8 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         }
     }
 
-    const int heading_h = s(36.0f);
-    const int row_h = std::max(1, s(32.0f));
-    const int inset = std::max(1, s(2.0f));
-    const int list_top = y + heading_h + s(4.0f);
-    const int list_bottom = buttons_y - s(12.0f);
-    visible_ = std::max(1, (list_bottom - list_top - 2 * inset) / row_h);
+    const auto [y, heading_h, row_h, rows, inset, list] = list_layout(ctx, panel, mod_r, chip_rs.back(), buttons_y);
+    visible_ = rows;
     const int n = static_cast<int>(view_.size());
     const int sel_row = selected_row();
     if (!ctx.draw && std::exchange(scroll_to_selection_, false) && sel_row >= 0) {
@@ -1264,7 +1303,6 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     }
     const int max_top = std::max(0, n - visible_);
     top_ = std::clamp(top_, 0, max_top);
-    const UiRect list{content_x, list_top, content_w, visible_ * row_h + 2 * inset};
     const UiRect view{list.x + inset, list.y + inset, list.w - 2 * inset, visible_ * row_h};
     const int content_h = n * row_h;
     const bool has_bar = content_h > view.h;
@@ -1336,7 +1374,12 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     }
     if (ctx.draw) {
         skin_ridge(ctx, panel.inset.x + s(8.0f), y + heading_h + s(1.0f), panel.inset.w - s(16.0f));
-        skin_slot(ctx, list.x, list.y, list.w, list.h);
+        if (transparent_list) {
+            skin_clear_slot(ctx, list);
+        }
+        else {
+            skin_slot(ctx, list.x, list.y, list.w, list.h);
+        }
     }
 
     int hover_entry = -1;
@@ -1458,7 +1501,8 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             }
         }
         else {
-            skin_scrollbar(ctx, view, content_h, static_cast<float>(top_ * row_h), ctx.captured_id() == bar_id);
+            skin_scrollbar(ctx, view, content_h, static_cast<float>(top_ * row_h), ctx.captured_id() == bar_id,
+                           transparent_list);
         }
     }
     if (!ctx.draw && live && ctx.wheel != 0

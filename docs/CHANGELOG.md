@@ -105,7 +105,7 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Show servers with human players in mint green in the server browser list
 - Turn the server browser's column headings and toggles white on hover, as in the stock server browser
 - Show favorites in the server browser as stock's checkboxes, in a `FAV` column
-- Make the server browser's buttons and filter selectors see-through, as in the stock server browser
+- Make the server browser's list, buttons and filter selectors see-through, as in the stock server browser
 - Highlight only TC mod servers in the server browser list, not every modded server
 - Highlight menu text fields on hover
 - Make the vote menu's lamp toggles look clickable

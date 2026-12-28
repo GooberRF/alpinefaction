@@ -1089,6 +1089,12 @@ void skin_slot(const UiContext& ctx, int x, int y, int w, int h)
     slot(ctx.scale(), x, y, w, h);
 }
 
+void skin_clear_slot(const UiContext& ctx, const UiRect& r)
+{
+    fill(r.x, r.y, r.w, r.h, skin::field_clear);
+    frame(r.x, r.y, r.w, r.h, skin_px(ctx, 1.0f), skin::field_edge);
+}
+
 void skin_led(const UiContext& ctx, int cx, int cy, float w_ref, float h_ref, bool lit)
 {
     led(ctx.scale(), cx, cy, w_ref, h_ref, lit);
@@ -2716,14 +2722,19 @@ void skin_badge(const UiContext& ctx, const UiRect& r, const char* text, rf::Col
 }
 
 void skin_scrollbar(const UiContext& ctx, const UiRect& view, int content_h, float scroll,
-                    bool dragging)
+                    bool dragging, bool clear)
 {
     if (content_h <= view.h) {
         return;
     }
     const UiScrollbarGeometry bar = ui_scrollbar_geometry(ctx, view, content_h, scroll);
     const UiRect& g = bar.gutter;
-    skin_slot(ctx, g.x, g.y, g.w, g.h);
+    if (clear) {
+        frame(g.x, g.y, g.w, g.h, skin_px(ctx, 1.0f), skin::field_edge);
+    }
+    else {
+        skin_slot(ctx, g.x, g.y, g.w, g.h);
+    }
     const int cap = bar.track.y - g.y;
     if (cap > 0) {
         for (const bool top : {true, false}) {
