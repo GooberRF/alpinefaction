@@ -1141,7 +1141,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             x = r.x + r.w;
         }
         const int search_x = std::max(mod_r.x, x + s(20.0f));
-        const int field_h = s(skin::widget_h);
+        const int field_h = s(skin::widget_h + 10.0f);
         const UiRect search{search_x, line.y + (line.h - field_h) / 2,
                             std::max(0, content_x + content_w - search_x), field_h};
         note_tip(search, ui_id("server_search"), "Matches name, map, mod, game type or address.");
