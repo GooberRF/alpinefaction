@@ -519,12 +519,13 @@ void draw_card(const UiContext& ctx, const Card& card, const UiRect& row, int an
         }
         if (sec.bots > 0) {
             const std::string text = std::format("{} {}", sec.bots, sec.bots == 1 ? "BOT" : "BOTS");
-            const int text_pad = s(8.0f);
-            const int gap = std::max(1, s(2.0f));
+            const int bots_font = menu_font(true, 14.0f, ctx.scale());
+            const int text_pad = s(6.0f);
+            const int block_h = rf::gr::get_font_height(bots_font);
+            const int block_y = cy + (line_h - block_h) / 2;
             rf::gr::set_color(sec.team < 0 ? skin::good : team_color(sec.team));
-            rf::gr::rect(cx + indent, cy + gap, rf::gr::get_string_size(text, font).first + 2 * text_pad,
-                         line_h - 2 * gap);
-            skin_draw_text(cx + indent + text_pad, cy, text, font, skin::ink_title);
+            rf::gr::rect(cx + indent, block_y, rf::gr::get_string_size(text, bots_font).first + 2 * text_pad, block_h);
+            skin_draw_text(cx + indent + text_pad, block_y, text, bots_font, skin::ink_title);
             cy += line_h;
         }
     }
