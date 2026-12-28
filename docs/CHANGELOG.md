@@ -57,6 +57,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `Reload Textures` in the level editor not showing a different first frame set in an ATX texture
 - Fix a level editor crash or freeze when a `tga` texture is resized or deleted while it is loaded
 - Fix `Reload Textures` in the level editor never picking up an added texture after an earlier reload without it
+- Fix `Rope Emitter` decorations twitching as a hanging rope comes to rest
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
