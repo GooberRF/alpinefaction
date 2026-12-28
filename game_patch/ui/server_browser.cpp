@@ -115,6 +115,9 @@ constexpr std::array<AfFlagBadge, 9> af_flag_badges{{
     {AF_GI_FLAG_DAMAGE_NOTIFICATIONS, "Damage numbers"},
 }};
 
+// The action buttons in two rows of equal buttons, or in one row of buttons sized by their labels.
+constexpr bool two_button_rows = true;
+
 constexpr rf::Color row_hover{255, 255, 255, 14};
 // Stock's row colors, as its row drawing at 0x0044BD10 uses them: the selected row's bar takes the row's color.
 constexpr rf::Color row_color{0x32, 0xC8, 0xC8, 0xC0};
@@ -1051,7 +1054,9 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     const int footer_y = panel.inset.y + panel.inset.h - s(menu_panel_footer_inset);
     const int footer_h = s(menu_panel_footer_h);
     const int button_h = s(skin::widget_h + 6.0f);
-    const int buttons_y = footer_y - s(10.0f) - button_h;
+    const int button_gap = s(10.0f);
+    constexpr int button_rows = two_button_rows ? 2 : 1;
+    const int buttons_y = footer_y - button_rows * (button_h + button_gap);
     const bool busy = server_browser_busy();
     const int selected = selected_entry();
     {
@@ -1066,42 +1071,55 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             {rf::strings::join, Action::join, selected >= 0, "Join the selected server."},
             {rf::strings::get_servers, Action::get_servers, server_browser_can_get_servers(),
              "Fetch a fresh list from the master server."},
-            {rf::strings::refresh_all, Action::refresh_all, server_browser_idle(), "Re-ping the servers on this tab."},
-            {"Refresh Selected", Action::refresh_selected,
-             selected >= 0 && server_browser_can_refresh_server(entries[selected].addr),
-             "Re-ping only the selected server."},
             {rf::strings::add_server, Action::add_server, true, "Add a favorite by address."},
             {selected >= 0 && entries[selected].favorite ? "Unfavorite" : "Favorite", Action::favorite, selected >= 0,
              "Add or remove the selected server as a favorite."},
+            {"Refresh Selected", Action::refresh_selected,
+             selected >= 0 && server_browser_can_refresh_server(entries[selected].addr),
+             "Re-ping only the selected server."},
+            {rf::strings::refresh_all, Action::refresh_all, server_browser_idle(), "Re-ping the servers on this tab."},
         }};
         const int count = static_cast<int>(buttons.size());
+        const int columns = count / button_rows;
         const int gap = s(12.0f);
+        const int room = content_w - (columns - 1) * gap;
+        // Indices into `buttons`, in the order shown.
+        constexpr std::array<int, 6> order =
+            two_button_rows ? std::array{0, 1, 2, 3, 4, 5} : std::array{0, 1, 5, 4, 2, 3};
         std::vector<std::string> labels;
         for (const Button& b : buttons) {
             labels.push_back(menu_stock_label(b.label));
         }
-        // Each button takes its label's width and an equal share of the rest. The favorite button is sized for its
-        // longer label, so the row holds as the selection changes.
+        // The favorite button is sized for its longer label, so the layout holds as the selection changes.
         const std::string unfavorite = menu_stock_label("Unfavorite");
-        const auto label_w = [&](int i, int font) {
-            const std::string& label = buttons[i].action == Action::favorite ? unfavorite : labels[i];
+        const auto label_w = [&](int b, int font) {
+            const std::string& label = buttons[b].action == Action::favorite ? unfavorite : labels[b];
             return rf::gr::get_string_size(label, font).first;
         };
+        // The narrowest row that holds every label: equal buttons are as wide as the widest needs.
         const auto labels_w = [&](int font) {
             int total = 0;
-            for (int i = 0; i < count; ++i) {
-                total += label_w(i, font);
+            int widest = 0;
+            for (int b = 0; b < count; ++b) {
+                total += label_w(b, font);
+                widest = std::max(widest, label_w(b, font));
             }
-            return total;
+            return two_button_rows ? columns * widest : total;
         };
-        const int room = content_w - (count - 1) * gap;
         const int font =
-            skin_fit_font_to(ctx, button_font, [&](int f) { return labels_w(f) + count * s(28.0f) <= room; });
-        const int share = (room - labels_w(font)) / count;
+            skin_fit_font_to(ctx, button_font, [&](int f) { return labels_w(f) + columns * s(28.0f) <= room; });
+        const int share = (room - labels_w(font)) / columns;
         int x = content_x;
-        for (int i = 0; i < count; ++i) {
-            const int w = i == count - 1 ? content_x + content_w - x : label_w(i, font) + share;
-            const UiRect r{x, buttons_y, w, button_h};
+        for (int pos = 0; pos < count; ++pos) {
+            const int i = order[pos];
+            const int column = pos % columns;
+            if (column == 0) {
+                x = content_x;
+            }
+            const int w = column == columns - 1 ? content_x + content_w - x
+                : two_button_rows               ? room / columns
+                                                : label_w(i, font) + share;
+            const UiRect r{x, buttons_y + pos / columns * (button_h + button_gap), w, button_h};
             x += w + gap;
             note_tip(r, ui_id("server_button", i), buttons[i].tip);
             if (skin_button(ctx, r, labels[i].c_str(), font, SkinButton::Secondary, buttons[i].enabled,
