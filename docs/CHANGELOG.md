@@ -59,6 +59,9 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `Reload Textures` in the level editor never picking up an added texture after an earlier reload without it
 - Fix `Rope Emitter` decorations twitching as a hanging rope comes to rest
 
+[@is-this-c](https://github.com/is-this-c)
+- Fix Tab in the console not showing the usage of commands whose argument it completes, such as `levelm` and `kick`
+
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
 ### Minor features, changes, and enhancements

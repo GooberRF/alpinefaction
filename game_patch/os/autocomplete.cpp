@@ -213,6 +213,11 @@ void console_auto_complete_command(int offset)
     }
 
     if (next_offset != -1) {
+        // Without an argument yet the usage always shows, before the choices of commands that list them all
+        const bool has_arg = !ltrim(rf::console::cmd_line + next_offset).empty();
+        if (!has_arg && matching_cmds.size() == 1)
+            console_show_cmd_help(matching_cmds[0]);
+
         if (!_stricmp(cmd_name.c_str(), "level") || !_stricmp(cmd_name.c_str(), "map") ||
             !_stricmp(cmd_name.c_str(), "levelm") || !_stricmp(cmd_name.c_str(), "mapm"))
             console_auto_complete_level(next_offset);
@@ -230,9 +235,7 @@ void console_auto_complete_command(int offset)
             console_auto_complete_demo_file(next_offset);
         else if (!_stricmp(cmd_name.c_str(), "rcon") || !_stricmp(cmd_name.c_str(), "help"))
             console_auto_complete_command(next_offset);
-        else if (matching_cmds.size() != 1)
-            return;
-        else
+        else if (has_arg && matching_cmds.size() == 1)
             console_show_cmd_help(matching_cmds[0]);
     }
     else if (matching_cmds.size() > 1) {
