@@ -430,7 +430,7 @@ namespace gr::d3d11
         }
 
         void add_solid(rf::GSolid* solid);
-        void add_room(rf::GRoom* room, rf::GSolid* solid);
+        void add_room(rf::GRoom* room, rf::GSolid* solid, bool with_detail_rooms = false);
         void add_face(rf::GFace* face, rf::GSolid* solid);
         GRenderCache build(ID3D11Device* device);
 
@@ -477,7 +477,7 @@ namespace gr::d3d11
         }
     }
 
-    void GRenderCacheBuilder::add_room(rf::GRoom* room, rf::GSolid* solid)
+    void GRenderCacheBuilder::add_room(rf::GRoom* room, rf::GSolid* solid, bool with_detail_rooms)
     {
         solid_ = solid;
         if (room->is_sky) {
@@ -499,7 +499,7 @@ namespace gr::d3d11
         // have sub-detail rooms in Red Faction. After RF2-style geomod, the boolean
         // engine may corrupt the detail_rooms VArray on detail rooms, causing infinite
         // recursion if we iterate it unconditionally.
-        if (!room->is_detail && (room->is_sky || !options_.detail_rooms_apart)) {
+        if (with_detail_rooms && !room->is_detail) {
             for (rf::GRoom* detail_room : room->detail_rooms) {
                 if (detail_room->face_list.empty()) {
                     continue; // skip destroyed breakable detail rooms
@@ -955,16 +955,23 @@ namespace gr::d3d11
     class RoomRenderCache
     {
     public:
-        RoomRenderCache(rf::GSolid* solid, rf::GRoom* room, const SolidCacheOptions& options, ID3D11Device* device);
+        RoomRenderCache(rf::GSolid* solid, rf::GRoom* room, const SolidCacheOptions& options, bool holds_detail_rooms,
+                        ID3D11Device* device);
         ~RoomRenderCache() {}
         void render(FaceRenderType render_type, ID3D11Device* device, RenderContext& context);
         // The cache render() would draw, rebuilt first as it would be
         GRenderCache* current(ID3D11Device* device);
         void mark_after_boolean();
+        void add_detail_rooms(ID3D11Device* device);
 
         rf::GRoom* room() const
         {
             return room_;
+        }
+
+        bool holds_detail_rooms() const
+        {
+            return holds_detail_rooms_;
         }
 
     private:
@@ -973,6 +980,7 @@ namespace gr::d3d11
         rf::GRoom* room_;
         rf::GSolid* solid_;
         SolidCacheOptions options_;
+        bool holds_detail_rooms_;
         std::optional<GRenderCache> cache_;
 
         void update(ID3D11Device* device);
@@ -989,8 +997,8 @@ namespace gr::d3d11
     }
 
     RoomRenderCache::RoomRenderCache(rf::GSolid* solid, rf::GRoom* room, const SolidCacheOptions& options,
-        ID3D11Device* device) :
-        room_(room), solid_(solid), options_(options)
+        bool holds_detail_rooms, ID3D11Device* device) :
+        room_(room), solid_(solid), options_(options), holds_detail_rooms_(holds_detail_rooms)
     {
         update(device);
     }
@@ -1001,7 +1009,7 @@ namespace gr::d3d11
         xlog::debug("RoomRenderCache::update room {} start (faces: {})",
             room_->room_index, room_->face_list.size());
         GRenderCacheBuilder builder{options_};
-        builder.add_room(room_, solid_);
+        builder.add_room(room_, solid_, holds_detail_rooms_);
 
         if (builder.get_num_batches() == 0) {
             state_ = 0;
@@ -1045,6 +1053,13 @@ namespace gr::d3d11
         if (state_ == 1) {
             state_ = 2;
         }
+    }
+
+    void RoomRenderCache::add_detail_rooms(ID3D11Device* device)
+    {
+        holds_detail_rooms_ = true;
+        cache_.reset();
+        update(device);
     }
 
     // The surface of a room whose liquid is moving, cut out of the room's own faces each frame. The engine's face is
@@ -1572,23 +1587,28 @@ namespace gr::d3d11
         render_context_.set_zbias(0);
     }
 
-    void SolidRenderer::render_room_faces(rf::GSolid* solid, rf::GRoom* room, FaceRenderType render_type)
+    void SolidRenderer::render_room_faces(rf::GSolid* solid, rf::GRoom* room, FaceRenderType render_type,
+                                          bool with_detail_rooms)
     {
         render_context_.set_draw_room_uid(room->is_detail ? -1 : room->uid);
-        auto cache = get_or_create_normal_room_cache(solid, room);
+        auto cache = get_or_create_normal_room_cache(solid, room, with_detail_rooms);
         cache->render(render_type, device_, render_context_);
     }
 
-    RoomRenderCache* SolidRenderer::get_or_create_normal_room_cache(rf::GSolid* solid, rf::GRoom* room)
+    RoomRenderCache* SolidRenderer::get_or_create_normal_room_cache(rf::GSolid* solid, rf::GRoom* room,
+                                                                    bool with_detail_rooms)
     {
         auto cache = reinterpret_cast<RoomRenderCache*>(room->geo_cache);
         if (!cache) {
             xlog::debug("Creating render cache for room {}", room->room_index);
             room_cache_.push_back(
-                std::make_unique<RoomRenderCache>(solid, room, cache_options_, device_));
+                std::make_unique<RoomRenderCache>(solid, room, cache_options_, with_detail_rooms, device_));
             cache = room_cache_.back().get();
             room->geo_cache = reinterpret_cast<rf::GCache*>(cache);
             geo_cache_rooms_.push_back(room);
+        }
+        else if (with_detail_rooms && !cache->holds_detail_rooms()) {
+            cache->add_detail_rooms(device_);
         }
         return cache;
     }
@@ -1796,9 +1816,9 @@ namespace gr::d3d11
         sky_room_transform(out_sky_transform_pos, out_sky_transform_orient);
 
         before_render(out_sky_transform_pos, out_sky_transform_orient);
-        render_room_faces(engine::level_solid(), room, FaceRenderType::opaque);
-        render_room_faces(engine::level_solid(), room, FaceRenderType::alpha);
-        render_room_faces(engine::level_solid(), room, FaceRenderType::liquid);
+        render_room_faces(engine::level_solid(), room, FaceRenderType::opaque, true);
+        render_room_faces(engine::level_solid(), room, FaceRenderType::alpha, true);
+        render_room_faces(engine::level_solid(), room, FaceRenderType::liquid, true);
 
         // Render mover brushes that are in the sky room being projected
         if (rf::MoverBrush* const mover_brush_list = engine::mover_brush_list()) {
@@ -1978,6 +1998,7 @@ namespace gr::d3d11
             auto room = rooms[i];
 
             render_room_faces(solid, room, FaceRenderType::opaque);
+            const bool holds_detail_rooms = get_or_create_normal_room_cache(solid, room)->holds_detail_rooms();
 
             // Note: calling set_currently_rendered_room could improve culling here but it breaks some levels
             // if a detail brush is contained in multiple normal rooms
@@ -1990,14 +2011,14 @@ namespace gr::d3d11
                     // Happens when a breakable detail brush is destroyed
                     continue;
                 }
-                // room_to_render_with is fixed by the frame's first portal pass (a monitor, say), so what
-                // the rooms' caches don't hold goes by this pass's own rooms instead.
-                const bool draw = separate_chunk || cache_options_.detail_rooms_apart
-                    ? !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max) &&
-                          claim_detail_room(detail_rooms_drawn_, detail_room)
-                    : detail_room->room_to_render_with == room &&
-                          !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max);
-                if (draw) {
+                // A room also drawn as the sky has them in its cache
+                if (holds_detail_rooms && !separate_chunk) {
+                    continue;
+                }
+                // room_to_render_with is fixed by the frame's first portal pass (a monitor, say), so detail
+                // rooms go by this pass's own rooms instead.
+                if (!rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max) &&
+                    claim_detail_room(detail_rooms_drawn_, detail_room)) {
                     render_detail(solid, detail_room, false);
                 }
             }
@@ -2031,18 +2052,22 @@ namespace gr::d3d11
     void SolidRenderer::render_overlay(SolidOverlay what, rf::GSolid* solid, rf::GRoom** rooms, int num_rooms,
                                        std::span<const int> hidden_edge_face_ids)
     {
+        // A pass of its own: it is called per overlay, and without render_solid when the fills are off
+        ++terrain_pass_;
         render_context_.set_model_transform(rf::zero_vector, rf::identity_matrix);
         for (int i = 0; i < num_rooms; ++i) {
             rf::GRoom* room = rooms[i];
-            if (GRenderCache* cache = get_or_create_normal_room_cache(solid, room)->current(device_)) {
+            RoomRenderCache* room_cache = get_or_create_normal_room_cache(solid, room);
+            if (GRenderCache* cache = room_cache->current(device_)) {
                 cache->render_overlay(what, render_context_, hidden_edge_face_ids);
             }
-            // The detail rooms render_solid draws; a terrain chunk is drawn for every room that lists it
+            // The detail rooms render_solid draws
             for (rf::GRoom* detail_room : room->detail_rooms) {
-                const bool claimed = engine::terrain_is_separate_chunk(room, detail_room)
-                    || detail_room->room_to_render_with == room;
-                const bool draw = claimed && !detail_room->face_list.empty()
-                    && !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max);
+                const bool in_room_cache = room_cache->holds_detail_rooms()
+                    && !engine::terrain_is_separate_chunk(room, detail_room);
+                const bool draw = !in_room_cache && !detail_room->face_list.empty()
+                    && !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max)
+                    && claim_detail_room(detail_overlays_drawn_, detail_room);
                 if (!draw) {
                     continue;
                 }
@@ -2060,7 +2085,8 @@ namespace gr::d3d11
         sky_room_transform(pos, orient);
         render_context_.set_model_transform(pos, orient);
         // Moved with the eye, so nothing of it lies under the selection's outlines
-        if (GRenderCache* cache = get_or_create_normal_room_cache(engine::level_solid(), room)->current(device_)) {
+        RoomRenderCache* room_cache = get_or_create_normal_room_cache(engine::level_solid(), room, true);
+        if (GRenderCache* cache = room_cache->current(device_)) {
             cache->render_overlay(what, render_context_, {});
         }
     }

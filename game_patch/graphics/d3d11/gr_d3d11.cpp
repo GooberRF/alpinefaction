@@ -80,7 +80,6 @@ namespace gr::d3d11
         af_lightmap_renderer_ = std::make_unique<AfLightmapRenderer>(device_, context_);
         particle_renderer_ = std::make_unique<ParticleRenderer>(device_, *shader_manager_, *render_context_);
         solid_renderer_ = std::make_unique<SolidRenderer>(device_, *shader_manager_, *state_manager_, *dyn_geo_renderer_, *render_context_, *af_lightmap_renderer_);
-        solid_renderer_->set_cache_options({.detail_rooms_apart = true});
         mesh_renderer_ = std::make_unique<MeshRenderer>(device_, *shader_manager_, *state_manager_, *render_context_);
         decoration_renderer_ =
             std::make_unique<DecorationRenderer>(device_, *shader_manager_, *render_context_, *mesh_renderer_);
