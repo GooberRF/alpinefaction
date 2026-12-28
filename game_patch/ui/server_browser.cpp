@@ -1003,12 +1003,16 @@ struct CyclerLayout
 };
 
 constexpr float chip_font_px = 18.0f;
-constexpr float chip_gap = 8.0f;
+// On top of the room a chip leaves after its label.
+constexpr float chip_gap = 2.0f;
 // Between the last chip and the cyclers.
-constexpr float chips_margin = 16.0f;
+constexpr float chips_margin = 8.0f;
+// The filter line's place between the ridge above it and the list's headings.
+constexpr float filter_line_top = 9.0f;
+constexpr float filter_line_bottom = 5.0f;
 
-// At the right of the filter line, wide enough for any value and as tall as the action buttons. They take a larger font
-// and more room only as far as the chips stay on one line.
+// At the right of the filter line, wide enough for any value. They take a larger font and more room only as far as the
+// chips stay on one line.
 CyclerLayout cycler_layout(const UiContext& ctx, const MenuPanel& panel)
 {
     const int chip_font = menu_font(false, chip_font_px, ctx.scale());
@@ -1041,8 +1045,8 @@ CyclerLayout cycler_layout(const UiContext& ctx, const MenuPanel& panel)
     type_w += pad;
     mod_w += pad;
     const int type_x = panel.content_r - type_w;
-    const int y = panel.body.y;
-    const int h = ctx.scaled(skin::widget_h + 6.0f);
+    const int y = panel.body.y + ctx.scaled(filter_line_top);
+    const int h = ctx.scaled(skin::widget_h + 10.0f);
     return {{type_x - gap - mod_w, y, mod_w, h}, {type_x, y, type_w, h}, font};
 }
 
@@ -1140,7 +1144,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         const int h = s(skin::widget_h);
         // A chip that would run under the cyclers starts a line of its own.
         int x = content_x;
-        const int first_chips_y = y + (mod_r.h - h) / 2;
+        const int first_chips_y = mod_r.y + (mod_r.h - h) / 2;
         int chips_y = first_chips_y;
         for (int i = 0; i < static_cast<int>(chips.size()); ++i) {
             const Chip& chip = chips[i];
@@ -1183,7 +1187,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             rebuild_view_ = true;
             ui_play_click();
         }
-        y = std::max(chips_y + h, mod_r.y + mod_r.h) + s(10.0f);
+        y = std::max(chips_y + h, mod_r.y + mod_r.h) + s(filter_line_bottom);
     }
 
     const int footer_y = panel.inset.y + panel.inset.h - s(menu_panel_footer_inset);
