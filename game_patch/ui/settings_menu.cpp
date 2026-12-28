@@ -3871,14 +3871,15 @@ void settings_menu_enter()
 {
     g_closing = false;
     g_prev_text_focus = 0;
-    // The menu reopens on the category and scroll position it was left at.
-    g_content_scroll = g_category_scroll[static_cast<std::size_t>(g_category)];
-    g_search_holds_panel = false;
+    // The menu reopens on the search, or else the category, and the scroll position it was left at.
+    g_search_holds_panel = !g_search.empty();
+    if (!g_search_holds_panel) {
+        g_content_scroll = g_category_scroll[static_cast<std::size_t>(g_category)];
+    }
     g_scrolled_to_focus = 0;
     g_slide = 0.0f;
     g_switch = 0.0f;
     g_switch_to.reset();
-    g_search.clear();
     g_modal = Modal::None;
     g_desc_custom.clear();
     g_capture = BindCapture{};

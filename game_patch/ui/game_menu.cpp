@@ -1,5 +1,6 @@
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 #include "game_menu.h"
 #include "column_menu.h"
@@ -112,6 +113,22 @@ void open_new_game()
         MenuPopupStyle::Neutral);
 }
 
+// Stock's confirmation has NO, its default, before YES. Turned around, with NO still the default.
+void open_quit_confirmation()
+{
+    rf::ui::mainmenu_button_action(rf::ui::MAIN_MENU_BUTTON_QUIT);
+    if (!rf::ui::popup_is_active()) {
+        return;
+    }
+    rf::ui::PopupButton& no = rf::ui::popup_buttons[0];
+    rf::ui::PopupButton& yes = rf::ui::popup_buttons[1];
+    // Not on_click, which runs the callback of its own slot.
+    std::swap(no.button.text, yes.button.text);
+    std::swap(no.button.key, yes.button.key);
+    std::swap(no.callback, yes.callback);
+    rf::ui::popup_current_gadget = 1;
+}
+
 void run_action(GameMenuAction action)
 {
     switch (action) {
@@ -165,8 +182,8 @@ void run_action(GameMenuAction action)
             g_menu.request_close();
             break;
         case GameMenuAction::Quit:
-            // Stock's confirmation; its Yes changes the state, which closes this one without waiting.
-            rf::ui::mainmenu_button_action(rf::ui::MAIN_MENU_BUTTON_QUIT);
+            // Its Yes changes the state, which closes this one without waiting.
+            open_quit_confirmation();
             break;
         case GameMenuAction::None:
             break;
