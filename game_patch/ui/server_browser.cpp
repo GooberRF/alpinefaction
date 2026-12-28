@@ -957,9 +957,10 @@ ButtonLayout button_layout(const UiContext& ctx, const MenuPanel& panel)
         }
         return two_button_rows ? columns * widest : total;
     };
+    const int label_pad = s(28.0f) + skin_clear_button_lamp_w(h);
     ButtonLayout lay;
     lay.font = skin_fit_font_to(ctx, menu_font(true, 20.0f, ctx.scale()),
-                                [&](int f) { return labels_w(f) + columns * s(28.0f) <= room; });
+                                [&](int f) { return labels_w(f) + columns * label_pad <= room; });
     const int share = (room - labels_w(lay.font)) / columns;
     int x = panel.content_x;
     for (int pos = 0; pos < count; ++pos) {
@@ -1034,7 +1035,7 @@ std::vector<UiRect> ServerBrowserPanel::cutouts(const UiContext& ctx, const Menu
 {
     std::vector<UiRect> holes;
     for (const UiRect& r : button_layout(ctx, panel).rects) {
-        holes.push_back(skin_clear_button_hole(ctx, r));
+        holes.push_back(skin_clear_button_hole(r));
     }
     const CyclerLayout cyclers = cycler_layout(ctx, panel);
     holes.push_back(skin_clear_cycler_hole(ctx, cyclers.mod));

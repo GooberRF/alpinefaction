@@ -224,22 +224,77 @@ float groove_line(const UiContext& ctx)
     return std::max(1.0f, 2.25f * ctx.scale());
 }
 
-constexpr int groove_cols = 8;
-constexpr int groove_rows = 13;
-// The art's column and row that stretch, three pixels wide in the texture so that a piece of it is one plain color.
-constexpr int groove_mid_col = 3;
-constexpr int groove_mid_row = 6;
-constexpr int groove_mid_extra = 2;
 // Texture pixels per art pixel.
-constexpr int groove_detail = 4;
+constexpr int art_detail = 4;
+// The art's column and row that stretch are three pixels wide in the texture, so that a piece of it is one plain color.
+constexpr int art_mid_extra = 2;
 
-// The groove around the button openings of stock's server_list_panel.vbm, read off it pixel by pixel: its corners, with
-// a column and a row in the middle to stretch. Clear outside, where the steel shows, and in the opening. Smoothed as
-// the art is when stretched to the screen.
+// Pixels of stock's server_list_panel.vbm, smoothed as they are when stretched to the screen, for draw_art. Clear ones
+// lend no color. `mid_col` and `mid_row` stretch, -1 for none.
+int art_bitmap(std::span<const rf::Color> art, int cols, int mid_col = -1, int mid_row = -1)
+{
+    const int rows = static_cast<int>(art.size()) / cols;
+    const int last_col = cols + (mid_col >= 0 ? art_mid_extra : 0) - 1;
+    const int last_row = rows + (mid_row >= 0 ? art_mid_extra : 0) - 1;
+    return bm_create_procedural((last_col + 1) * art_detail, (last_row + 1) * art_detail, [&](int px, int py) {
+        const float x = std::clamp((static_cast<float>(px) + 0.5f) / art_detail - 0.5f, 0.0f, 1.0f * last_col);
+        const float y = std::clamp((static_cast<float>(py) + 0.5f) / art_detail - 0.5f, 0.0f, 1.0f * last_row);
+        const int x0 = std::min(static_cast<int>(x), last_col - 1);
+        const int y0 = std::min(static_cast<int>(y), last_row - 1);
+        const float fx = x - static_cast<float>(x0);
+        const float fy = y - static_cast<float>(y0);
+        const auto art_at = [](int i, int mid) {
+            return mid < 0 || i <= mid ? i : std::max(mid, i - art_mid_extra);
+        };
+        float red = 0.0f;
+        float green = 0.0f;
+        float blue = 0.0f;
+        float alpha = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+            const int dx = i & 1;
+            const int dy = i >> 1;
+            const rf::Color& p = art[art_at(y0 + dy, mid_row) * cols + art_at(x0 + dx, mid_col)];
+            const float k = (dx ? fx : 1.0f - fx) * (dy ? fy : 1.0f - fy) * static_cast<float>(p.alpha) / 255.0f;
+            red += k * p.red;
+            green += k * p.green;
+            blue += k * p.blue;
+            alpha += k;
+        }
+        if (alpha <= 0.0f) {
+            return 0u;
+        }
+        const auto channel = [alpha](float v) { return static_cast<rf::ubyte>(std::lround(v / alpha)); };
+        return argb({channel(red), channel(green), channel(blue)}, alpha);
+    });
+}
+
+// The pieces of `bm` between the cuts `sx` and `sy`, in its art's pixels, at `dx` and `dy` on the screen. No piece may
+// be empty in the art, as the renderers skip those.
+void draw_art(int bm, std::span<const float> sx, std::span<const float> sy, std::span<const float> dx,
+              std::span<const float> dy)
+{
+    if (bm == -1) {
+        return;
+    }
+    rf::gr::set_color(255, 255, 255, 255);
+    for (std::size_t row = 0; row + 1 < sy.size(); ++row) {
+        for (std::size_t col = 0; col + 1 < sx.size(); ++col) {
+            const float w = dx[col + 1] - dx[col];
+            const float h = dy[row + 1] - dy[row];
+            if (w > 0.0f && h > 0.0f) {
+                gr_bitmap_scaled_float(bm, dx[col], dy[row], w, h, sx[col] * art_detail, sy[row] * art_detail,
+                                       (sx[col + 1] - sx[col]) * art_detail, (sy[row + 1] - sy[row]) * art_detail,
+                                       false, false, skin_bitmap_mode);
+            }
+        }
+    }
+}
+
+// The groove around the art's button openings: its corners, with a column and a row in the middle to stretch. Clear
+// outside, where the steel shows, and in the opening.
 int groove_bitmap()
 {
-    static const int bm = bm_create_procedural((groove_cols + groove_mid_extra) * groove_detail,
-                                               (groove_rows + groove_mid_extra) * groove_detail, [](int px, int py) {
+    static const int bm = [] {
         constexpr rf::Color o{0, 0, 0, 0};
         constexpr rf::Color a{90, 90, 90};
         constexpr rf::Color b{131, 131, 123};
@@ -248,87 +303,142 @@ int groove_bitmap()
         constexpr rf::Color l{178, 178, 180};
         constexpr rf::Color h{222, 222, 197};
         constexpr rf::Color f{172, 172, 164, 110};
-        static constexpr rf::Color art[groove_rows][groove_cols] = {
-            {o, o, o, o, o, o, o, o},
-            {o, {98, 98, 98}, {82, 82, 82}, a, a, a, a, o},
-            {o, d, {131, 131, 131}, b, b, b, b, o},
-            {o, d, l, o, {106, 106, 98}, {131, 123, 115}, o, o},
-            {o, d, l, o, {115, 115, 106}, {148, 139, 131}, o, o},
-            {o, d, l, o, {123, 123, 115}, {164, 156, 148}, o, o},
-            {o, d, l, o, {139, 131, 123}, {172, 164, 156}, o, o},
-            {o, d, l, o, {123, 123, 115}, {156, 148, 139}, o, o},
-            {o, d, l, o, {123, 115, 115}, {148, 148, 139}, o, o},
-            {o, d, {115, 115, 106}, d, {115, 115, 115}, {139, 139, 131}, o, o},
-            {o, {139, 139, 131}, {205, 205, 189}, h, h, h, h, o},
-            {o, f, f, f, f, f, f, o},
-            {o, o, o, o, o, o, o, o},
+        constexpr rf::Color art[] = {
+            o, o, o, o, o, o, o, o,
+            o, {98, 98, 98}, {82, 82, 82}, a, a, a, a, o,
+            o, d, {131, 131, 131}, b, b, b, b, o,
+            o, d, l, o, {106, 106, 98}, {131, 123, 115}, o, o,
+            o, d, l, o, {115, 115, 106}, {148, 139, 131}, o, o,
+            o, d, l, o, {123, 123, 115}, {164, 156, 148}, o, o,
+            o, d, l, o, {139, 131, 123}, {172, 164, 156}, o, o,
+            o, d, l, o, {123, 123, 115}, {156, 148, 139}, o, o,
+            o, d, l, o, {123, 115, 115}, {148, 148, 139}, o, o,
+            o, d, {115, 115, 106}, d, {115, 115, 115}, {139, 139, 131}, o, o,
+            o, {139, 139, 131}, {205, 205, 189}, h, h, h, h, o,
+            o, f, f, f, f, f, f, o,
+            o, o, o, o, o, o, o, o,
         };
-        constexpr int last_col = groove_cols + groove_mid_extra - 1;
-        constexpr int last_row = groove_rows + groove_mid_extra - 1;
-        const float x = std::clamp((static_cast<float>(px) + 0.5f) / groove_detail - 0.5f, 0.0f, 1.0f * last_col);
-        const float y = std::clamp((static_cast<float>(py) + 0.5f) / groove_detail - 0.5f, 0.0f, 1.0f * last_row);
-        const int x0 = std::min(static_cast<int>(x), last_col - 1);
-        const int y0 = std::min(static_cast<int>(y), last_row - 1);
-        const auto art_at = [](int i, int mid) { return i <= mid ? i : std::max(mid, i - groove_mid_extra); };
-        const float fx = x - static_cast<float>(x0);
-        const float fy = y - static_cast<float>(y0);
-        // Weighted by alpha, so the clear pixels lend no color.
-        float red = 0.0f;
-        float green = 0.0f;
-        float blue = 0.0f;
-        float alpha = 0.0f;
-        for (int i = 0; i < 4; ++i) {
-            const int dx = i & 1;
-            const int dy = i >> 1;
-            const rf::Color& p = art[art_at(y0 + dy, groove_mid_row)][art_at(x0 + dx, groove_mid_col)];
-            const float k = (dx ? fx : 1.0f - fx) * (dy ? fy : 1.0f - fy) * static_cast<float>(p.alpha) / 255.0f;
-            red += k * p.red;
-            green += k * p.green;
-            blue += k * p.blue;
-            alpha += k;
-        }
-        if (alpha <= 0.0f) {
-            return argb(o, 0.0f);
-        }
-        const auto channel = [alpha](float v) { return static_cast<rf::ubyte>(std::lround(v / alpha)); };
-        return argb({channel(red), channel(green), channel(blue)}, alpha);
-    });
+        return art_bitmap(art, 8, 3, 6);
+    }();
     return bm;
 }
 
 // `r` is the groove's outside, `line` the size of an art pixel.
 void button_groove(const UiRect& r, float line)
 {
-    const int bm = groove_bitmap();
-    if (bm == -1) {
-        return;
-    }
-    // From the middle of the clear pixels outside, cut within the middle column and row, which stretch. No piece may be
-    // empty in the texture, as the renderers skip those.
-    const std::array<float, 4> sx{0.5f, 4.0f, 5.0f, 9.5f};
-    const std::array<float, 4> sy{0.5f, 7.0f, 8.0f, 14.5f};
     const auto x = static_cast<float>(r.x);
     const auto y = static_cast<float>(r.y);
     const float right = x + static_cast<float>(r.w);
     const float bottom = y + static_cast<float>(r.h);
-    const std::array<float, 4> dx{x, x + 3.5f * line, right - 4.5f * line, right};
-    const std::array<float, 4> dy{y, y + 6.5f * line, bottom - 6.5f * line, bottom};
-    rf::gr::set_color(255, 255, 255, 255);
-    for (int row = 0; row < 3; ++row) {
-        for (int col = 0; col < 3; ++col) {
-            // The opening.
-            if (row == 1 && col == 1) {
-                continue;
+    // From the middle of the clear pixels outside, cut within the middle column and row.
+    draw_art(groove_bitmap(), std::array{0.5f, 4.0f, 5.0f, 9.5f}, std::array{0.5f, 7.0f, 8.0f, 14.5f},
+             std::array{x, x + 3.5f * line, right - 4.5f * line, right},
+             std::array{y, y + 6.5f * line, bottom - 6.5f * line, bottom});
+}
+
+// The opening inside a groove at `r`: under its inner line, where nothing shows through it. Stock's is a line wider at
+// the right and bottom.
+UiRect groove_hole(const UiRect& r, float line)
+{
+    const int near_rim = static_cast<int>(2.0f * line);
+    const int far_rim = static_cast<int>(3.0f * line);
+    return UiRect{r.x + near_rim, r.y + near_rim, r.w - near_rim - far_rim, r.h - near_rim - far_rim};
+}
+
+// The steel box left of the opening, which holds the lamp: a bright left edge, and the lines above and below, which run
+// on into the groove.
+int lamp_box_bitmap()
+{
+    static const int bm = [] {
+        constexpr rf::Color o{0, 0, 0, 0};
+        constexpr rf::Color a{98, 98, 90};
+        constexpr rf::Color l{213, 222, 230};
+        constexpr rf::Color f{172, 172, 164, 110};
+        constexpr rf::Color art[] = {
+            o, o, o,
+            o, {115, 106, 106}, a,
+            o, l, f,
+            o, l, o,
+            o, a, a,
+            o, f, f,
+            o, o, o,
+        };
+        return art_bitmap(art, 3, 2, 3);
+    }();
+    return bm;
+}
+
+int lamp_bitmap(bool lit)
+{
+    // 0xRRGGBB
+    static constexpr int cols = 8;
+    static constexpr uint32_t art[] = {
+        0x313131, 0x414141, 0x414141, 0x414141, 0x414141, 0x414141, 0x393941, 0x838373,
+        0x313131, 0x393939, 0x393139, 0x413131, 0x413131, 0x413139, 0x393131, 0xBDB494,
+        0x313131, 0x313139, 0x4A1818, 0x5A1010, 0x621010, 0x5A1010, 0x5A1818, 0xBDB494,
+        0x313131, 0x393939, 0x5A1010, 0x7B0808, 0x7B0808, 0x7B0808, 0x731008, 0xBDB494,
+        0x313131, 0x393939, 0x621010, 0x831010, 0x8B1010, 0x830808, 0x7B1008, 0xBDB494,
+        0x313131, 0x393139, 0x6A1010, 0x8B1818, 0x8B1818, 0x8B1010, 0x831810, 0xBDB494,
+        0x313131, 0x313131, 0x731818, 0x8B1818, 0x8B1818, 0x8B1818, 0x832018, 0xBDB494,
+        0x313131, 0x313131, 0x731818, 0x8B2020, 0x8B1820, 0x8B1818, 0x8B2018, 0xBDB494,
+        0x313131, 0x312931, 0x731818, 0x8B2929, 0x8B2929, 0x8B2020, 0x8B2020, 0xBDB494,
+        0x313131, 0x312929, 0x731818, 0x8B2929, 0x8B3131, 0x8B2929, 0x8B2018, 0xBDB494,
+        0x313131, 0x312929, 0x731818, 0x8B2929, 0x8B3131, 0x8B2929, 0x8B1818, 0xBDB494,
+        0x313131, 0x312929, 0x731818, 0x8B2020, 0x8B2929, 0x8B2929, 0x8B2018, 0xBDB494,
+        0x313131, 0x292929, 0x732020, 0x8B2020, 0x8B2020, 0x8B2020, 0x8B1818, 0xBDB494,
+        0x313131, 0x292929, 0x731818, 0x8B2020, 0x8B2020, 0x8B1818, 0x8B1810, 0xBDB494,
+        0x313131, 0x292929, 0x6A1818, 0x8B1818, 0x8B1818, 0x8B1818, 0x831818, 0xBDB494,
+        0x313131, 0x292929, 0x621010, 0x831818, 0x8B1818, 0x8B1818, 0x831010, 0xBDB494,
+        0x313131, 0x292929, 0x5A1010, 0x7B1010, 0x7B1010, 0x7B0808, 0x7B1010, 0xBDB494,
+        0x313131, 0x292929, 0x5A1010, 0x730808, 0x7B0808, 0x730000, 0x731010, 0xBDB494,
+        0x313131, 0x202020, 0x4A1010, 0x5A0808, 0x620808, 0x5A0808, 0x5A1810, 0xBDB494,
+        0x313131, 0x393941, 0x4A3939, 0x5A3939, 0x5A3939, 0x5A3939, 0x5A4141, 0x9C8B7B,
+    };
+    const auto create = [](bool bright) {
+        // A clear border, for the smoothing to fade out over.
+        constexpr int rows = static_cast<int>(std::size(art)) / cols;
+        std::vector<rf::Color> pixels((rows + 2) * (cols + 2), rf::Color{0, 0, 0, 0});
+        for (int i = 0; i < rows * cols; ++i) {
+            const uint32_t rgb = art[i];
+            rf::Color color{static_cast<rf::ubyte>(rgb >> 16), static_cast<rf::ubyte>(rgb >> 8),
+                            static_cast<rf::ubyte>(rgb)};
+            // The glass, not its frame.
+            if (bright && color.red > color.green + 0x28) {
+                color.red = static_cast<rf::ubyte>(std::min(255, color.red * 2));
+                color.green = static_cast<rf::ubyte>(std::min(255, color.green * 3 / 2));
+                color.blue = static_cast<rf::ubyte>(std::min(255, color.blue * 3 / 2));
             }
-            const float w = dx[col + 1] - dx[col];
-            const float h = dy[row + 1] - dy[row];
-            if (w > 0.0f && h > 0.0f) {
-                gr_bitmap_scaled_float(bm, dx[col], dy[row], w, h, sx[col] * groove_detail, sy[row] * groove_detail,
-                                       (sx[col + 1] - sx[col]) * groove_detail, (sy[row + 1] - sy[row]) * groove_detail,
-                                       false, false, skin_bitmap_mode);
-            }
+            pixels[(i / cols + 1) * (cols + 2) + i % cols + 1] = color;
         }
-    }
+        return art_bitmap(pixels, cols + 2);
+    };
+    static const int dark_bm = create(false);
+    static const int lit_bm = create(true);
+    return lit ? lit_bm : dark_bm;
+}
+
+// A see-through button is stock's scaled to its height, so everything about it keeps stock's proportions. In art
+// pixels: its height, and from its left end to its groove.
+constexpr float clear_button_h = 28.0f;
+constexpr float lamp_box_w = 19.0f;
+
+float clear_button_line(int h)
+{
+    return static_cast<float>(h) / clear_button_h;
+}
+
+// `r` is the whole button.
+void button_lamp(const UiRect& r, float line, bool lit)
+{
+    const auto x = static_cast<float>(r.x);
+    const auto y = static_cast<float>(r.y);
+    const float bottom = y + static_cast<float>(r.h);
+    // To the middle of the groove's outer line, drawn over it.
+    draw_art(lamp_box_bitmap(), std::array{0.5f, 3.0f, 4.0f}, std::array{0.5f, 4.0f, 5.0f, 8.5f},
+             std::array{x, x + 2.5f * line, x + (lamp_box_w + 1.0f) * line},
+             std::array{y, y + 3.5f * line, bottom - 3.5f * line, bottom});
+    draw_art(lamp_bitmap(lit), std::array{0.5f, 9.5f}, std::array{0.5f, 21.5f},
+             std::array{x + 2.0f * line, x + 11.0f * line}, std::array{y + 3.0f * line, bottom - 4.0f * line});
 }
 
 int glow_bar_bitmap()
@@ -1015,12 +1125,15 @@ void skin_popup(const UiContext& ctx, const UiRect& dialog, const UiRect& band, 
 // Widgets
 // ---------------------------------------------------------------------------
 
-UiRect skin_clear_button_hole(const UiContext& ctx, const UiRect& r)
+int skin_clear_button_lamp_w(int h)
 {
-    // Under the groove's inner line, where nothing shows through it: stock's is a line wider at the right and bottom.
-    const int near_rim = static_cast<int>(2.0f * groove_line(ctx));
-    const int far_rim = static_cast<int>(3.0f * groove_line(ctx));
-    return UiRect{r.x + near_rim, r.y + near_rim, r.w - near_rim - far_rim, r.h - near_rim - far_rim};
+    return static_cast<int>(std::lround(lamp_box_w * clear_button_line(h)));
+}
+
+UiRect skin_clear_button_hole(const UiRect& r)
+{
+    const int lamp_w = skin_clear_button_lamp_w(r.h);
+    return groove_hole(UiRect{r.x + lamp_w, r.y, r.w - lamp_w, r.h}, clear_button_line(r.h));
 }
 
 bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, SkinButton kind,
@@ -1038,7 +1151,8 @@ bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, Sk
         const UiRect d = ui_draw_rect(ctx, r);
         const bool glow = enabled && (lit || hovered || focus_shown(ctx, id));
         const bool clear = kind == SkinButton::Clear;
-        const UiRect face = clear ? skin_clear_button_hole(ctx, d) : d;
+        const int clear_lamp_w = clear ? skin_clear_button_lamp_w(d.h) : 0;
+        const UiRect face = clear ? skin_clear_button_hole(d) : d;
         if (glow) {
             red_glow(face);
         }
@@ -1046,14 +1160,16 @@ bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, Sk
             fill(face.x, face.y, face.w, face.h, clear ? skin::field_clear : skin::field);
         }
         if (clear) {
-            button_groove(d, groove_line(ctx));
+            const float line = clear_button_line(d.h);
+            button_lamp(d, line, glow);
+            button_groove(UiRect{d.x + clear_lamp_w, d.y, d.w - clear_lamp_w, d.h}, line);
         }
         else {
             frame(d.x, d.y, d.w, d.h, skin_px(ctx, 1.0f), skin::field_edge);
         }
         const int pad = skin_px(ctx, 12.0f);
-        int text_x = d.x + d.w / 2;
-        int text_w = d.w - 2 * pad;
+        int text_x = face.x + face.w / 2;
+        int text_w = d.w - clear_lamp_w - 2 * pad;
         if (kind == SkinButton::Danger) {
             const int lamp_w = skin_px(ctx, 30.0f);
             skin_led(ctx, d.x + skin_px(ctx, 18.0f), d.y + d.h / 2, 7.0f, std::min(24.0f, d.h * 0.6f / ctx.scale()),
@@ -1195,7 +1311,7 @@ int skin_labeled_cycler(UiContext& ctx, const UiRect& label, const UiRect& toggl
 UiRect skin_clear_cycler_hole(const UiContext& ctx, const UiRect& r)
 {
     const auto [left, right, plate] = cycler_parts(ctx, r);
-    return skin_clear_button_hole(ctx, plate);
+    return groove_hole(plate, groove_line(ctx));
 }
 
 int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bool enabled, UiId id, bool hot,
@@ -1220,7 +1336,7 @@ int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bo
         const bool active = focus_shown(ctx, id);
         draw_cycler_arrows(ctx, dl, dr, enabled, hl || active, hr || hm || active);
         if (clear) {
-            const UiRect face = skin_clear_button_hole(ctx, dp);
+            const UiRect face = groove_hole(dp, groove_line(ctx));
             fill(face.x, face.y, face.w, face.h, skin::field_clear);
             button_groove(dp, groove_line(ctx));
         }

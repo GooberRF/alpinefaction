@@ -119,7 +119,7 @@ enum class SkinButton
 {
     Secondary,
     Danger,
-    Clear, // see-through, over a cutout in the panel at skin_clear_button_hole
+    Clear, // see-through with a lamp beside it, over a cutout in the panel at skin_clear_button_hole
 };
 
 UiStyle settings_menu_style();
@@ -206,8 +206,10 @@ void skin_popup(const UiContext& ctx, const UiRect& dialog, const UiRect& band, 
 // `lit` shows it highlighted without the hover, as a popup's default button is.
 bool skin_button(UiContext& ctx, const UiRect& r, const char* text, int font, SkinButton kind,
                  bool enabled, UiId id, bool lit = false);
+// Width of the lamp's box at the left end of a SkinButton::Clear `h` high.
+int skin_clear_button_lamp_w(int h);
 // The opening of a SkinButton::Clear at `r`, inside the groove around it.
-UiRect skin_clear_button_hole(const UiContext& ctx, const UiRect& r);
+UiRect skin_clear_button_hole(const UiRect& r);
 // One stock menu button. `r` is the hit and layout rect, its face from `r.x`; clicks reach `hidden_w` further left,
 // under the left bar, where the plate carries on. `selected` lights it like the
 // highlight does; `arrow` marks a button that opens a panel. The label is centered on the face, left
