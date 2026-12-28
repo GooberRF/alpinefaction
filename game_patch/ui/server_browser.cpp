@@ -1016,7 +1016,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             const UiRect r{x, chips_y, w, h};
             const UiId chip_id = ui_id("server_chip", i);
             note_tip(r, chip_id, chip.tip);
-            if (skin_lamp_toggle(ctx, r, chip.label, g_filter.*chip.flag, chip_font, chip_id) && live) {
+            if (skin_lamp_toggle(ctx, r, chip.label, g_filter.*chip.flag, chip_font, chip_id, false) && live) {
                 g_filter.*chip.flag = !(g_filter.*chip.flag);
                 top_ = 0;
                 rebuild_view_ = true;
@@ -1347,7 +1347,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             if (const SettingRow* row = settings_find(toggle.setting_id)) {
                 note_tip(r, toggle_id, row->tooltip);
             }
-            if (skin_lamp_toggle(ctx, r, toggle.label, on, chip_font, toggle_id) && live) {
+            if (skin_lamp_toggle(ctx, r, toggle.label, on, chip_font, toggle_id, false) && live) {
                 on = !on;
             }
             x = r.x + r.w;

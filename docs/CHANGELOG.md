@@ -102,7 +102,7 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Use the stock server browser's text and selection colors in the server list
 - Highlight only TC mod servers in the server browser list, not every modded server
 - Highlight menu text fields on hover
-- Make menu filter toggles look clickable
+- Make the vote menu's lamp toggles look clickable
 - Make menu lists scroll three rows per mouse wheel notch
 - Keep the `Host Game` map preview card a constant size while it loads
 - Redraw the `Host Game` edit icon as a pencil

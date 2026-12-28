@@ -222,8 +222,10 @@ int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bo
 bool skin_switch(UiContext& ctx, const UiRect& r, bool on, int font, bool enabled, UiId id, bool hot);
 bool skin_dropdown(UiContext& ctx, const UiRect& r, const std::vector<std::string>& items, int& sel,
                    int font, bool enabled, UiId id, bool hot);
-// A compact On / Off: a lamp, lit while `on`, and its label in a black box. True when clicked or Enter pressed on it.
-bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id);
+// A compact On / Off: a lamp, lit while `on`, and its label, in a black box or, not `boxed`, straight on the steel.
+// True when clicked or Enter pressed on it.
+bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id,
+                      bool boxed = true);
 int skin_lamp_toggle_width(const UiContext& ctx, const char* label, int font);
 struct SkinCyclerRects
 {

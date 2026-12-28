@@ -1150,7 +1150,7 @@ bool skin_labeled_switch(UiContext& ctx, const UiRect& label, const UiRect& togg
     return flip || (!ctx.draw && ctx.click && label_hovered);
 }
 
-bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id)
+bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool on, int font, UiId id, bool boxed)
 {
     const bool hovered = ui_hover(ctx, r, id);
     if (hovered) {
@@ -1160,13 +1160,16 @@ bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool o
     if (ctx.draw) {
         const UiRect d = ui_draw_rect(ctx, r);
         const bool focused = focus_shown(ctx, id);
-        // A box like the select boxes', so it reads as a control rather than a heading's lamp.
-        skin_slot(ctx, d.x, d.y, d.w, d.h);
+        const bool hot = hovered || focused;
+        if (boxed) {
+            // Like the select boxes', so it reads as a control rather than a heading's lamp.
+            skin_slot(ctx, d.x, d.y, d.w, d.h);
+        }
         skin_led(ctx, d.x + skin_px(ctx, 12.0f), d.y + d.h / 2, 7.0f, 16.0f, on);
         const int text_x = d.x + skin_px(ctx, 24.0f);
         skin_draw_text(text_x, d.y + (d.h - font_h(font)) / 2,
                        ui_fit_end(label, d.x + d.w - skin_px(ctx, 12.0f) - text_x, font), font,
-                       value_color(true, hovered || focused));
+                       boxed ? value_color(true, hot) : hot || on ? skin::ink_title : skin::ink_status);
         if (focused) {
             skin_focus_ring(ctx, d.x, d.y, d.w, d.h);
         }
