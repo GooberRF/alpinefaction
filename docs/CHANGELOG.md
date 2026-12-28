@@ -104,6 +104,7 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Enlarge the server browser's sort arrow
 - Use the stock server browser's text and selection colors in the server list
 - Show servers with human players in mint green in the server browser list
+- Mark the server you are on with a `JOINED` tag in the server browser list
 - Turn the server browser's column headings and toggles white on hover, as in the stock server browser
 - Show favorites in the server browser as stock's checkboxes, in a `FAV` column
 - Make the server browser's list, buttons and filter selectors see-through, as in the stock server browser

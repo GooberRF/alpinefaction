@@ -139,6 +139,23 @@ std::string game_type_name(int game_type)
     return std::string{multi_game_type_name_short(static_cast<rf::NetGameType>(game_type))};
 }
 
+int tag_width(const UiContext& ctx, const std::string& text)
+{
+    return rf::gr::get_string_size(text, menu_font(true, 14.0f, ctx.scale())).first + 2 * ctx.scaled(6.0f);
+}
+
+// Small bold text on a colored block, centered in a line of `line_h` at `y`.
+void draw_tag(const UiContext& ctx, int x, int y, int line_h, const std::string& text, const rf::Color& color,
+              const rf::Color& ink = skin::ink_title)
+{
+    const int font = menu_font(true, 14.0f, ctx.scale());
+    const int h = rf::gr::get_font_height(font);
+    const int top = y + (line_h - h) / 2;
+    rf::gr::set_color(color);
+    rf::gr::rect(x, top, tag_width(ctx, text), h);
+    skin_draw_text(x + ctx.scaled(6.0f), top, text, font, ink);
+}
+
 // A server that has not answered yet goes by its address, with nothing else to show.
 std::string name_label(const ServerBrowserEntry& e)
 {
@@ -524,13 +541,7 @@ void draw_card(const UiContext& ctx, const Card& card, const UiRect& row, int an
         }
         if (sec.bots > 0) {
             const std::string text = std::format("{} {}", sec.bots, sec.bots == 1 ? "BOT" : "BOTS");
-            const int bots_font = menu_font(true, 14.0f, ctx.scale());
-            const int text_pad = s(6.0f);
-            const int block_h = rf::gr::get_font_height(bots_font);
-            const int block_y = cy + (line_h - block_h) / 2;
-            rf::gr::set_color(sec.team < 0 ? skin::good : team_color(sec.team));
-            rf::gr::rect(cx + indent, block_y, rf::gr::get_string_size(text, bots_font).first + 2 * text_pad, block_h);
-            skin_draw_text(cx + indent + text_pad, block_y, text, bots_font, skin::ink_title);
+            draw_tag(ctx, cx + indent, cy, line_h, text, sec.team < 0 ? skin::good : team_color(sec.team));
             cy += line_h;
         }
     }
@@ -1447,7 +1458,18 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         if (e.passworded) {
             skin_icon("af_padlock_icon", col_x[col_icons] + padlock_dx, r.y + (row_h - icon) / 2, icon, ink);
         }
-        cell(col_name, name_label(e));
+        if (server_browser_is_current_server(e.addr)) {
+            const std::string tag = "JOINED";
+            const int gap = s(8.0f);
+            const std::string name = ui_fit_end(name_label(e), col_w(col_name) - tag_width(ctx, tag) - gap, row_font);
+            skin_draw_text(col_x[col_name], ty, name, row_font, ink);
+            const int tag_x = col_x[col_name] + rf::gr::get_string_size(name, row_font).first + gap;
+            // The row's own colors swapped, so that it shows on the highlight too.
+            draw_tag(ctx, tag_x, r.y, row_h, tag, ink, sel ? color : row_selected_ink);
+        }
+        else {
+            cell(col_name, name_label(e));
+        }
         cell(col_type, type_label(e));
         cell(col_map, e.level);
         cell(col_players, players_label(e));
