@@ -101,6 +101,7 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Add a `C` key to the server browser to cancel getting or refreshing servers
 - Enlarge the server browser's sort arrow
 - Use the stock server browser's text and selection colors in the server list
+- Show favorites in the server browser as stock's checkboxes, in a `FAV` column
 - Make the server browser's buttons and filter selectors see-through, as in the stock server browser
 - Highlight only TC mod servers in the server browser list, not every modded server
 - Highlight menu text fields on hover

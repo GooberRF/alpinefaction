@@ -88,7 +88,7 @@ enum Column
     col_ping,
     col_count,
 };
-constexpr std::array<const char*, col_count> column_labels{"", "SERVER", "TYPE", "MAP", "PLAYERS", "PING"};
+constexpr std::array<const char*, col_count> column_labels{"FAV", "SERVER", "TYPE", "MAP", "PLAYERS", "PING"};
 constexpr std::array<std::optional<ServerSortColumn>, col_count> column_sorts{
     std::nullopt,
     ServerSortColumn::name,
@@ -97,6 +97,10 @@ constexpr std::array<std::optional<ServerSortColumn>, col_count> column_sorts{
     ServerSortColumn::players,
     ServerSortColumn::ping,
 };
+
+// Stock's favorite checkboxes, characters of the menu fonts (0x0044BE20).
+constexpr const char* favorite_off_text = "\xAA";
+constexpr const char* favorite_on_text = "\xAB";
 
 struct AfFlagBadge
 {
@@ -1249,6 +1253,10 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     const int rows_w = has_bar ? bar.gutter.x - view.x - s(4.0f) : view.w;
     const int pad = s(10.0f);
     const int icon = s(16.0f);
+    // The padlock's offset in the icons column, past the favorite checkbox and its heading.
+    const int padlock_dx = s(6.0f)
+        + std::max(rf::gr::get_string_size(favorite_off_text, row_font).first,
+                   rf::gr::get_string_size(column_labels[col_icons], head_font).first);
 
     // Fixed columns, whatever the servers hold or whether the list scrolls: the name and the map share what the others
     // leave.
@@ -1264,7 +1272,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         const int ping_w = std::max(heading(col_ping), rf::gr::get_string_size(">999", row_font).first);
         const int span = bar.gutter.x - view.x - s(4.0f) - 2 * pad;
         const int type_w = std::max(heading(col_type), span / 7);
-        const int icons_w = 2 * icon + s(8.0f);
+        const int icons_w = padlock_dx + icon;
         const int fixed = icons_w + type_w + players_w + ping_w + (col_count - 1) * gap;
         const int shared = std::max(s(260.0f), span - fixed);
         const int name_w = shared * 58 / 100;
@@ -1326,8 +1334,6 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         if (entry == selected) {
             selected_rect = r;
         }
-        const UiRect lamp{col_x[col_icons], r.y + (row_h - icon) / 2, icon, icon};
-        const UiRect padlock{lamp.x + icon + s(4.0f), lamp.y, icon, icon};
         // The whole icons column toggles the favorite, padlock included.
         if (ui_hover(ctx, UiRect{col_x[col_icons], r.y, col_x[col_name] - col_x[col_icons], row_h})) {
             tip = e.passworded ? "Password required. Click to toggle favorite." : "Click to toggle favorite.";
@@ -1369,10 +1375,9 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         const auto cell = [&](int c, const std::string& text) {
             skin_draw_text(col_x[c], ty, ui_fit_end(text, col_w(c), row_font), row_font, ink);
         };
-        const int ix = col_x[col_icons];
-        skin_led(ctx, ix + icon / 2, r.y + row_h / 2, 7.0f, 16.0f, e.favorite);
+        skin_draw_text(col_x[col_icons], ty, e.favorite ? favorite_on_text : favorite_off_text, row_font, ink);
         if (e.passworded) {
-            skin_icon("af_padlock_icon", padlock.x, padlock.y, icon, ink);
+            skin_icon("af_padlock_icon", col_x[col_icons] + padlock_dx, r.y + (row_h - icon) / 2, icon, ink);
         }
         cell(col_name, name_label(e));
         cell(col_type, type_label(e));
