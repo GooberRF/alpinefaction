@@ -31,6 +31,20 @@ Version 1.6.0 (TBD): Not yet released
 - Play animated textures continuously in the level editor's 3D view, including ATX ones (`Animate Textures` on the `View` menu, on by default, Direct3D 11 renderer only)
 - Generate mipmaps for `png` and `jpg` textures so they no longer shimmer in the distance (Direct3D 11 renderer only)
 
+[@is-this-c](https://github.com/is-this-c)
+- Select the top server in the server browser until another is picked, so `Enter` or `Join` works right away
+- Add a `Refresh Selected` button (`S` key) to the server browser to re-ping only the selected server
+- Rename the server browser's `Refresh` button to `Refresh All`
+- Add a `C` key to the server browser to cancel getting or refreshing servers
+- Clear the server browser's list when `Get Servers` is used, as in the stock server browser
+- Use the stock server browser's text and selection colors in the server list
+- Show servers with human players in mint green in the server browser list
+- Mark the server you are on with a `JOINED` tag in the server browser list
+- Turn the server browser's column headings and toggles white on hover, as in the stock server browser
+- Show favorites in the server browser as stock's checkboxes, in a `FAV` column
+- Make the server browser's list, buttons and filter selectors see-through, as in the stock server browser
+- Draw the menu scrollbars' arrows dark on steel, as in stock menus, and light them on hover
+
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
 - Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
@@ -97,22 +111,12 @@ Version 1.5.1 (Trillium): Released Dec-01-2026
 - Show descriptions of every server browser control on hover, shrinking long ones rather than cutting them
 - Remove the selected server's client count from the server browser status line
 - Show `Unfavorite` on the server browser's Favorite button for favorite servers
-- Select the top server in the server browser until another is picked, so `Enter` or `Join` works right away
-- Add a `Refresh Selected` button (`S` key) to the server browser to re-ping only the selected server
-- Add a `C` key to the server browser to cancel getting or refreshing servers
-- Clear the server browser's list when `Get Servers` is used, as in the stock server browser
+- Rename the server browser's `Refresh all` button to `Refresh`
 - Enlarge the server browser's sort arrow
-- Use the stock server browser's text and selection colors in the server list
-- Show servers with human players in mint green in the server browser list
-- Mark the server you are on with a `JOINED` tag in the server browser list
-- Turn the server browser's column headings and toggles white on hover, as in the stock server browser
-- Show favorites in the server browser as stock's checkboxes, in a `FAV` column
-- Make the server browser's list, buttons and filter selectors see-through, as in the stock server browser
 - Highlight only TC mod servers in the server browser list, not every modded server
 - Highlight menu text fields on hover
-- Make the vote menu's lamp toggles look clickable
+- Make menu filter toggles look clickable
 - Make menu lists scroll three rows per mouse wheel notch
-- Draw the menu scrollbars' arrows dark on steel, as in stock menus, and light them on hover
 - Keep the `Host Game` map preview card a constant size while it loads
 - Redraw the `Host Game` edit icon as a pencil
 - Use sentence case for the `Host Game` option labels
