@@ -1312,7 +1312,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         const int tw = rf::gr::get_string_size(t.text, t.font).first;
         const int tx = c == col_ping ? h.x + col_w(c) - tw - arrow_room : h.x;
         skin_draw_text(tx, y + (heading_h - rf::gr::get_font_height(t.font)) / 2, t.text, t.font,
-                       sorted || hovered ? skin::ink_title : skin::ink_status);
+                       hovered ? skin::txt_hi : sorted ? skin::ink_title : skin::ink_status);
         if (sorted) {
             skin_arrow(g_reverse ? SkinArrow::Up : SkinArrow::Down, tx + tw + s(2.0f), y + (heading_h - arrow) / 2,
                        arrow, skin::ink_title);

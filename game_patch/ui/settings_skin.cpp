@@ -1476,7 +1476,7 @@ bool skin_lamp_toggle(UiContext& ctx, const UiRect& r, const char* label, bool o
         const int text_x = d.x + skin_px(ctx, 24.0f);
         skin_draw_text(text_x, d.y + (d.h - font_h(font)) / 2,
                        ui_fit_end(label, d.x + d.w - skin_px(ctx, 12.0f) - text_x, font), font,
-                       boxed ? value_color(true, hot) : hot || on ? skin::ink_title : skin::ink_status);
+                       boxed || hot ? value_color(true, hot) : on ? skin::ink_title : skin::ink_status);
         if (focused) {
             skin_focus_ring(ctx, d.x, d.y, d.w, d.h);
         }
