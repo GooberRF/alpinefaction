@@ -1460,12 +1460,10 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         }
         if (server_browser_is_current_server(e.addr)) {
             const std::string tag = "JOINED";
-            const int gap = s(8.0f);
-            const std::string name = ui_fit_end(name_label(e), col_w(col_name) - tag_width(ctx, tag) - gap, row_font);
-            skin_draw_text(col_x[col_name], ty, name, row_font, ink);
-            const int tag_x = col_x[col_name] + rf::gr::get_string_size(name, row_font).first + gap;
+            const int name_w = col_w(col_name) - tag_width(ctx, tag);
+            skin_draw_text(col_x[col_name], ty, ui_fit_end(name_label(e), name_w - s(8.0f), row_font), row_font, ink);
             // The row's own colors swapped, so that it shows on the highlight too.
-            draw_tag(ctx, tag_x, r.y, row_h, tag, ink, sel ? color : row_selected_ink);
+            draw_tag(ctx, col_x[col_name] + name_w, r.y, row_h, tag, ink, sel ? color : row_selected_ink);
         }
         else {
             cell(col_name, name_label(e));
