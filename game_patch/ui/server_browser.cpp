@@ -51,7 +51,7 @@ constexpr std::array<const char*, 3> tab_tips{
     "Servers you marked as favorites.",
     "Servers on your local network.",
 };
-constexpr std::array<const char*, 3> mod_labels{"Any mod", "Unmodded", "Modded"};
+constexpr std::array<const char*, 3> mod_labels{"Any Mod", "Unmodded", "Modded"};
 
 struct Chip
 {
@@ -60,10 +60,10 @@ struct Chip
     const char* tip;
 };
 constexpr std::array<Chip, 4> chips{{
-    {"Hide empty", &ServerFilter::hide_empty, "Hide servers with no human players."},
-    {"Hide full", &ServerFilter::hide_full, "Hide servers with no free slots."},
-    {"Hide locked", &ServerFilter::hide_passworded, "Hide servers that need a password."},
-    {"Alpine only", &ServerFilter::alpine_only, "Show only Alpine Faction servers."},
+    {"Hide Empty", &ServerFilter::hide_empty, "Hide servers with no human players."},
+    {"Hide Full", &ServerFilter::hide_full, "Hide servers with no free slots."},
+    {"Hide Locked", &ServerFilter::hide_passworded, "Hide servers that need a password."},
+    {"Alpine Faction Only", &ServerFilter::alpine_only, "Show only Alpine Faction servers."},
 }};
 
 // Options settings, also offered on the status line.
@@ -74,8 +74,8 @@ struct StatusToggle
     const char* setting_id; // its tooltip is the hover tip
 };
 constexpr std::array<StatusToggle, 2> status_toggles{{
-    {"Server details", &AlpineGameSettings::server_browser_details, "server_browser_details"},
-    {"Auto refresh", &AlpineGameSettings::server_browser_auto_refresh, "server_browser_auto_refresh"},
+    {"Show Server Details", &AlpineGameSettings::server_browser_details, "server_browser_details"},
+    {"Auto Refresh", &AlpineGameSettings::server_browser_auto_refresh, "server_browser_auto_refresh"},
 }};
 
 enum Column
@@ -924,7 +924,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     const bool live = open_;
 
     // The type and mod cyclers at the right of the filter line, the search box spanning them above.
-    int widest_type = rf::gr::get_string_size("All types", chip_font).first;
+    int widest_type = rf::gr::get_string_size("Any Type", chip_font).first;
     for (int type = 0; type < rf::NG_TYPE_UNK; ++type) {
         widest_type = std::max(widest_type, rf::gr::get_string_size(game_type_name(type), chip_font).first);
     }
