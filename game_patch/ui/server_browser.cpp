@@ -977,6 +977,57 @@ ButtonLayout button_layout(const UiContext& ctx, const MenuPanel& panel)
     return lay;
 }
 
+struct CyclerLayout
+{
+    UiRect mod;
+    UiRect type;
+    int font = -1;
+};
+
+constexpr float chip_font_px = 18.0f;
+constexpr float chip_gap = 8.0f;
+// Between the last chip and the cyclers.
+constexpr float chips_margin = 16.0f;
+
+// At the right of the filter line, wide enough for any value and as tall as the action buttons. They take a larger font
+// and more room only as far as the chips stay on one line.
+CyclerLayout cycler_layout(const UiContext& ctx, const MenuPanel& panel)
+{
+    const int chip_font = menu_font(false, chip_font_px, ctx.scale());
+    int chips_w = ctx.scaled(chips_margin);
+    for (const Chip& chip : chips) {
+        chips_w += skin_lamp_toggle_width(ctx, chip.label, chip_font) + ctx.scaled(chip_gap);
+    }
+    const int gap = ctx.scaled(12.0f);
+    const int room = panel.content_r - panel.content_x - chips_w - gap;
+    int font = -1;
+    int type_w = 0;
+    int mod_w = 0;
+    for (const float px : {20.0f, 19.0f, chip_font_px}) {
+        font = menu_font(false, px, ctx.scale());
+        int widest_type = rf::gr::get_string_size("Any Type", font).first;
+        for (int type = 0; type < rf::NG_TYPE_UNK; ++type) {
+            widest_type = std::max(widest_type, rf::gr::get_string_size(game_type_name(type), font).first);
+        }
+        int widest_mod = 0;
+        for (const char* label : mod_labels) {
+            widest_mod = std::max(widest_mod, rf::gr::get_string_size(label, font).first);
+        }
+        type_w = skin_cycler_width(ctx, widest_type);
+        mod_w = skin_cycler_width(ctx, widest_mod);
+        if (type_w + mod_w <= room) {
+            break;
+        }
+    }
+    const int pad = std::clamp((room - type_w - mod_w) / 2, 0, ctx.scaled(24.0f));
+    type_w += pad;
+    mod_w += pad;
+    const int type_x = panel.content_r - type_w;
+    const int y = panel.body.y;
+    const int h = ctx.scaled(skin::widget_h + 6.0f);
+    return {{type_x - gap - mod_w, y, mod_w, h}, {type_x, y, type_w, h}, font};
+}
+
 } // namespace
 
 std::vector<UiRect> ServerBrowserPanel::cutouts(const UiContext& ctx, const MenuPanel& panel) const
@@ -985,6 +1036,9 @@ std::vector<UiRect> ServerBrowserPanel::cutouts(const UiContext& ctx, const Menu
     for (const UiRect& r : button_layout(ctx, panel).rects) {
         holes.push_back(skin_clear_button_hole(ctx, r));
     }
+    const CyclerLayout cyclers = cycler_layout(ctx, panel);
+    holes.push_back(skin_clear_cycler_hole(ctx, cyclers.mod));
+    holes.push_back(skin_clear_cycler_hole(ctx, cyclers.type));
     return holes;
 }
 
@@ -994,7 +1048,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     const auto s = [&](float v) { return ctx.scaled(v); };
     const int body_font = fonts.body;
     const int tab_font = menu_font(true, 20.0f, scale);
-    const int chip_font = menu_font(false, 18.0f, scale);
+    const int chip_font = menu_font(false, chip_font_px, scale);
     const int row_font = menu_font(true, 20.0f, scale);
     const int head_font = menu_font(true, 16.0f, scale);
     const int content_x = panel.content_x;
@@ -1003,18 +1057,8 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     // The panel on its way out is only painted.
     const bool live = open_;
 
-    // The type and mod cyclers at the right of the filter line, the search box spanning them above.
-    int widest_type = rf::gr::get_string_size("Any Type", chip_font).first;
-    for (int type = 0; type < rf::NG_TYPE_UNK; ++type) {
-        widest_type = std::max(widest_type, rf::gr::get_string_size(game_type_name(type), chip_font).first);
-    }
-    int widest_mod = 0;
-    for (const char* label : mod_labels) {
-        widest_mod = std::max(widest_mod, rf::gr::get_string_size(label, chip_font).first);
-    }
-    const int type_w = skin_cycler_width(ctx, widest_type);
-    const int mod_w = skin_cycler_width(ctx, widest_mod);
-    const int cyclers_x = content_x + content_w - type_w - s(12.0f) - mod_w;
+    // The search box spans the cyclers above them.
+    const auto [mod_r, type_r, cycler_font] = cycler_layout(ctx, panel);
 
     // The hovered or focused control's description, for the status line.
     const char* tip = nullptr;
@@ -1060,7 +1104,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             }
             x = r.x + r.w;
         }
-        const int search_x = std::max(cyclers_x, x + s(20.0f));
+        const int search_x = std::max(mod_r.x, x + s(20.0f));
         const int field_h = s(skin::widget_h);
         const UiRect search{search_x, line.y + (line.h - field_h) / 2,
                             std::max(0, content_x + content_w - search_x), field_h};
@@ -1076,15 +1120,14 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
     int y = panel.body.y;
     {
         const int h = s(skin::widget_h);
-        const UiRect type_r{content_x + content_w - type_w, y, type_w, h};
-        const UiRect mod_r{cyclers_x, y, mod_w, h};
         // A chip that would run under the cyclers starts a line of its own.
         int x = content_x;
-        int chips_y = y;
+        const int first_chips_y = y + (mod_r.h - h) / 2;
+        int chips_y = first_chips_y;
         for (int i = 0; i < static_cast<int>(chips.size()); ++i) {
             const Chip& chip = chips[i];
             const int w = skin_lamp_toggle_width(ctx, chip.label, chip_font);
-            const int right = chips_y == y ? mod_r.x - s(16.0f) : content_x + content_w;
+            const int right = chips_y == first_chips_y ? mod_r.x - s(chips_margin) : content_x + content_w;
             if (x > content_x && x + w > right) {
                 x = content_x;
                 chips_y += h + s(10.0f);
@@ -1097,12 +1140,13 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
                 top_ = 0;
                 rebuild_view_ = true;
             }
-            x = r.x + r.w + s(16.0f);
+            x = r.x + r.w + s(chip_gap);
         }
         const std::string type_value =
             g_filter.game_type < 0 ? std::string{"Any Type"} : game_type_name(g_filter.game_type);
         note_tip(type_r, ui_id("server_type"), "Show only servers running this game type.");
-        if (const int step = skin_cycler(ctx, type_r, type_value.c_str(), chip_font, true, ui_id("server_type"), false);
+        if (const int step =
+                skin_cycler(ctx, type_r, type_value.c_str(), cycler_font, true, ui_id("server_type"), false, true);
             step != 0 && live) {
             const int count = rf::NG_TYPE_UNK + 1;
             g_filter.game_type = wrap_step(g_filter.game_type + 1, step, count) - 1;
@@ -1113,7 +1157,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
         const int mod_index = static_cast<int>(g_filter.mod);
         note_tip(mod_r, ui_id("server_mod"), "All servers, or only modded or unmodded ones.");
         if (const int step =
-                skin_cycler(ctx, mod_r, mod_labels[mod_index], chip_font, true, ui_id("server_mod"), false);
+                skin_cycler(ctx, mod_r, mod_labels[mod_index], cycler_font, true, ui_id("server_mod"), false, true);
             step != 0 && live) {
             const int count = static_cast<int>(mod_labels.size());
             g_filter.mod = static_cast<ServerModFilter>(wrap_step(mod_index, step, count));
@@ -1121,7 +1165,7 @@ void ServerBrowserPanel::build(UiContext& ctx, const MenuPanel& panel, const Men
             rebuild_view_ = true;
             ui_play_click();
         }
-        y = chips_y + h + s(10.0f);
+        y = std::max(chips_y + h, mod_r.y + mod_r.h) + s(10.0f);
     }
 
     const int footer_y = panel.inset.y + panel.inset.h - s(menu_panel_footer_inset);

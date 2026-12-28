@@ -100,29 +100,6 @@ void bevel(int x, int y, int w, int h, int t, rf::Color hi, rf::Color lo)
     fill(x + w - 2 * t, y + t, t, h - 2 * t, lo);
 }
 
-// One line of the groove around a see-through button: a pixel of stock's 640x480 panel art, a little finer.
-int groove_line(const UiContext& ctx)
-{
-    return std::max(1, skin_px(ctx, 2.0f));
-}
-
-// The two-line groove around the button openings of stock's server_list_panel.vbm, in its colors. `r` is its outside.
-void button_groove(const UiRect& r, int t)
-{
-    const int right = r.x + r.w;
-    const int bottom = r.y + r.h;
-    const int side_h = r.h - 4 * t;
-    fill(r.x, r.y, r.w, t, {90, 90, 90, 255});
-    fill(r.x + t, r.y + t, r.w - t, t, {131, 131, 123, 255});
-    fill(r.x, r.y + t, t, side_h + t, {106, 106, 106, 255});
-    // Stock's follows the steel's own brightness here.
-    fill(r.x + t, r.y + 2 * t, t, side_h, {255, 255, 255, 60});
-    fill(right - 2 * t, r.y + 2 * t, t, side_h, {139, 131, 123, 255});
-    fill(right - t, r.y + 2 * t, t, side_h, {172, 164, 156, 255});
-    fill(r.x, bottom - 2 * t, r.w, t, {106, 106, 106, 255});
-    fill(r.x, bottom - t, r.w, t, {222, 222, 197, 255});
-}
-
 void lamp_dot(const UiContext& ctx, int cx, int cy, float size, rf::Color color, bool lit)
 {
     const float s = std::max(2.0f, size * ctx.scale());
@@ -238,6 +215,45 @@ rf::Color mix(rf::Color a, rf::Color b, float t)
         return static_cast<rf::ubyte>(std::lround(static_cast<float>(x) + (static_cast<float>(y) - x) * t));
     };
     return rf::Color{lerp(a.red, b.red), lerp(a.green, b.green), lerp(a.blue, b.blue), 255};
+}
+
+// A pixel of stock's 640x480 panel art.
+float groove_line(const UiContext& ctx)
+{
+    return std::max(1.0f, 2.25f * ctx.scale());
+}
+
+// The two-line groove around the button openings of stock's server_list_panel.vbm, in its colors and as soft as the
+// art stretched to the screen: each line runs into the next, the outer into the steel and the inner into the opening.
+// `r` is its outside, `line` a line's width; the opening's edge is under the middle of the inner line.
+void button_groove(const UiRect& r, float line)
+{
+    struct Side
+    {
+        rf::Color outer;
+        rf::Color inner;
+    };
+    constexpr Side top{{90, 90, 90, 255}, {131, 131, 123, 255}};
+    constexpr Side left{{106, 106, 106, 255}, {188, 188, 192, 255}};
+    constexpr Side right{{172, 164, 156, 255}, {139, 131, 123, 255}};
+    constexpr Side bottom{{222, 222, 197, 255}, {106, 106, 106, 255}};
+    const int count = static_cast<int>(std::ceil(3.0f * line));
+    for (int i = 0; i < count; ++i) {
+        // The outer line's middle is at 1, the inner's at 2.
+        const float d = (static_cast<float>(i) + 0.5f) / line;
+        const float alpha = std::clamp(std::min(d, 3.0f - d), 0.0f, 1.0f);
+        const auto color = [&](const Side& side) {
+            rf::Color blended = mix(side.outer, side.inner, std::clamp(d - 1.0f, 0.0f, 1.0f));
+            blended.alpha = static_cast<rf::ubyte>(std::lround(alpha * 255.0f));
+            return blended;
+        };
+        const int w = r.w - 2 * i;
+        const int h = r.h - 2 * i;
+        fill(r.x + i, r.y + i, w, 1, color(top));
+        fill(r.x + i, r.y + r.h - 1 - i, w, 1, color(bottom));
+        fill(r.x + i, r.y + i + 1, 1, h - 2, color(left));
+        fill(r.x + r.w - 1 - i, r.y + i + 1, 1, h - 2, color(right));
+    }
 }
 
 int glow_bar_bitmap()
@@ -926,7 +942,7 @@ void skin_popup(const UiContext& ctx, const UiRect& dialog, const UiRect& band, 
 
 UiRect skin_clear_button_hole(const UiContext& ctx, const UiRect& r)
 {
-    const int rim = 2 * groove_line(ctx);
+    const int rim = static_cast<int>(std::lround(2.0f * groove_line(ctx)));
     return UiRect{r.x + rim, r.y + rim, r.w - 2 * rim, r.h - 2 * rim};
 }
 
@@ -1099,7 +1115,14 @@ int skin_labeled_cycler(UiContext& ctx, const UiRect& label, const UiRect& toggl
     return step;
 }
 
-int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bool enabled, UiId id, bool hot)
+UiRect skin_clear_cycler_hole(const UiContext& ctx, const UiRect& r)
+{
+    const auto [left, right, plate] = cycler_parts(ctx, r);
+    return skin_clear_button_hole(ctx, plate);
+}
+
+int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bool enabled, UiId id, bool hot,
+                bool clear)
 {
     const auto [left, right, plate] = cycler_parts(ctx, r);
 
@@ -1119,7 +1142,14 @@ int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bo
         const UiRect dp = ui_draw_rect(ctx, plate);
         const bool active = focus_shown(ctx, id);
         draw_cycler_arrows(ctx, dl, dr, enabled, hl || active, hr || hm || active);
-        skin_slot(ctx, dp.x, dp.y, dp.w, dp.h);
+        if (clear) {
+            const UiRect face = skin_clear_button_hole(ctx, dp);
+            fill(face.x, face.y, face.w, face.h, skin::field_clear);
+            button_groove(dp, groove_line(ctx));
+        }
+        else {
+            skin_slot(ctx, dp.x, dp.y, dp.w, dp.h);
+        }
         rf::gr::set_color(value_color(enabled, hot || hl || hr || hm || active));
         const SkinText fitted =
             skin_fit_text(ctx, value ? value : "", font, dp.w - skin_px(ctx, 20.0f));

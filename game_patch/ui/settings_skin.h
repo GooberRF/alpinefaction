@@ -222,8 +222,10 @@ bool skin_icon_button(UiContext& ctx, const UiRect& r, const char* icon, rf::Col
                       rf::Color tint_hover, UiId id);
 
 // ◀ value ▶. Returns the step taken: -1, 0 or +1; a click on the value and Enter step forward.
+// With `clear` the value is see-through, over a cutout in the panel at skin_clear_cycler_hole.
 int skin_cycler(UiContext& ctx, const UiRect& r, const char* value, int font, bool enabled, UiId id,
-                bool hot);
+                bool hot, bool clear = false);
+UiRect skin_clear_cycler_hole(const UiContext& ctx, const UiRect& r);
 // On / Off: a steel plate slid over the half of the well it does not show. A click or Enter flips it; Left / Right set
 // it off / on. True when `on` should flip.
 bool skin_switch(UiContext& ctx, const UiRect& r, bool on, int font, bool enabled, UiId id, bool hot);
