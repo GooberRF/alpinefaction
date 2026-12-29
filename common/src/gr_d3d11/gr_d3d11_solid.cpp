@@ -1058,8 +1058,13 @@ namespace gr::d3d11
     void RoomRenderCache::add_detail_rooms(ID3D11Device* device)
     {
         holds_detail_rooms_ = true;
+        const bool boolean_pending = state_ == 1;
         cache_.reset();
         update(device);
+        // The boolean in progress can still change the faces, so the rebuild at its end stays pending
+        if (boolean_pending) {
+            state_ = 1;
+        }
     }
 
     // The surface of a room whose liquid is moving, cut out of the room's own faces each frame. The engine's face is
@@ -1587,11 +1592,10 @@ namespace gr::d3d11
         render_context_.set_zbias(0);
     }
 
-    void SolidRenderer::render_room_faces(rf::GSolid* solid, rf::GRoom* room, FaceRenderType render_type,
-                                          bool with_detail_rooms)
+    void SolidRenderer::render_room_faces(rf::GSolid* solid, rf::GRoom* room, FaceRenderType render_type)
     {
         render_context_.set_draw_room_uid(room->is_detail ? -1 : room->uid);
-        auto cache = get_or_create_normal_room_cache(solid, room, with_detail_rooms);
+        auto cache = get_or_create_normal_room_cache(solid, room);
         cache->render(render_type, device_, render_context_);
     }
 
@@ -1655,17 +1659,17 @@ namespace gr::d3d11
         render_context_.set_pixel_shader(gas ? pixel_shader_ : pixel_shader_no_gas_);
     }
 
-    // True the first time this pass. The index is the room's place in GSolid::all_rooms, which keeps all of them.
+    // True the first time this pass
     bool SolidRenderer::claim_detail_room(std::vector<int>& stamps, const rf::GRoom* room)
     {
         const auto idx = static_cast<std::size_t>(room->room_index);
         if (idx >= stamps.size()) {
             stamps.resize(idx + 1, 0);
         }
-        if (stamps[idx] == terrain_pass_) {
+        if (stamps[idx] == draw_pass_) {
             return false;
         }
-        stamps[idx] = terrain_pass_;
+        stamps[idx] = draw_pass_;
         return true;
     }
 
@@ -1704,7 +1708,7 @@ namespace gr::d3d11
     bool SolidRenderer::terrain_chunk_drawn(const rf::GRoom* room) const
     {
         const auto idx = static_cast<std::size_t>(room->room_index);
-        return idx < detail_rooms_drawn_.size() && detail_rooms_drawn_[idx] == terrain_pass_;
+        return idx < detail_rooms_drawn_.size() && detail_rooms_drawn_[idx] == draw_pass_;
     }
 
     // Sentinel value stored in room->geo_cache to mark detail rooms that have been checked
@@ -1816,9 +1820,10 @@ namespace gr::d3d11
         sky_room_transform(out_sky_transform_pos, out_sky_transform_orient);
 
         before_render(out_sky_transform_pos, out_sky_transform_orient);
-        render_room_faces(engine::level_solid(), room, FaceRenderType::opaque, true);
-        render_room_faces(engine::level_solid(), room, FaceRenderType::alpha, true);
-        render_room_faces(engine::level_solid(), room, FaceRenderType::liquid, true);
+        get_or_create_normal_room_cache(engine::level_solid(), room, true);
+        render_room_faces(engine::level_solid(), room, FaceRenderType::opaque);
+        render_room_faces(engine::level_solid(), room, FaceRenderType::alpha);
+        render_room_faces(engine::level_solid(), room, FaceRenderType::liquid);
 
         // Render mover brushes that are in the sky room being projected
         if (rf::MoverBrush* const mover_brush_list = engine::mover_brush_list()) {
@@ -1982,7 +1987,7 @@ namespace gr::d3d11
         // Terrain bindings are re-established once per pass
         bound_terrain_ = -1;
         bound_crater_texture_ = no_crater_texture;
-        ++terrain_pass_;
+        ++draw_pass_;
         decoration_chunks_.clear();
         decoration_chunk_rooms_.clear();
         decoration_chunks_frame_ = solid->current_frame;
@@ -2011,14 +2016,14 @@ namespace gr::d3d11
                     // Happens when a breakable detail brush is destroyed
                     continue;
                 }
-                // A room also drawn as the sky has them in its cache
-                if (holds_detail_rooms && !separate_chunk) {
+                // A room also drawn as the sky has them in its cache, but unlit if it is a sky room
+                if (holds_detail_rooms && !separate_chunk && !room->is_sky) {
                     continue;
                 }
                 // room_to_render_with is fixed by the frame's first portal pass (a monitor, say), so detail
                 // rooms go by this pass's own rooms instead.
-                if (!rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max) &&
-                    claim_detail_room(detail_rooms_drawn_, detail_room)) {
+                if (!rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max)
+                    && claim_detail_room(detail_rooms_drawn_, detail_room)) {
                     render_detail(solid, detail_room, false);
                 }
             }
@@ -2053,7 +2058,7 @@ namespace gr::d3d11
                                        std::span<const int> hidden_edge_face_ids)
     {
         // A pass of its own: it is called per overlay, and without render_solid when the fills are off
-        ++terrain_pass_;
+        ++draw_pass_;
         render_context_.set_model_transform(rf::zero_vector, rf::identity_matrix);
         for (int i = 0; i < num_rooms; ++i) {
             rf::GRoom* room = rooms[i];
@@ -2061,13 +2066,13 @@ namespace gr::d3d11
             if (GRenderCache* cache = room_cache->current(device_)) {
                 cache->render_overlay(what, render_context_, hidden_edge_face_ids);
             }
-            // The detail rooms render_solid draws
+            // The detail rooms the room's cache lacks
             for (rf::GRoom* detail_room : room->detail_rooms) {
                 const bool in_room_cache = room_cache->holds_detail_rooms()
                     && !engine::terrain_is_separate_chunk(room, detail_room);
                 const bool draw = !in_room_cache && !detail_room->face_list.empty()
                     && !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max)
-                    && claim_detail_room(detail_overlays_drawn_, detail_room);
+                    && claim_detail_room(detail_rooms_drawn_, detail_room);
                 if (!draw) {
                     continue;
                 }

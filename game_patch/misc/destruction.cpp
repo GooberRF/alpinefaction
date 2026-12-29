@@ -2733,16 +2733,16 @@ CodeInjection glass_shards_entry_injection{
 // Stock process_destroy does NOT invalidate the parent room's render cache or remove
 // the detail room from parent->detail_rooms. For stock glass (alpha), this isn't an issue
 // because alpha faces are in separate render batches and the alpha pass has its own handling.
-// For opaque detail rooms (new for Alpine), the parent room's RoomRenderCache includes
-// detail room faces baked in (via GRenderCacheBuilder::add_room recursion). We must:
+// For opaque detail rooms (new for Alpine), the parent room's cache can have the detail room's
+// faces baked in: in the legacy renderer, and in D3D11 for a room drawn as the sky. We must:
 //
 // 1. Invalidate parent room's render cache: set GCache::state to 2.
-//    This triggers a cache rebuild on the next render frame. The rebuild calls add_room,
-//    which iterates detail_rooms — the destroyed room has empty face_list, so no faces
+//    This triggers a cache rebuild on the next render frame. The rebuild
+//    iterates detail_rooms — the destroyed room has empty face_list, so no faces
 //    are added. Works for both D3D11 (RoomRenderCache) and D3D9 (stock GCache).
 //
-// 2. Clear destroyed room's rendering state: null room_to_render_with (prevents
-//    render_detail from running), null geo_cache, clear face_list.
+// 2. Clear destroyed room's rendering state: clear face_list (a room without
+//    faces is not drawn), null room_to_render_with and geo_cache.
 CodeInjection process_destroy_cleanup_injection{
     0x004922F2,
     [](auto& regs) {
@@ -2789,8 +2789,8 @@ CodeInjection process_destroy_cleanup_injection{
 // collision (via FUN_004cfb20 → FUN_004dfc70) but does NOT call process_destroy.
 // FUN_004dfc70 already clears each face from the room's face_list, so face_list will
 // be empty after this handler runs. However, for opaque detail rooms, the parent room's
-// baked RoomRenderCache still contains the destroyed room's geometry. We must invalidate
-// the parent's cache so it rebuilds without the destroyed room's faces.
+// cache can still contain the destroyed room's geometry (see process_destroy_cleanup_injection).
+// We must invalidate the parent's cache so it rebuilds without the destroyed room's faces.
 //
 // At this address (inside the "broken pane" branch, just before FUN_0040cb40 clears
 // the processing queue): EBP = &glass_pane_array[index], so [EBP] = GRoom*.
@@ -2799,9 +2799,8 @@ CodeInjection pregame_glass_render_cleanup_injection{
     [](auto& regs) {
         auto* room = *static_cast<rf::GRoom**>(static_cast<void*>(regs.ebp));
         if (room && room->is_detail) {
-            // The D3D11 renderer's page_in_solid pre-builds parent room caches (RoomRenderCache)
-            // which bake detail room faces into the parent via add_room. This runs BEFORE the
-            // pregame handler, so the parent cache contains stale geometry from this destroyed room.
+            // Parent room caches can be built BEFORE the pregame handler, so one that bakes in its
+            // detail rooms' faces can contain stale geometry from this destroyed room.
             // We can't use room_to_render_with to find the parent (it may be uninitialized at
             // pregame time). Instead, search all non-detail rooms' detail_rooms lists. A detail
             // room can appear in multiple parent rooms, so check all of them.
@@ -4248,7 +4247,7 @@ FunHook<int()> boolean_iterate_hook{
 // D3D9: Call stock g_render_cache_clear — parent room caches include detail room
 //       faces via recursive geo_cache_prepare_room, so clearing forces a rebuild.
 // D3D11: Free the carved detail room's cache and invalidate only the normal rooms
-//        that embed it (state = 2 triggers rebuild on next render).
+//        that list it (state = 2 triggers rebuild on next render).
 //        Rebuilding every room is a whole-level rebuild per crater and re-bakes the
 //        accumulated scrolled UVs. We CANNOT call the full clear_cache() because
 //        destroying and recreating all RoomRenderCache objects causes a freeze.
@@ -4256,9 +4255,9 @@ static void invalidate_detail_room_render_cache_d3d11(rf::GSolid* solid, rf::GRo
 {
     gr::d3d11::release_detail_room_render_cache(target);
 
-    // Normal rooms embed the detail room's faces in their own cache
+    // A normal room drawn as the sky embeds the detail room's faces in its own cache
     // (GRenderCacheBuilder::add_room recurses into detail_rooms), and the stock
-    // boolean never marks them because their own faces weren't modified.
+    // boolean never marks it because its own faces weren't modified.
     for (int i = 0; i < solid->all_rooms.size(); i++) {
         rf::GRoom* room = solid->all_rooms[i];
         if (!room || room->is_detail || !room->geo_cache)
