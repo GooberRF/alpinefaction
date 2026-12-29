@@ -756,12 +756,12 @@ bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, Leve
     if (hit.face) {
         // The level geometry keeps a brush's faces until the next Build, by the brush face's id
         const int face_id = hit.face->face_id;
-        const bool hidden = level.for_each_brush([&](BrushNode& brush) {
+        const bool locked = level.for_each_brush([&](BrushNode& brush) {
             auto* geometry = static_cast<GSolid*>(brush.geometry);
-            return geometry && brush.state == BRUSH_STATE_HIDDEN &&
+            return geometry && brush.state == BRUSH_STATE_LOCKED &&
                    geometry->for_each_face([&](GFace& face) { return face.face_id == face_id; });
         });
-        if (hidden) {
+        if (locked) {
             hit.face = nullptr;
         }
     }
@@ -771,10 +771,10 @@ bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, Leve
 bool level_ray_hit_shown(CDedLevel& level, const Vector3& o, const Vector3& d, float reach, float& distance,
                          GFace*& face)
 {
-    constexpr int max_hidden_faces = 8;
-    constexpr float past_hidden_face = 1e-3f;
+    constexpr int max_locked_faces = 8;
+    constexpr float past_locked_face = 1e-3f;
     float start = 0.0f;
-    for (int i = 0; i <= max_hidden_faces && start < reach; i++) {
+    for (int i = 0; i <= max_locked_faces && start < reach; i++) {
         const float left = reach - start;
         LevelRayHit hit;
         if (!level_ray_hit(level, o + d * start, d * left, hit)) return false;
@@ -785,7 +785,7 @@ bool level_ray_hit_shown(CDedLevel& level, const Vector3& o, const Vector3& d, f
             face = hit.face;
             return true;
         }
-        start = t + past_hidden_face;
+        start = t + past_locked_face;
     }
     return false;
 }

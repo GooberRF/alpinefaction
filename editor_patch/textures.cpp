@@ -1268,6 +1268,8 @@ static void reload_bm_placeholders()
             entry->format == BitmapEntry::FORMAT_888_RGB &&
             entry->width == 32 && entry->height == 32) {
             if (entry->name[0] == '\0') continue; // skip already-cleared entries
+            // A failed reload leaves a second, hidden placeholder. Unhiding it here would answer the load below.
+            if (BitmapEntry::find(entry->name) != entry->handle) continue;
 
             Placeholder ph;
             ph.entry = entry;
@@ -1295,6 +1297,26 @@ static void reload_bm_placeholders()
 
     if (!placeholders.empty()) {
         xlog::info("Reloaded {}/{} bmpman placeholder(s)", reloaded, placeholders.size());
+    }
+}
+
+// An edited .atx can have another first frame. The rest keep their picture: locking a loaded frame again whose own file
+// has changed or gone can crash RED.
+static void reload_atx_bitmaps()
+{
+    std::vector<BitmapEntry*> atx_entries;
+    for (int i = 0; i < rf::bm::num_cache_slots + 1; i++) {
+        BitmapEntry* entry = BitmapEntry::hash_table[i];
+        // The entry an earlier reload copied from is still here, hidden from the name lookup
+        if (entry && entry->bm_type == EDITOR_BM_TYPE_ATX && BitmapEntry::find(entry->name) == entry->handle) {
+            atx_entries.push_back(entry);
+        }
+    }
+    for (BitmapEntry* entry : atx_entries) {
+        if (editor_atx_first_frame_changed(*entry)) {
+            const std::string name = entry->name;
+            reload_bitmap_in_place(name.c_str());
+        }
     }
 }
 
@@ -1330,13 +1352,15 @@ void reload_custom_textures()
         }
     }
 
-    // Drop cached redirects so edits to .atx files (or new sibling files dropped on disk
-    // mid-session) are re-resolved on the next read_header.
-    clear_editor_bitmap_redirects();
+    // So that edits to .atx files show
+    clear_editor_atx_previews();
 
     // Reload placeholder bitmap entries so previously-failed textures load from disk.
     // This updates entries in-place (same handle) so faces referencing them stay valid.
     reload_bm_placeholders();
+
+    // After the placeholders, which can be frames of these
+    reload_atx_bitmaps();
 }
 
 void ApplyTexturesPatches() {

@@ -16,6 +16,7 @@
 #include "../../rf/os/frametime.h"
 #include "../../rf/v3d.h"
 #include "../../rf/character.h"
+#include "../../rf/entity.h"
 #include "../../rf/level.h"
 #include "../../rf/geometry.h"
 #include "../../rf/mover.h"
@@ -553,6 +554,38 @@ namespace gr::d3d11
         renderer->render_v3d_vif(lod_mesh, lod_index, pos, orient, params);
     }
 
+    static rf::Color vertex_mode_mesh_ambient(const rf::Color& ambient)
+    {
+        float ambient_r = static_cast<float>(ambient.red);
+        float ambient_g = static_cast<float>(ambient.green);
+        float ambient_b = static_cast<float>(ambient.blue);
+
+        // White ambient means no lightmap data — guess from level ambient
+        if (ambient_r == 255 && ambient_g == 255 && ambient_b == 255) {
+            ambient_r = static_cast<float>(rf::level.ambient_light.red) + 64.0f;
+            ambient_g = static_cast<float>(rf::level.ambient_light.green) + 64.0f;
+            ambient_b = static_cast<float>(rf::level.ambient_light.blue) + 64.0f;
+        }
+
+        constexpr float scale = 1.5f;
+        constexpr float bias = 32.0f;
+        return {
+            static_cast<rf::ubyte>(std::clamp(ambient_r * scale + bias, 0.0f, 255.0f)),
+            static_cast<rf::ubyte>(std::clamp(ambient_g * scale + bias, 0.0f, 255.0f)),
+            static_cast<rf::ubyte>(std::clamp(ambient_b * scale + bias, 0.0f, 255.0f)),
+            255,
+        };
+    }
+
+    void apply_entity_static_mesh_ambient(const rf::Entity& ep, rf::MeshRenderParams& params)
+    {
+        if (!is_d3d11() || !level_uses_vertex_lighting()) {
+            return;
+        }
+        params.flags |= rf::MRF_CUSTOM_AMBIENT_COLOR;
+        params.ambient_color = vertex_mode_mesh_ambient(ep.ambient_color);
+    }
+
     void render_character_vif(rf::VifLodMesh *lod_mesh, [[maybe_unused]] rf::VifMesh *mesh, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, int lod_index, const rf::MeshRenderParams& params)
     {
         bool use_vertex_lighting = level_uses_vertex_lighting();
@@ -596,24 +629,7 @@ namespace gr::d3d11
                 rf::Color base_color{255, 255, 255, 255};
 
                 if (use_vertex_lighting && !fullbright_character) {
-                    // Old (master) CPU ambient calculation: scale + bias the entity's
-                    // lightmap-sampled ambient color into vertex colors.
-                    float ambient_r = static_cast<float>(params.ambient_color.red);
-                    float ambient_g = static_cast<float>(params.ambient_color.green);
-                    float ambient_b = static_cast<float>(params.ambient_color.blue);
-
-                    // White ambient means no lightmap data — guess from level ambient
-                    if (ambient_r == 255 && ambient_g == 255 && ambient_b == 255) {
-                        ambient_r = static_cast<float>(rf::level.ambient_light.red) + 64.0f;
-                        ambient_g = static_cast<float>(rf::level.ambient_light.green) + 64.0f;
-                        ambient_b = static_cast<float>(rf::level.ambient_light.blue) + 64.0f;
-                    }
-
-                    constexpr float scale = 1.5f;
-                    constexpr float bias = 32.0f;
-                    base_color.red = static_cast<rf::ubyte>(std::clamp(ambient_r * scale + bias, 0.0f, 255.0f));
-                    base_color.green = static_cast<rf::ubyte>(std::clamp(ambient_g * scale + bias, 0.0f, 255.0f));
-                    base_color.blue = static_cast<rf::ubyte>(std::clamp(ambient_b * scale + bias, 0.0f, 255.0f));
+                    base_color = vertex_mode_mesh_ambient(params.ambient_color);
                 }
                 // else: enhanced lighting uses neutral white — shader handles all lighting
 

@@ -4,8 +4,10 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <random>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <dds.h>
 #include <stb_image.h>
@@ -16,7 +18,9 @@
 #include <common/bitmap/formats.h>
 #include <common/bitmap/tga.h>
 #include <common/atx/parse.h>
+#include <common/atx/playback.h>
 #include "bitmap_loaders.h"
+#include "editor_settings.h"
 #include "vtypes.h"
 #include "textures.h"
 #include "level.h"
@@ -375,6 +379,11 @@ namespace
         const int w = static_cast<int>(hdr.width);
         const int h = static_cast<int>(hdr.height);
 
+        if (w != entry.orig_width || h != entry.orig_height) {
+            xlog::error("editor DDS: '{}' dims changed between header and decode", filename);
+            return false;
+        }
+
         const size_t out_bytes = static_cast<size_t>(w) * h * 4;
         void* dst = rf_alloc(out_bytes);
         if (!dst) return false;
@@ -416,22 +425,104 @@ namespace
         return true;
     }
 
-    // ATX (frame-0 preview)
-    // Editor doesn't run the game tick, so animation is irrelevant
-    // Keyed by lowercased bm_entry.name (the originally requested filename — which may be a
-    // legacy .tga/.vbm name superceded to .atx). The value is the resolved frame[0] filename.
-    std::unordered_map<std::string, std::string> g_atx_redirects;
+    // ATX preview: frame 0, or the current frame while a view animates textures
+    struct AtxPreview
+    {
+        AtxSpec spec; // no frames when the ATX is unreadable
+        AtxPlayback playback;
+        int last_advance_ms = 0;
+        // Per frame, loaded when the animation first shows. Empty then when a frame can't stand in for the first.
+        std::optional<std::vector<int>> frame_handles;
+    };
+    // By atx_preview_key. An unreadable ATX is kept too, so it isn't read again.
+    std::unordered_map<std::string, AtxPreview> g_atx_previews;
+    // By lowercase entry name, the first frame each ATX entry was loaded with, empty if it was missing
+    std::unordered_map<std::string, std::string> g_atx_first_frames;
+    std::minstd_rand g_atx_rng{std::random_device{}()};
+
+    // Between editor_texture_animation_begin and _end
+    bool g_animating_textures = false;
+    bool g_animated_texture_drawn = false;
 
     // Re-entrancy guard in case anything goes weird while loading a child texture.
     bool g_loading_atx_child = false;
 
-    std::optional<std::string> get_atx_frame0_filename(const char* atx_filename)
+    // One preview for an ATX whichever texture name it was requested by
+    std::string atx_preview_key(std::string_view name)
+    {
+        return string_to_lower(get_filename_without_ext(name));
+    }
+
+    std::optional<AtxPreview> read_atx_preview(const char* atx_filename)
     {
         std::string content;
         if (!read_file_to_string(atx_filename, content)) return std::nullopt;
         auto spec = parse_atx(content, atx_filename);
         if (!spec || spec->frames.empty()) return std::nullopt;
-        return spec->frames[0].filename;
+        AtxPreview preview{.spec = std::move(*spec)};
+        preview.playback.start(preview.spec.header, static_cast<int>(preview.spec.frames.size()), g_atx_rng);
+        // Nothing replays it here, so it would only be seen once
+        if (preview.playback.animation_mode == AtxSpec::AnimationMode::PlayOnce) {
+            preview.playback.animation_mode = AtxSpec::AnimationMode::Loop;
+        }
+        return preview;
+    }
+
+    // An ATX entry's preview, read again when clear_editor_atx_previews dropped it under a loaded bitmap
+    AtxPreview& find_atx_preview(const BitmapEntry& entry)
+    {
+        auto [it, inserted] = g_atx_previews.try_emplace(atx_preview_key(entry.name));
+        if (inserted) {
+            const std::string atx_filename = std::string{get_filename_without_ext(entry.name)} + ".atx";
+            it->second = read_atx_preview(atx_filename.c_str()).value_or(AtxPreview{});
+        }
+        return it->second;
+    }
+
+    // Null when the bitmap isn't an ATX
+    AtxPreview* find_atx_preview(int bm_handle)
+    {
+        const int idx = bm_handle < 0 ? -1 : rf::bm::get_cache_slot(bm_handle);
+        if (idx < 0 || BitmapEntry::entries[idx].bm_type != EDITOR_BM_TYPE_ATX) {
+            return nullptr;
+        }
+        return &find_atx_preview(BitmapEntry::entries[idx]);
+    }
+
+    // Loads a frame through RED's bitmap manager, whose name lookup makes this cheap once it is loaded. Our hook
+    // refuses to recurse on .atx names meanwhile. -1 for a name already loaded as an ATX, which could be the caller.
+    int load_atx_child(const std::string& filename)
+    {
+        g_loading_atx_child = true;
+        const int handle = BitmapEntry::load(filename.c_str(), 0);
+        g_loading_atx_child = false;
+        const int idx = handle < 0 ? -1 : rf::bm::handle_to_index(handle);
+        return idx < 0 || BitmapEntry::entries[idx].bm_type == EDITOR_BM_TYPE_ATX ? -1 : handle;
+    }
+
+    // The game rejects an ATX whose frames differ in size, format or mip count, or are missing. DDS frames all look
+    // like single-level 8888 here, so for them only the size is compared.
+    std::vector<int> load_atx_frames(const AtxSpec& spec)
+    {
+        std::vector<int> handles;
+        const BitmapEntry* first = nullptr;
+        for (const AtxSpec::Frame& frame : spec.frames) {
+            const int handle = load_atx_child(frame.filename);
+            const int idx = handle < 0 ? -1 : rf::bm::handle_to_index(handle);
+            const BitmapEntry* entry = idx < 0 ? nullptr : &BitmapEntry::entries[idx];
+            if (!first) {
+                first = entry;
+            }
+            if (!entry || entry->bm_type == BitmapEntry::TYPE_USER || entry->width != first->width
+                || entry->height != first->height || entry->format != first->format
+                || entry->num_levels != first->num_levels) {
+                xlog::warn("editor ATX: not animating, frame '{}' is missing or doesn't match the first",
+                           frame.filename);
+                return {};
+            }
+            handles.push_back(handle);
+        }
+        return handles;
     }
 
     // Returns true if the editor's VFS can find the named file (either loose or in a packfile).
@@ -491,19 +582,12 @@ namespace
                          int* w, int* h, int* format, int* num_levels,
                          int* num_frames, int* fps, int* total_bytes)
     {
-        auto frame0 = get_atx_frame0_filename(atx_filename);
-        if (!frame0) return false;
+        auto preview = read_atx_preview(atx_filename);
+        if (!preview) return false;
 
-        // Recursively load the child via the editor's bm system. With g_loading_atx_child set,
-        // our hook refuses to recurse on .atx names.
-        int child_handle = -1;
-        {
-            g_loading_atx_child = true;
-            child_handle = BitmapEntry::load(frame0->c_str(), 0);
-            g_loading_atx_child = false;
-        }
+        const int child_handle = load_atx_child(preview->spec.frames[0].filename);
         if (child_handle < 0) {
-            xlog::warn("editor ATX: '{}' could not load frame[0] '{}'", atx_filename, *frame0);
+            xlog::warn("editor ATX: '{}' could not load frame[0] '{}'", atx_filename, preview->spec.frames[0].filename);
             return false;
         }
         const int idx = rf::bm::get_cache_slot(child_handle);
@@ -518,13 +602,9 @@ namespace
         *fps = 0;
         *total_bytes = -1;
 
-        // Index the redirect under the originally-requested name (matches what the bm system
-        // will store in entry.name) AND under the .atx filename, so direct .atx loads still
-        // work alongside supercede resolutions.
-        g_atx_redirects[string_to_lower(original_name)] = *frame0;
-        if (!string_iequals(original_name, atx_filename)) {
-            g_atx_redirects[string_to_lower(atx_filename)] = *frame0;
-        }
+        g_atx_first_frames[string_to_lower(original_name)] =
+            child.bm_type == BitmapEntry::TYPE_USER ? std::string{} : preview->spec.frames[0].filename;
+        g_atx_previews[atx_preview_key(original_name)] = std::move(*preview);
         return true;
     }
 
@@ -605,6 +685,17 @@ namespace
         }
     };
 
+    // RED's TGA lock sizes the pixels by the entry but decodes by the file, and never returns if the file is gone
+    bool tga_matches_entry(const BitmapEntry& entry)
+    {
+        int w = 0, h = 0, format = 0, num_levels = 0, num_ext_levels = 0, num_frames = 0, fps = 0, total_bytes = 0;
+        int vbm_version = 0;
+        return editor_bm_read_header_hook.call_target(entry.name, &w, &h, &format, &num_levels, &num_ext_levels,
+                   &num_frames, &fps, &total_bytes, &vbm_version, entry.file_open_unk_arg) == EDITOR_BM_TYPE_TGA
+            && w == entry.orig_width && h == entry.orig_height && format == entry.format
+            && num_ext_levels >= entry.num_levels_in_ext_files;
+    }
+
     // Lock an entry by its bm_type. For custom types (STB/DDS), invoke the editor-side decoder
     // directly. For stock types, invoke the trampoline so RED's original dispatch runs.
     //
@@ -646,19 +737,11 @@ namespace
             *pixels_out = nullptr; *palette_out = nullptr; return 0;
         }
         if (entry.bm_type == EDITOR_BM_TYPE_ATX) {
-            auto it = g_atx_redirects.find(string_to_lower(entry.name));
-            if (it == g_atx_redirects.end()) {
+            const AtxPreview& preview = find_atx_preview(entry);
+            if (preview.spec.frames.empty()) {
                 *pixels_out = nullptr; *palette_out = nullptr; return 0;
             }
-            // Re-resolve frame[0]'s bm_handle by filename. BitmapEntry::load is name-cached
-            // (returns the existing handle if already loaded) so this is cheap, and it's
-            // robust against the original child handle having been freed and replaced.
-            int child_handle = -1;
-            {
-                g_loading_atx_child = true;
-                child_handle = BitmapEntry::load(it->second.c_str(), 0);
-                g_loading_atx_child = false;
-            }
+            const int child_handle = load_atx_child(preview.spec.frames[0].filename);
             if (child_handle < 0) {
                 *pixels_out = nullptr; *palette_out = nullptr; return 0;
             }
@@ -667,10 +750,27 @@ namespace
                 *pixels_out = nullptr; *palette_out = nullptr; return 0;
             }
             BitmapEntry& child = BitmapEntry::entries[child_idx];
+            // The caller sizes the pixels by the ATX's entry, which an edited ATX's new first frame need not match
+            if ((child.orig_width ? child.orig_width : child.width) != entry.orig_width
+                || (child.orig_height ? child.orig_height : child.height) != entry.orig_height
+                || std::max<int>(child.num_levels, 1) < entry.num_levels) {
+                *pixels_out = nullptr; *palette_out = nullptr; return 0;
+            }
             // Re-dispatch on the child's bm_type. This routes custom-type children (DDS/STB)
             // through our decoders rather than RED's original lock, which would hang on those
             // types. Stock-type children (TGA/VBM/etc.) hit the call_target branch below.
-            return dispatch_lock(child, child_handle, pixels_out, palette_out);
+            const int format = dispatch_lock(child, child_handle, pixels_out, palette_out);
+            // The caller unlocks the ATX, which frees only its own entry's pixels. A multi-frame bitmap's are shared by
+            // its frames under a lock count, and a placeholder's are never freed.
+            if (child.animated_entry_type == 0 && child.bm_type != BitmapEntry::TYPE_USER) {
+                entry.locked_data = std::exchange(child.locked_data, nullptr);
+                entry.locked_palette = std::exchange(child.locked_palette, nullptr);
+            }
+            return format;
+        }
+        if (entry.bm_type == EDITOR_BM_TYPE_TGA && !tga_matches_entry(entry)) {
+            xlog::warn("[Bitmap] '{}' changed since it was loaded", entry.name);
+            *pixels_out = nullptr; *palette_out = nullptr; return 0;
         }
         // Stock bm_type — safe to invoke RED's original lock.
         const int format = editor_bm_lock_hook.call_target(handle, pixels_out, palette_out);
@@ -689,10 +789,104 @@ void install_editor_bitmap_loader_hooks()
     xlog::info("Editor bitmap loader hooks installed (PNG/JPG, DDS, ATX preview)");
 }
 
-void clear_editor_bitmap_redirects()
+const AtxSpec::Render* editor_atx_render_params(int bm_handle)
 {
-    g_atx_redirects.clear();
-    g_file_redirects.clear();
+    const AtxPreview* preview = find_atx_preview(bm_handle);
+    if (!preview || !preview->spec.render) {
+        return nullptr;
+    }
+    const AtxSpec::Render& render = *preview->spec.render;
+    if (render.scroll_u == 0.0f && render.scroll_v == 0.0f) {
+        return &render;
+    }
+    if (g_animating_textures) {
+        g_animated_texture_drawn = true;
+        return &render;
+    }
+    static AtxSpec::Render still;
+    still = render;
+    still.scroll_u = 0.0f;
+    still.scroll_v = 0.0f;
+    return &still;
+}
+
+void editor_texture_animation_begin()
+{
+    g_animating_textures = g_editor_settings.animate_textures;
+    g_animated_texture_drawn = false;
+}
+
+bool editor_texture_animation_end()
+{
+    g_animating_textures = false;
+    return g_animated_texture_drawn;
+}
+
+int editor_animation_frame(int bm_handle)
+{
+    // RED's own animation, whose frames are the entries after it. A handle with this bit is a playing instance of one.
+    constexpr int animation_instance_bit = 0x40000000;
+    if (bm_handle < 0 || (bm_handle & animation_instance_bit)) {
+        return -1;
+    }
+    const int base_index = rf::bm::handle_to_index(bm_handle);
+    const BitmapEntry& base = BitmapEntry::entries[base_index];
+    constexpr int animated_entry_base = 1;
+    if (base.animated_entry_type == animated_entry_base) {
+        g_animated_texture_drawn |= g_animating_textures;
+        return g_editor_settings.animate_textures ? -1 : BitmapEntry::entries[base_index + 1].handle;
+    }
+
+    AtxPreview* preview = g_animating_textures ? find_atx_preview(bm_handle) : nullptr;
+    if (!preview) {
+        return -1;
+    }
+    const int num_frames = static_cast<int>(preview->spec.frames.size());
+    AtxPlayback& playback = preview->playback;
+    if (!playback.animating(num_frames) && playback.current_frame == 0) {
+        return -1;
+    }
+    if (!preview->frame_handles) {
+        preview->frame_handles = load_atx_frames(preview->spec);
+        preview->last_advance_ms = rf::frametime_total_milliseconds;
+    }
+    if (preview->frame_handles->empty()) {
+        return -1;
+    }
+    if (playback.animating(num_frames)) {
+        const int now_ms = rf::frametime_total_milliseconds;
+        const float dt_s = static_cast<float>(std::max(now_ms - preview->last_advance_ms, 0)) / 1000.0f;
+        preview->last_advance_ms = now_ms;
+        playback.advance(dt_s, num_frames, [&spec = preview->spec](int i) {
+            return spec.frames[i].frame_time_ms.value_or(spec.header.frame_time_ms);
+        }, g_atx_rng);
+        g_animated_texture_drawn = true;
+    }
+    int& handle = (*preview->frame_handles)[playback.current_frame];
+    // Its slot can have gone to another bitmap
+    if (handle < 0 || BitmapEntry::entries[rf::bm::handle_to_index(handle)].handle != handle) {
+        handle = load_atx_child(preview->spec.frames[playback.current_frame].filename);
+    }
+    return handle;
+}
+
+bool editor_atx_first_frame_changed(const BitmapEntry& entry)
+{
+    const std::string key = string_to_lower(entry.name);
+    const std::string loaded_first_frame = g_atx_first_frames[key];
+    const std::string atx_filename = std::string{get_filename_without_ext(entry.name)} + ".atx";
+    int w, h, format, num_levels, num_frames, fps, total_bytes;
+    if (!fill_atx_header(atx_filename.c_str(), entry.name, &w, &h, &format, &num_levels, &num_frames, &fps,
+                         &total_bytes)) {
+        return false;
+    }
+    return !string_iequals(g_atx_first_frames[key], loaded_first_frame) || w != entry.orig_width
+        || h != entry.orig_height || format != entry.format || num_levels != entry.num_levels;
+}
+
+void clear_editor_atx_previews()
+{
+    g_atx_previews.clear();
 }
 
 std::string find_atx_sibling(const char* requested_name)

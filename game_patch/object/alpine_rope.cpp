@@ -226,8 +226,8 @@ struct RopeDeco
     bool has_fx() const { return any_glare || any_light; }
 };
 
-// Half-space latch for the decoration frames, held across instances and across frames so a
-// near-vertical tangent cannot spin them. Seeded from the first direction that is actually well
+// Half-space latch for a rope's decoration base frame, held across frames so a chord that turns
+// vertical keeps its last heading. Seeded from the first direction that is actually well
 // defined: a fixed seed would flip every decoration on a rope that happens to run the other way.
 struct RopeDecoLatch
 {
@@ -1227,6 +1227,22 @@ void deco_orient_from_tangent(uint8_t mode, const rf::Vector3& tangent, RopeDeco
     out.rvec.normalize_safe();
 }
 
+// Follow mode's frame for one instance: the rope's side vector squared up to the local tangent.
+void deco_orient_follow(const rf::Vector3& side, const rf::Vector3& tangent, rf::Matrix3& out)
+{
+    rf::Vector3 fwd = tangent;
+    fwd.normalize_safe();
+    rf::Vector3 right = side - fwd * side.dot_prod(fwd);
+    if (right.len_sq() < 1.0e-8f) {
+        right = rope_world_up.cross(fwd); // running along the side vector, so horizontal
+    }
+    right.normalize_safe();
+    out.fvec = fwd;
+    out.rvec = right;
+    out.uvec = fwd.cross(right);
+    out.uvec.normalize_safe();
+}
+
 constexpr float rope_deg_to_rad = 3.14159265f / 180.0f;
 
 // Instance-local offsets: the position offset runs along the base frame's own axes, then the
@@ -1251,8 +1267,7 @@ void apply_slot_offsets(const RopeSlotFx& fx, RopeDecoXform& xform)
 // instances are sorted by arc position, so one merged walk covers the whole rope.
 // Built at most once per rope per frame: the effect pass and the mesh pass want the same transforms,
 // and so does every extra view, while nothing can move the rope between them - the sim writes its
-// nodes before the effect pass and the render passes only read. The latch walk is not idempotent, so
-// sharing the build is also what keeps the decoration roll from advancing twice a frame.
+// nodes before the effect pass and the render passes only read.
 void build_deco_xforms(AlpineRope& rope, const RopeSwayPaint& paint, float inv_total)
 {
     RopeDeco& deco = rope.deco;
@@ -1263,6 +1278,11 @@ void build_deco_xforms(AlpineRope& rope, const RopeSwayPaint& paint, float inv_t
     }
     deco.xforms_frame = g_deco_xform_frame;
     deco.xforms.resize(n);
+
+    // The heading comes from the endpoints, not the segments: a near-vertical segment's own heading is
+    // mostly sim noise and would spin the decoration as the rope settles.
+    rf::Matrix3 base{};
+    deco_orient_from_tangent(deco.orient_mode, rope.end_b - rope.end_a, rope.deco_latch, base);
 
     std::size_t seg = 0;
     rf::Vector3 seg_a = rope_render_point(rope, 0, paint, inv_total);
@@ -1278,8 +1298,12 @@ void build_deco_xforms(AlpineRope& rope, const RopeSwayPaint& paint, float inv_t
         const float span = rope.arc[seg + 1] - rope.arc[seg];
         const float f = span > 1.0e-6f ? std::clamp((s - rope.arc[seg]) / span, 0.0f, 1.0f) : 0.0f;
         deco.xforms[i].pos = seg_a + (seg_b - seg_a) * f;
-        deco_orient_from_tangent(deco.orient_mode, seg_b - seg_a, rope.deco_latch,
-                                 deco.xforms[i].orient);
+        if (deco.orient_mode == rope_deco_orient_follow) {
+            deco_orient_follow(base.rvec, seg_b - seg_a, deco.xforms[i].orient);
+        }
+        else {
+            deco.xforms[i].orient = base;
+        }
         const int name = deco.inst_name[i];
         if (name >= 0 && static_cast<std::size_t>(name) < deco.fx.size()) {
             apply_slot_offsets(deco.fx[static_cast<std::size_t>(name)], deco.xforms[i]);

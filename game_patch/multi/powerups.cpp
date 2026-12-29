@@ -25,6 +25,7 @@
 #include "salvage.h"
 #include "demo/demo.h"
 #include "../fflink/afstats_events.h"
+#include "../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../hud/hud.h"
 #include "../hud/hud_internal.h"
 #include "../rf/ai.h"
@@ -381,7 +382,14 @@ CodeInjection entity_render_powerup_overlay_injection{
     0x00421C03,
     [](auto& regs) {
         rf::Entity* ep = regs.esi;
+        auto* const params = addr_as_ref<rf::MeshRenderParams*>(regs.esp + 12);
+        const rf::Color ambient_color = params->ambient_color;
+        // Character meshes get the same adjustment in their own draw.
+        if ((params->flags & rf::MRF_CUSTOM_AMBIENT_COLOR) && rf::vmesh_get_type(ep->vmesh) == rf::MESH_TYPE_STATIC) {
+            gr::d3d11::apply_entity_static_mesh_ambient(*ep, *params);
+        }
         vmesh_render_with_powerup_overlays(ep, regs, 0x00421C08);
+        params->ambient_color = ambient_color;
     },
     false,
 };

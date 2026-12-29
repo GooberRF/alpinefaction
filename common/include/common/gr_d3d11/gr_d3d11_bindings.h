@@ -17,6 +17,7 @@
 #include <source_location>
 #include <string>
 #include <vector>
+#include <common/atx/spec.h>
 
 namespace gr::d3d11::engine
 {
@@ -108,9 +109,13 @@ namespace gr::d3d11::engine
     void vehicle_tread_resolve_mesh_bitmaps(int config_index, const void* mesh_key, const int* tex_handles,
                                             int num_tex_handles);
 
-    // Bitmaps: the render target an ATX live feed shows instead of the bitmap, -1 for none (called per draw)
-    int live_feed_bitmap(int bm_handle);
-    bool bitmap_user_mipmap(int bm_handle);
+    // Bitmaps: what draws show instead of the bitmap, -1 for none (called per draw): an ATX live feed's render target
+    // in the game, the current animation frame in the editor
+    int substitute_bitmap(int bm_handle);
+    // True when the bitmap's mip chain is to be built on the GPU
+    bool bitmap_auto_mips(int bm_handle);
+    // An ATX texture's [render] options, null for none (called per texture change)
+    const AtxSpec::Render* texture_render_params(int bm_handle);
 
     // Detail textures. A draw's detail material is what automatic detail falls back to for a texture without a
     // material of its own.

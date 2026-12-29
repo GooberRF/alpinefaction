@@ -460,9 +460,8 @@ UploadOutcome do_put(const std::string& upload_url, const std::string& ticket, c
         HttpRequest req(upload_url, "PUT", sess);
         req.add_header("Authorization", "Bearer " + ticket);
         req.set_content_type("application/octet-stream");
-        // begin_body sets Content-Length via HttpSendRequestEx; WinINet then sends
-        // Expect: 100-continue for a body this size. The bytes are streamed verbatim -
-        // never decompressed, re-compressed, or wrapped in multipart.
+        // begin_body sets Content-Length via HttpSendRequestEx. The bytes are streamed
+        // verbatim - never decompressed, re-compressed, or wrapped in multipart.
         req.begin_body(static_cast<size_t>(bytes));
 
         FileReader f{path};

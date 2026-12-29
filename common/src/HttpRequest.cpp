@@ -98,7 +98,8 @@ HttpRequest::HttpRequest(std::string_view url, const char* method, HttpSession& 
     if (parsed_url.ssl)
         flags |= INTERNET_FLAG_SECURE;
 
-    m_req = HttpOpenRequestA(m_conn, method, parsed_url.resource.c_str(), "HTTP/1.0", nullptr, nullptr, flags, 0);
+    // Wine's WinINet leaks the connection of every non-keep-alive request, so HTTP/1.0 would leak on each one.
+    m_req = HttpOpenRequestA(m_conn, method, parsed_url.resource.c_str(), "HTTP/1.1", nullptr, nullptr, flags, 0);
     if (!m_req) {
         THROW_WIN32_ERROR();
     }

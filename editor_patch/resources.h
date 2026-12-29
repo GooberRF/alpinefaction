@@ -151,6 +151,7 @@
 #define ID_PLAY_BUTTON_MENU        0x9023
 #define ID_SELECT_ALL              0x9024
 #define ID_SELECT_NONE             0x9025
+#define ID_VIEW_ANIMATE_TEXTURES   0x9026
 
 #define ID_CREATE_LEVEL_PACKFILE    0x8083
 // Stock File > Play Level and Play Level from Camera

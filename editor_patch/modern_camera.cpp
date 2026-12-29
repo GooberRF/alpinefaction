@@ -143,7 +143,7 @@ static float look_radians_per_px()
 
 // ─── Picking ────────────────────────────────────────────────────────────────
 
-// How far along the ray the built level geometry is hit, past the faces of hidden brushes.
+// How far along the ray the built level geometry is hit, past the faces of locked brushes.
 static bool level_hit_distance(CDedLevel& level, const EditorRay& ray, float& distance)
 {
     GFace* face = nullptr;

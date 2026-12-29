@@ -112,9 +112,13 @@ namespace rf::bm
     static auto& max_d3d_texture_resolution_w = addr_as_ref<int>(0x017C7BFC);
 
     static auto& bm_set_resolution_level_for_all = addr_as_ref<void(int level)>(0x0050EF10);
+    // Drops that many of the largest levels of a bitmap with a mip chain (0-2)
+    static auto& set_resolution_level = addr_as_ref<void(int bm_handle, int level)>(0x0050EF80);
+    // The texture resolution setting, applied to each bitmap as it loads and again as a TGA locks
+    static auto& resolution_level = addr_as_ref<int>(0x017E2798);
 
-    // Set while a level loads and plays: a power-of-two TGA up to 256 px loaded then gets a generated mip chain
-    // (0x0050FCB0), which its lock (0x00510860) fills only while this is set.
+    // Set while a level loads and plays: a power-of-two TGA loaded then gets a generated mip chain (0x0050FCB0; stock
+    // stops at 256 px, bm_apply_patch lifts that), which its lock (0x00510860) fills only while this is set.
     static auto& level_mipmaps_enabled = addr_as_ref<bool>(0x017E2790);
 
     static auto& bitmaps = addr_as_ref<BitmapEntry*>(0x017C80C4);

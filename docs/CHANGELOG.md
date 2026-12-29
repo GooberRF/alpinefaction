@@ -26,6 +26,10 @@ Version 1.6.0 (TBD): Not yet released
 - Restore level editor `Light Properties` controls such as initial light state and light on/off times
 - Make static lights with an alternating initial state bake at their on intensity in the level editor
 - Add `Select All` and `Select None` to the level editor `Tools` menu
+- Add `[render]` section to ATX textures to set their edge wrapping, filtering, scrolling, self-illumination and alpha testing (Direct3D 11 renderer only)
+- Add a random `animation_mode` and a `random_start` option to ATX textures
+- Play animated textures continuously in the level editor's 3D view, including ATX ones (`Animate Textures` on the `View` menu, on by default, Direct3D 11 renderer only)
+- Generate mipmaps for `png` and `jpg` textures so they no longer shimmer in the distance (Direct3D 11 renderer only)
 
 [@is-this-c](https://github.com/is-this-c)
 - Speed up drawing levels with many solid detail brushes in the game and the level editor (Direct3D 11 renderer only)
@@ -46,6 +50,18 @@ Version 1.6.0 (TBD): Not yet released
 - Fix the level editor leaking a hidden window each time Texture mode was entered
 - Fix a crash when downloading a level with `True color textures` disabled (Direct3D 9 renderer only)
 - Fix Esc in a level editor Brush panel field disabling the panel
+- Fix vehicles being too dark, and jeep wheels and guns being full bright, with vertex mesh lighting (Direct3D 11 renderer only)
+- Fix `Corona` and `Rope Emitter` glare colors not tinting their corona and volumetric bitmaps in game
+- Fix the `material` of ATX textures being ignored by impact sounds and effects
+- Fix ATX textures turning black with an `alpha_mask` on 24-bit frames, and with most `format` conversions
+- Fix the `alpha_mask` of ATX textures having no effect at a distance
+- Fix ATX textures being garbled when `Texture resolution` is below High
+- Fix a crash or corrupted textures when an ATX texture lists an image twice, or uses one that another texture also uses
+- Fix `Reload Textures` in the level editor not showing a different first frame set in an ATX texture
+- Fix a level editor crash or freeze when a `tga` texture is resized or deleted while it is loaded
+- Fix `Reload Textures` in the level editor never picking up an added texture after an earlier reload without it
+- Fix `Rope Emitter` decorations twitching as a hanging rope comes to rest
+- Fix a memory leak on every HTTP request under Wine that could run dedicated servers out of memory
 - Fix solid detail brushes appearing too bright in the level editor's see-through view (Direct3D 11 renderer only)
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
