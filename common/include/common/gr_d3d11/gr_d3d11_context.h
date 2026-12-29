@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <vector>
 #include <d3d11.h>
 #include <common/ComPtr.h>
 #include "gr_d3d11_light_grid.h"
@@ -65,13 +67,32 @@ namespace gr::d3d11
         float current_uv0_offset_v_ = 0.0f;
     };
 
+    // The mirror image of a level plane (engine::reflection_plane) or a liquid surface
+    // (engine::liquid_reflection_plane) in the view being drawn
+    struct PlaneReflection
+    {
+        int plane;
+        int bm; // render target with the scene as seen from the eye's mirror image
+        float fade; // 0..1
+        bool liquid;
+    };
+
+    // What shows a mirror image, in the values of the shader
+    enum class ReflectingSurface
+    {
+        opaque = 0,
+        blended = 1,
+        liquid = 2,
+    };
+
     class ViewProjTransformBuffer
     {
     public:
         ViewProjTransformBuffer(ID3D11Device* device);
 
+        // clip_plane: drops what is behind it, null for nothing
         void update(const Projection& proj, const rf::Vector3& eye_pos, const rf::Matrix3& eye_orient,
-            ID3D11DeviceContext* device_context);
+            const rf::Plane* clip_plane, ID3D11DeviceContext* device_context);
 
         operator ID3D11Buffer*() const
         {
@@ -133,7 +154,7 @@ namespace gr::d3d11
         {
             bool alpha_test = mode.get_zbuffer_type() == rf::gr::ZBUFFER_TYPE_FULL_ALPHA_TEST;
             bool fog_allowed = mode.get_fog_type() != rf::gr::FOG_NOT_ALLOWED;
-            int colorblind_mode = engine::colorblind_mode();
+            int colorblind_mode = colorblind_allowed_ ? engine::colorblind_mode() : 0;
             float dynamic_light_ndotl = engine::dynamic_light_ndotl();
             float pixel_light_overbright = g_level_pixel_light_overbright;
             float alpha_test_threshold = g_alpha_test_threshold;
@@ -166,6 +187,11 @@ namespace gr::d3d11
             if (current_fog_allowed_) {
                 force_update_ = true;
             }
+        }
+
+        void set_colorblind_allowed(bool allowed)
+        {
+            colorblind_allowed_ = allowed;
         }
 
         // Not part of update()'s change detection: the sky room is a scoped property of the draw
@@ -204,6 +230,7 @@ namespace gr::d3d11
         bool current_alpha_test_ = false;
         bool current_fog_allowed_ = false;
         bool force_update_ = true;
+        bool colorblind_allowed_ = true;
         rf::Color current_color_{255, 255, 255};
         int current_colorblind_mode_ = 0;
         bool current_lightmap_only_ = false;
@@ -310,6 +337,16 @@ namespace gr::d3d11
             }
         }
 
+        // strength 0 = no reflection
+        void update_reflection(float strength, ReflectingSurface surface, ID3D11DeviceContext* device_context)
+        {
+            if (current_reflect_strength_ != strength || current_reflect_surface_ != surface) {
+                current_reflect_strength_ = strength;
+                current_reflect_surface_ = surface;
+                update_buffer(device_context);
+            }
+        }
+
         void update_render(float u_offset, float v_offset, float self_illumination, float alpha_test, bool mirror_u,
                            bool mirror_v, const AtxSpec::Color& tint, ID3D11DeviceContext* device_context)
         {
@@ -357,6 +394,8 @@ namespace gr::d3d11
         float current_specular_strength_ = 0.0f;
         float current_specular_gloss_ = 0.0f;
         float current_height_scale_ = 0.0f;
+        float current_reflect_strength_ = 0.0f;
+        ReflectingSurface current_reflect_surface_ = ReflectingSurface::opaque;
     };
 
     class GasRegionBuffer
@@ -405,9 +444,11 @@ namespace gr::d3d11
 
         // detail: also bind tex_handle0's detail texture; detail_material: engine::detail_material for this draw;
         // normal_map: also bind tex_handle0's normal map; glow: how strongly its glow map shows, 0 = not;
-        // specular: how strongly its highlights show, 0 = not; height_map: also bind its height map
+        // specular: how strongly its highlights show, 0 = not; height_map: also bind its height map;
+        // reflection_plane: the plane whose mirror image the draw shows, if this view has it
         void set_textures(int tex_handle0, int tex_handle1 = -1, bool detail = false, int detail_material = 0,
-                          bool normal_map = false, float glow = 0.0f, float specular = 0.0f, bool height_map = false)
+                          bool normal_map = false, float glow = 0.0f, float specular = 0.0f, bool height_map = false,
+                          int reflection_plane = -1)
         {
             if (current_tex_handles_[0] != tex_handle0 || current_tex_handles_[1] != tex_handle1) {
                 current_tex_handles_[0] = tex_handle0;
@@ -444,6 +485,7 @@ namespace gr::d3d11
             bind_glow_map(glow > 0.0f ? tex_handle0 : -1, glow);
             bind_specular_map(specular > 0.0f ? tex_handle0 : -1, specular);
             bind_height_map(height_map ? tex_handle0 : -1);
+            update_plane_reflection(reflection_plane, tex_handle0);
         }
 
         // -1 unbinds
@@ -490,6 +532,19 @@ namespace gr::d3d11
             }
         }
 
+        // The mirror images level faces and liquids show from here on, none when empty. set_mode comes before the
+        // set_textures of a draw that shows one.
+        void set_plane_reflections(std::span<const PlaneReflection> reflections);
+
+        // While set, the mirror image in this plane is drawn: from the next view transform on, what is behind the
+        // plane is dropped. The color-blind filter is left to the view that shows the image.
+        void set_mirror_plane(const rf::Plane* plane);
+
+        bool has_mirror_plane() const
+        {
+            return mirror_plane_.has_value();
+        }
+
         // Null when p2t padded it: wrapping would repeat the padding
         ID3D11ShaderResourceView* detail_texture_view(int bm)
         {
@@ -513,6 +568,7 @@ namespace gr::d3d11
             current_specular_srv_.reset();
             current_height_tex_handle_ = -2;
             current_height_srv_.reset();
+            current_plane_reflection_srv_.reset();
         }
 
         // Ghost-mesh fill constants, ratio 0 = inactive. Never outlives a single mesh draw.
@@ -708,7 +764,8 @@ namespace gr::d3d11
         void update_view_proj_transform(Projection proj, const rf::Vector3& eye_pos, const rf::Matrix3& eye_orient)
         {
             projection_ = proj;
-            view_proj_transform_cbuffer_.update(projection_, eye_pos, eye_orient, device_context_);
+            view_proj_transform_cbuffer_.update(projection_, eye_pos, eye_orient,
+                                                mirror_plane_ ? &*mirror_plane_ : nullptr, device_context_);
             light_grid_.set_view(projection_, eye_pos, eye_orient);
         }
 
@@ -719,6 +776,12 @@ namespace gr::d3d11
             liquid_volume_mask_.update(device_context_);
             caustics_renderer_.update(device_context_, liquid_volume_mask_);
             light_grid_.invalidate();
+        }
+
+        // For a view of its own between the per frame updates
+        void update_gas_regions()
+        {
+            gas_region_buffer_.update(device_context_, projection_);
         }
 
         void rebuild_liquid_volume_mask()
@@ -771,8 +834,10 @@ namespace gr::d3d11
         // so the first differing call after these become live uploads correctly.
         void set_sky_room(bool sky_room)
         {
-            // Also read by the liquid block's sky-ray branch, which runs without caustics, and by detail textures
-            if (engine::underwater_fx() < 2 && !caustics_renderer_.active() && !engine::detail_textures_enabled()) {
+            // Also read by the liquid block's sky-ray branch, which runs without caustics, by detail textures and by
+            // the clipping of a mirror image
+            if (engine::underwater_fx() < 2 && !caustics_renderer_.active() && !engine::detail_textures_enabled()
+                && !mirror_plane_) {
                 return;
             }
             render_mode_cbuffer_.set_sky_room(sky_room, device_context_);
@@ -795,6 +860,17 @@ namespace gr::d3d11
                 return;
             }
             render_mode_cbuffer_.set_liquid_surface(liquid_surface, device_context_);
+        }
+
+        // The reflection plane of the liquid surface being drawn, -1 for none
+        void set_liquid_reflection_plane(int plane)
+        {
+            liquid_reflection_plane_ = plane;
+        }
+
+        int liquid_reflection_plane() const
+        {
+            return liquid_reflection_plane_;
         }
 
         void set_vertex_buffer(ID3D11Buffer* vertex_buffer, UINT stride, UINT slot = 0)
@@ -991,6 +1067,7 @@ namespace gr::d3d11
         void update_glow_constants(float scale);
         void update_specular_map(int tex_handle);
         void update_height_map(int tex_handle);
+        void update_plane_reflection(int plane, int tex_handle);
         void load_texture_render_params(int tex_handle);
         void update_texture_render_constants();
 
@@ -1074,6 +1151,10 @@ namespace gr::d3d11
         std::optional<ID3D11ShaderResourceView*> current_specular_srv_;
         int current_height_tex_handle_ = -2;
         std::optional<ID3D11ShaderResourceView*> current_height_srv_;
+        std::vector<PlaneReflection> plane_reflections_;
+        std::optional<ID3D11ShaderResourceView*> current_plane_reflection_srv_;
+        std::optional<rf::Plane> mirror_plane_;
+        int liquid_reflection_plane_ = -1;
         D3D11_CULL_MODE current_cull_mode_ = D3D11_CULL_NONE;
         std::optional<rf::gr::Mode> current_mode_;
         bool picmip_active_ = false;

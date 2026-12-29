@@ -60,6 +60,10 @@ inline constexpr std::string_view ATX_KEY_HEIGHT_TEXTURE = "texture";
 inline constexpr std::string_view ATX_KEY_HEIGHT_SCALE   = "scale";
 inline constexpr std::string_view ATX_KEY_HEIGHT_ENABLED = "enabled";
 
+// [reflect] keys
+inline constexpr std::string_view ATX_KEY_REFLECT_STRENGTH = "strength";
+inline constexpr std::string_view ATX_KEY_REFLECT_ENABLED  = "enabled";
+
 // [render] keys
 inline constexpr std::string_view ATX_KEY_RENDER_WRAP_U     = "wrap_u";
 inline constexpr std::string_view ATX_KEY_RENDER_WRAP_V     = "wrap_v";
@@ -78,6 +82,7 @@ inline constexpr std::string_view ATX_TABLE_NORMAL       = "normal";
 inline constexpr std::string_view ATX_TABLE_GLOW         = "glow";
 inline constexpr std::string_view ATX_TABLE_SPECULAR     = "specular";
 inline constexpr std::string_view ATX_TABLE_HEIGHT       = "height";
+inline constexpr std::string_view ATX_TABLE_REFLECT      = "reflect";
 inline constexpr std::string_view ATX_TABLE_RENDER       = "render";
 
 // ─── Default values & limits ──────────────────────────────────────────────────
@@ -103,6 +108,8 @@ inline constexpr float  ATX_MIN_SPECULAR_GLOSS      = 1.0f;
 inline constexpr float  ATX_MAX_SPECULAR_GLOSS      = 128.0f;
 inline constexpr float  ATX_DEFAULT_HEIGHT_SCALE    = 0.04f;
 inline constexpr float  ATX_MAX_HEIGHT_SCALE        = 0.25f;
+inline constexpr float  ATX_DEFAULT_REFLECT_STRENGTH = 0.35f;
+inline constexpr float  ATX_MAX_REFLECT_STRENGTH    = 1.0f;
 inline constexpr float  ATX_MAX_SCROLL_SPEED        = 100.0f;
 
 // ─── Parsed structures ────────────────────────────────────────────────────────
@@ -180,6 +187,13 @@ struct AtxSpec
         float scale = ATX_DEFAULT_HEIGHT_SCALE; // depth of black, in repeats of the texture
     };
 
+    // On faces with the Mirrored flag
+    struct Reflect
+    {
+        bool enabled = true;
+        float strength = ATX_DEFAULT_REFLECT_STRENGTH; // 0..1, seen straight on
+    };
+
     // Direct3D 11 renderer only
     struct Render
     {
@@ -209,6 +223,7 @@ struct AtxSpec
     std::optional<Glow> glow;
     std::optional<Specular> specular;
     std::optional<Height> height;
+    std::optional<Reflect> reflect;
     std::optional<Render> render;
 };
 

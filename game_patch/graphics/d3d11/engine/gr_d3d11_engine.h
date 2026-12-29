@@ -43,6 +43,7 @@
 #include "../../glow_map.h"
 #include "../../height_map.h"
 #include "../../normal_map.h"
+#include "../../planar_reflections.h"
 #include "../../specular_map.h"
 #include "../../gr.h"
 
@@ -443,6 +444,21 @@ namespace gr::d3d11::engine
             return std::nullopt;
         }
         return HeightMap{found->bm, found->scale};
+    }
+
+    inline int reflection_plane(const rf::GFace& face)
+    {
+        return planar_reflections_plane(face);
+    }
+
+    inline float reflection_strength(int bm_handle)
+    {
+        return planar_reflections_strength(bm_handle);
+    }
+
+    inline int liquid_reflection_plane(const rf::GRoom* room)
+    {
+        return planar_reflections_liquid_plane(room);
     }
 
     inline bool read_file(const char* filename, std::vector<std::byte>& out)

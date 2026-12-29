@@ -195,9 +195,9 @@ namespace gr::d3d11
     struct SolidBatch
     {
         SolidBatch(int start_index, int num_indices, int base_vertex, std::array<int, 2> textures, rf::gr::Mode mode,
-                   bool detail) :
+                   bool detail, int reflection_plane = -1) :
             start_index{start_index}, num_indices{num_indices}, base_vertex{base_vertex}, textures{textures},
-            mode{mode}, detail{detail}
+            mode{mode}, detail{detail}, reflection_plane{reflection_plane}
         {}
 
         int start_index;
@@ -206,6 +206,7 @@ namespace gr::d3d11
         std::array<int, 2> textures;
         rf::gr::Mode mode;
         bool detail; // false for level decals
+        int reflection_plane;
     };
 
     // What of a cache casts light shadows. The indices are absolute: base vertex 0.
@@ -352,7 +353,9 @@ namespace gr::d3d11
                 b.mode.get_alpha_blend(), b.textures[0]);
             const bool solid_surface = b.detail && what != FaceRenderType::liquid;
             render_context.set_textures(b.textures[0], lightmap_bm, b.detail, detail_material, solid_surface,
-                                        b.detail ? 1.0f : 0.0f, solid_surface ? 1.0f : 0.0f, solid_surface);
+                                        b.detail ? 1.0f : 0.0f, solid_surface ? 1.0f : 0.0f, solid_surface,
+                                        what == FaceRenderType::liquid ? render_context.liquid_reflection_plane()
+                                                                       : b.reflection_plane);
             render_context.draw_indexed(b.num_indices, b.start_index, b.base_vertex);
         }
         render_context.set_suppress_texture_uv_scale(false);
@@ -432,8 +435,8 @@ namespace gr::d3d11
     class GRenderCacheBuilder
     {
     private:
-        // render_type, texture_1, texture_2
-        using FaceBatchKey = std::tuple<FaceRenderType, int, int>;
+        // render_type, texture_1, texture_2, reflection plane
+        using FaceBatchKey = std::tuple<FaceRenderType, int, int, int>;
         // render_type, texture_1, texture_2, mode
         using DecalPolyBatchKey = std::tuple<FaceRenderType, int, int, rf::gr::Mode>;
 
@@ -488,7 +491,7 @@ namespace gr::d3d11
 
         void add_solid(rf::GSolid* solid);
         void add_room(rf::GRoom* room, rf::GSolid* solid);
-        void add_face(rf::GFace* face, rf::GSolid* solid);
+        void add_face(rf::GFace* face, rf::GSolid* solid, bool can_reflect = false);
         GRenderCache build(ID3D11Device* device);
 
         int get_num_verts() const
@@ -550,7 +553,7 @@ namespace gr::d3d11
         }
         link_faces_to_texture_movers(room->face_list, solid);
         for (rf::GFace& face : room->face_list) {
-            add_face(&face, solid);
+            add_face(&face, solid, !is_sky_);
         }
         // Only iterate detail_rooms for non-detail rooms. Detail rooms should never
         // have sub-detail rooms in Red Faction. After RF2-style geomod, the boolean
@@ -580,7 +583,7 @@ namespace gr::d3d11
         return FaceRenderType::opaque;
     }
 
-    void GRenderCacheBuilder::add_face(rf::GFace* face, rf::GSolid* solid)
+    void GRenderCacheBuilder::add_face(rf::GFace* face, rf::GSolid* solid, bool can_reflect)
     {
         // Drop "Show Sky" flag from skybox faces in levels where it causes issues
         if (is_sky_ && face->attributes.is_show_sky() && is_sky_fix_) {
@@ -636,7 +639,8 @@ namespace gr::d3d11
         // not have to split them into batches. The key stays negative-but-not--1 so the alpha
         // render mode a face gets is still the one it would have had.
         FaceBatchKey key = std::make_tuple(render_type, face_tex,
-                                           af_chart >= 0 ? af_lightmap_batch_key : lightmap_tex);
+                                           af_chart >= 0 ? af_lightmap_batch_key : lightmap_tex,
+                                           can_reflect ? engine::reflection_plane(*face) : -1);
         // Terrain shading covers the chunk's faces with no surface: the ones Build Geometry emitted and
         // the crater faces RF2 carving adds. Anything else in a chunk room keeps the ordinary batches.
         std::vector<std::pair<rf::GFace*, alpine_terrain::FaceKind>>* terrain_list = nullptr;
@@ -847,7 +851,7 @@ namespace gr::d3d11
         for (auto& e : batched_faces_) {
             const GRenderCacheBuilder::FaceBatchKey& key = e.first;
             auto& faces = e.second;
-            auto [render_type, texture_1, texture_2] = key;
+            auto [render_type, texture_1, texture_2, reflection_plane] = key;
             std::size_t start_index = ib_data.size();
             constexpr std::size_t base_vertex = 0;
 
@@ -884,7 +888,7 @@ namespace gr::d3d11
                     ? flat_display_face_mode(options_.display_mode)
                     : determine_face_mode(render_type, texture_2 != -1, is_sky_);
                 batches.get_batches(render_type).emplace_back(
-                    start_index, num_indices, base_vertex, textures, mode, true
+                    start_index, num_indices, base_vertex, textures, mode, true, reflection_plane
                 );
                 if (!options_.shadow_casters_left_out) {
                     const AtxSpec::Render* render = engine::texture_render_params(texture_1);
@@ -1495,7 +1499,8 @@ namespace gr::d3d11
         render_context.set_mode(mode_, {255, 255, 255, 255}, rf::gr::show_lightmaps);
         const int detail_material =
             engine::detail_material(engine::DetailDraw::liquid_surface, mode_.get_alpha_blend(), bitmap_);
-        render_context.set_textures(bitmap_, -1, true, detail_material, false, 1.0f);
+        render_context.set_textures(bitmap_, -1, true, detail_material, false, 1.0f, 0.0f, false,
+                                    render_context.liquid_reflection_plane());
         render_context.draw_indexed(static_cast<int>(inds_.size()), 0, 0);
         render_context.set_suppress_texture_uv_scale(false);
     }
@@ -1512,6 +1517,7 @@ namespace gr::d3d11
         pixel_shader_no_gas_ = shader_manager.get_pixel_shader(PixelShaderId::standard_no_gas);
         terrain_pixel_shader_ = shader_manager.get_pixel_shader(PixelShaderId::terrain);
         terrain_pixel_shader_no_gas_ = shader_manager.get_pixel_shader(PixelShaderId::terrain_no_gas);
+        terrain_pixel_shader_mirror_ = shader_manager.get_pixel_shader(PixelShaderId::terrain_mirror);
     }
 
     SolidRenderer::~SolidRenderer()
@@ -1697,7 +1703,9 @@ namespace gr::d3d11
         render_context_.set_mode(determine_face_mode(FaceRenderType::opaque, false, false),
                                  {255, 255, 255, 255}, rf::gr::show_lightmaps);
         const bool gas = render_context_.has_gas_regions();
-        render_context_.set_pixel_shader(gas ? terrain_pixel_shader_ : terrain_pixel_shader_no_gas_);
+        render_context_.set_pixel_shader(render_context_.has_mirror_plane() ? terrain_pixel_shader_mirror_
+                                         : gas                              ? terrain_pixel_shader_
+                                                                            : terrain_pixel_shader_no_gas_);
         cache.render_terrain(render_context_, [this](const TerrainBatch& b) {
             if (b.terrain != bound_terrain_) {
                 if (!terrain_renderer_.bind(context_, render_context_, b.terrain)) {
@@ -2009,6 +2017,7 @@ namespace gr::d3d11
         // determine_face_mode gives every liquid batch alpha_detail_fullbright_mode, so the pass is
         // always alpha blended with fog allowed - what the shader's distance opacity assumes.
         render_context_.set_liquid_surface(true);
+        render_context_.set_liquid_reflection_plane(engine::liquid_reflection_plane(room));
         render_context_.update_lights(PointLights::none);
         before_render(rf::zero_vector, rf::identity_matrix);
         float surface_y = 0.0f;
@@ -2024,6 +2033,7 @@ namespace gr::d3d11
             render_room_faces(solid, room, FaceRenderType::liquid);
         }
         render_context_.set_liquid_surface(false);
+        render_context_.set_liquid_reflection_plane(-1);
     }
 
     bool SolidRenderer::render_moving_liquid_surface(rf::GRoom* room, float surface_y)

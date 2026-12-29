@@ -108,6 +108,7 @@ Notes:
 - Without a valid `texture` name, the section is ignored, and the automatic version can still show. Use `enabled = false` to turn that off.
 - The normal map is laid over the texture exactly, and wraps and scrolls with it. It can usually have a different size (see [Map sizes](#map-sizes)). Give it mipmaps, or it shimmers at a distance.
 - It works on level geometry, movers, meshes, and terrain layers and craters, but not on see-through detail brushes, terrain overlays, terrain decorations, liquids or decals.
+- On see-through level faces that are mirrored, a normal map only distorts the [reflection](#reflect).
 - On lightmapped surfaces, bumps follow the level's static lights where the lightmap shows their light. Directional Lights and the sun don't bring out baked bumps.
 - Tube lights, dynamic or static, never bring out bumps.
 - Meshes in levels that use vertex lighting don't show normal maps.
@@ -178,6 +179,23 @@ Notes:
 - Meshes in levels that use vertex lighting don't show depth.
 - Players can turn it off with the `Parallax` option or `r_parallax`.
 
+## `[reflect]`
+
+Direct3D 11 renderer only. Sets how strongly level faces with this texture reflect. Only faces with `Mirrored` ticked in the level editor's `Face Properties` reflect at all; see [Reflections](LIGHTING.md#reflections).
+
+| Key | Values | Description |
+| --- | --- | --- |
+| `strength` | `0` to `1` | How much of the reflection covers the texture when seen straight on. `1` is a perfect mirror. Default: 0.35. |
+| `enabled` | `true`, `false` | `false` keeps faces with this texture from reflecting. Default: `true`. |
+
+Notes:
+
+- Without this section, mirrored faces with the texture reflect at the default strength.
+- Reflections get up to twice as strong at flat angles.
+- With a normal map, its bumps distort the reflection slightly.
+- See-through parts of a blended texture reflect too, so glass can.
+- It has no effect on meshes, movers, terrain, liquids or decals.
+
 ## Map sizes
 
 A `[normal]`, `[glow]`, `[specular]` or `[height]` map can have a different size from the texture. The exception is old levels that need the power-of-two texture fix, where sizes that are not a power of two get padded. There, the map isn't shown unless it and the texture are padded by the same proportion in each direction, and a `[height]` map isn't shown if either is padded at all. To be safe, give both the same size, and make either both or neither a compressed `dds`, which is never padded.
@@ -186,4 +204,4 @@ A `[detail]` texture can have any size, and so can the `[normal]` map of a terra
 
 ## In the level editor
 
-`Animate Textures` on the `View` menu plays and scrolls ATX textures in the 3D view (Direct3D 11 renderer only). Play once textures repeat there. `format`, `alpha_mask`, the `color` in `[render]`, `[detail]`, `[normal]`, `[glow]`, `[specular]` and `[height]` aren't shown.
+`Animate Textures` on the `View` menu plays and scrolls ATX textures in the 3D view (Direct3D 11 renderer only). Play once textures repeat there. `format`, `alpha_mask`, the `color` in `[render]`, `[detail]`, `[normal]`, `[glow]`, `[specular]`, `[height]` and `[reflect]` aren't shown.

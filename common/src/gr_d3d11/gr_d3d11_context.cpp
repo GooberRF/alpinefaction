@@ -29,6 +29,9 @@ namespace gr::d3d11
         // height_tex and specular_tex in standard_ps.hlsl
         constexpr UINT height_srv_slot = 52;
         constexpr UINT specular_srv_slot = 53;
+        // plane_reflection_tex and plane_reflection_samp in standard_ps.hlsl
+        constexpr UINT plane_reflection_srv_slot = 54;
+        constexpr UINT plane_reflection_sampler_slot = 11;
         // light_shadow_sampler in standard_ps.hlsl
         constexpr UINT light_shadow_sampler_slot = 10;
 
@@ -101,6 +104,8 @@ namespace gr::d3d11
         // The pixel shader expects it even while no light has a shadow map. Nothing else uses the slot.
         ID3D11SamplerState* light_shadow_sampler = state_manager_.get_light_shadow_sampler_state();
         device_context_->PSSetSamplers(light_shadow_sampler_slot, 1, &light_shadow_sampler);
+        ID3D11SamplerState* plane_reflection_sampler = state_manager_.get_plane_reflection_sampler_state();
+        device_context_->PSSetSamplers(plane_reflection_sampler_slot, 1, &plane_reflection_sampler);
     }
 
     void RenderContext::bind_cbuffers()
@@ -261,6 +266,46 @@ namespace gr::d3d11
         }
     }
 
+    void RenderContext::set_plane_reflections(std::span<const PlaneReflection> reflections)
+    {
+        plane_reflections_.assign(reflections.begin(), reflections.end());
+        if (reflections.empty()) {
+            // The images are about to be drawn to
+            update_plane_reflection(-1, -1);
+        }
+    }
+
+    void RenderContext::set_mirror_plane(const rf::Plane* plane)
+    {
+        mirror_plane_ = plane ? std::optional{*plane} : std::nullopt;
+        render_mode_cbuffer_.set_colorblind_allowed(!plane);
+    }
+
+    void RenderContext::update_plane_reflection(int plane, int tex_handle)
+    {
+        float strength = 0.0f;
+        ReflectingSurface surface = ReflectingSurface::opaque;
+        ID3D11ShaderResourceView* srv = nullptr;
+        if (plane >= 0) {
+            const auto it = std::ranges::find(plane_reflections_, plane, &PlaneReflection::plane);
+            if (it != plane_reflections_.end()) {
+                strength = it->liquid ? it->fade : engine::reflection_strength(tex_handle) * it->fade;
+                srv = strength > 0.0f ? texture_manager_.lookup_texture(it->bm) : nullptr;
+                if (srv && it->liquid) {
+                    surface = ReflectingSurface::liquid;
+                }
+                else if (srv && current_mode_ && current_mode_->get_alpha_blend() != rf::gr::ALPHA_BLEND_NONE) {
+                    surface = ReflectingSurface::blended;
+                }
+            }
+        }
+        texture_scale_cbuffer_.update_reflection(srv ? strength : 0.0f, surface, device_context_);
+        if (current_plane_reflection_srv_ != srv) {
+            current_plane_reflection_srv_ = srv;
+            device_context_->PSSetShaderResources(plane_reflection_srv_slot, 1, &srv);
+        }
+    }
+
     // Follows the texture's own lookup, which locks the bitmap when its GPU texture has to be created
     void RenderContext::load_texture_render_params(int tex_handle)
     {
@@ -378,8 +423,12 @@ namespace gr::d3d11
         // Only the pixel shader reads it
         std::array<float, 3> eye_pos;
         float _pad;
+        std::array<float, 4> mirror_clip;
+        std::array<float, 4> screen_to_mirror;
     };
     static_assert(offsetof(ViewProjTransformBufferData, eye_pos) == 112);
+    static_assert(offsetof(ViewProjTransformBufferData, mirror_clip) == 128);
+    static_assert(offsetof(ViewProjTransformBufferData, screen_to_mirror) == 144);
     static_assert(sizeof(ViewProjTransformBufferData) % 16 == 0);
 
     ViewProjTransformBuffer::ViewProjTransformBuffer(ID3D11Device* device)
@@ -394,12 +443,28 @@ namespace gr::d3d11
     }
 
     void ViewProjTransformBuffer::update(const Projection& proj, const rf::Vector3& eye_pos,
-        const rf::Matrix3& eye_orient, ID3D11DeviceContext* device_context)
+        const rf::Matrix3& eye_orient, const rf::Plane* clip_plane, ID3D11DeviceContext* device_context)
     {
         ViewProjTransformBufferData data{};
         data.view_mat = build_view_matrix(eye_pos, eye_orient);
         data.proj_mat = proj.matrix();
         data.eye_pos = {eye_pos.x, eye_pos.y, eye_pos.z};
+        const auto [origin_x, origin_y] = viewport_origin();
+        const float px_x = 1.0f / static_cast<float>(std::max(rf::gr::screen.clip_width, 1));
+        const float px_y = 1.0f / static_cast<float>(std::max(rf::gr::screen.clip_height, 1));
+        data.screen_to_mirror = {1.0f + origin_x * px_x, -origin_y * px_y, -px_x, px_y};
+        if (clip_plane) {
+            // In terms of the screen position and view depth, which pre-transformed vertices have too
+            const float right = clip_plane->normal.dot_prod(eye_orient.rvec) / proj.scale_x();
+            const float up = clip_plane->normal.dot_prod(eye_orient.uvec) / proj.scale_y();
+            const float forward = clip_plane->normal.dot_prod(eye_orient.fvec);
+            data.mirror_clip = {
+                2.0f * right * px_x,
+                -2.0f * up * px_y,
+                forward - right * (1.0f + 2.0f * origin_x * px_x) + up * (1.0f + 2.0f * origin_y * px_y),
+                clip_plane->distance_to_point(eye_pos),
+            };
+        }
 
         D3D11_MAPPED_SUBRESOURCE mapped_subres;
         DF_GR_D3D11_CHECK_HR(
@@ -722,9 +787,9 @@ namespace gr::d3d11
         float tex1_lightmap;
         std::array<float, 2> tex0_mirror;
         std::array<float, 3> tex0_tint;
-        float _pad0;
+        float reflect_strength;
         std::array<float, 3> glow_color;
-        float _pad1;
+        float reflect_surface;
         float specular_strength;
         float specular_gloss;
         float height_scale;
@@ -744,7 +809,9 @@ namespace gr::d3d11
     static_assert(offsetof(TextureScaleBufferData, tex1_lightmap) == 52);
     static_assert(offsetof(TextureScaleBufferData, tex0_mirror) == 56);
     static_assert(offsetof(TextureScaleBufferData, tex0_tint) == 64);
+    static_assert(offsetof(TextureScaleBufferData, reflect_strength) == 76);
     static_assert(offsetof(TextureScaleBufferData, glow_color) == 80);
+    static_assert(offsetof(TextureScaleBufferData, reflect_surface) == 92);
     static_assert(offsetof(TextureScaleBufferData, specular_strength) == 96);
     static_assert(offsetof(TextureScaleBufferData, specular_gloss) == 100);
     static_assert(offsetof(TextureScaleBufferData, height_scale) == 104);
@@ -788,6 +855,8 @@ namespace gr::d3d11
         data.specular_strength = current_specular_strength_;
         data.specular_gloss = current_specular_gloss_;
         data.height_scale = current_height_scale_;
+        data.reflect_strength = current_reflect_strength_;
+        data.reflect_surface = static_cast<float>(current_reflect_surface_);
 
         D3D11_MAPPED_SUBRESOURCE mapped_subres;
         DF_GR_D3D11_CHECK_HR(

@@ -26,6 +26,7 @@
 #include "../graphics/glow_map.h"
 #include "../graphics/height_map.h"
 #include "../graphics/normal_map.h"
+#include "../graphics/planar_reflections.h"
 #include "../graphics/specular_map.h"
 #include "../graphics/weather.h"
 #include "../graphics/scene_capture.h"
@@ -319,6 +320,7 @@ FunHook<int(rf::String&, rf::String&, char*)> level_load_hook{
         glow_map_level_reset();
         specular_map_level_reset();
         height_map_level_reset();
+        planar_reflections_level_reset();
         particle_sim_level_reset();
         alpine_camera_clear_static_mode();
         if (!save_filename.empty())

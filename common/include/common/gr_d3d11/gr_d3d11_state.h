@@ -95,6 +95,8 @@ namespace gr::d3d11
 
         // Compares with the reversed depth of a light shadow map
         ID3D11SamplerState* get_light_shadow_sampler_state();
+        // Linear and clamped whatever the texture filter
+        ID3D11SamplerState* get_plane_reflection_sampler_state();
 
     private:
         ComPtr<ID3D11RasterizerState> create_rasterizer_state(D3D11_CULL_MODE cull_mode, int depth_bias, bool depth_clip_enable,
@@ -120,5 +122,6 @@ namespace gr::d3d11
         ComPtr<ID3D11BlendState> alpha_to_coverage_blend_state_;
 
         ComPtr<ID3D11SamplerState> light_shadow_sampler_state_;
+        ComPtr<ID3D11SamplerState> plane_reflection_sampler_state_;
     };
 }

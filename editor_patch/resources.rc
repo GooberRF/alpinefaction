@@ -160,6 +160,8 @@ FONT 8, "MS Sans Serif", 0, 0, 1
     CONTROL         "Alpha:", -1, "Static", 0x50020000, 183, 246, 21, 8, 0x00000000
     CONTROL         "", 1590, "Static", 0x50020000, 209, 243, 50, 14, 0x00000200
     CONTROL         "Contains Plankton", 1217, "Button", 0x50010006, 21, 263, 73, 10, 0x00000000
+    LTEXT           "Reflection:", IDC_LIQUID_REFLECT_LABEL, 147, 264, 40, 8
+    COMBOBOX        IDC_LIQUID_REFLECT, 188, 261, 74, 64, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     GROUPBOX        "Baked Light Emission", IDC_LIQUID_EMIT_GROUP, 14, 277, 247, 64
     LTEXT           "Emits light:", IDC_LIQUID_EMIT_MODE_LABEL, 21, 292, 40, 8
     COMBOBOX        IDC_LIQUID_EMIT_MODE, 64, 290, 80, 64, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP

@@ -45,6 +45,7 @@
 #include "detail_texture.h"
 #include "height_map.h"
 #include "normal_map.h"
+#include "planar_reflections.h"
 #include "../misc/alpine_options.h"
 #include "../hud/multi_spectate.h"
 #include "../multi/demo/demo.h"
@@ -1059,6 +1060,7 @@ void gr_apply_patch()
 
     // Display_Projection scene capture
     scene_capture_apply_patch();
+    planar_reflections_apply_patch();
 
     if (!headless_bot_graphics_bypass) {
         const bool use_d3d11_renderer =

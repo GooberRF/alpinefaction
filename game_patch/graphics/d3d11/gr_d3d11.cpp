@@ -810,6 +810,8 @@ namespace gr::d3d11
         // and must not outlive the frame's meshes.
         outline_renderer_->discard_pending();
         dyn_geo_renderer_->flush();
+        // They are of this frame's main view
+        render_context_->set_plane_reflections({});
         entity_shadow_renderer_->render_debug_overlay(context_);
         entity_shadow_renderer_->unbind_shadow_resources(context_);
         if (msaa_render_target_) {
@@ -989,6 +991,7 @@ namespace gr::d3d11
     {
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
+        render_context_->set_plane_reflections({});
         if (bm_handle != -1) {
             ID3D11RenderTargetView* const render_target_view =
                 texture_manager_->lookup_render_target(bm_handle);
@@ -1066,6 +1069,13 @@ namespace gr::d3d11
                                                     want_depth ? scene_depth_.mode() : 0.0f);
         }
         render_context_->update_view_proj_transform(proj);
+        // Gas is described once per frame from the main eye
+        if (in_mirror_pass() || gas_regions_mirrored_) {
+            gas_regions_mirrored_ = in_mirror_pass();
+            if (render_context_->has_gas_regions()) {
+                render_context_->update_gas_regions();
+            }
+        }
         // Only initialize outlines when rendering to the back buffer, and only after the
         // projection is applied: begin_frame saves render_context_->projection() as the scene's.
         // The rail gun scanner calls setup_3d while rendering to a small texture;
@@ -1087,7 +1097,8 @@ namespace gr::d3d11
         dyn_geo_renderer_->flush();
 
         // Generate entity shadow map before rendering the scene
-        entity_shadow_renderer_->generate_shadow_map(context_, *render_context_, rf::gr::eye_pos);
+        entity_shadow_renderer_->generate_shadow_map(context_, *render_context_,
+                                                     mirror_pass_main_eye_.value_or(rf::gr::eye_pos));
 
         // Other views use the light shadows of the last main one
         if (render_target_bm_handle_ == -1 && solid == rf::level.geometry) {
@@ -1218,6 +1229,25 @@ namespace gr::d3d11
         return particle_renderer_->draw_weather(draw);
     }
 
+    void Renderer::begin_mirror_pass(const rf::Plane& plane, const rf::Vector3& main_eye_pos)
+    {
+        mirror_pass_main_eye_ = main_eye_pos;
+        render_context_->set_mirror_plane(&plane);
+    }
+
+    void Renderer::end_mirror_pass()
+    {
+        particle_renderer_->flush_batch();
+        dyn_geo_renderer_->flush();
+        mirror_pass_main_eye_.reset();
+        render_context_->set_mirror_plane(nullptr);
+    }
+
+    void Renderer::set_plane_reflections(std::span<const PlaneReflection> reflections)
+    {
+        render_context_->set_plane_reflections(reflections);
+    }
+
     void Renderer::render_sky_room(rf::GRoom *room, rf::Vector3& out_sky_transform_pos, rf::Matrix3& out_sky_transform_orient)
     {
         particle_renderer_->flush_batch();
@@ -1232,6 +1262,9 @@ namespace gr::d3d11
 
     void Renderer::render_room_liquid_surface(rf::GSolid* solid, rf::GRoom* room)
     {
+        if (in_mirror_pass()) {
+            return;
+        }
         // The room's sorted particles drawn ahead of the surface are still batched
         particle_renderer_->flush_batch();
         // Flush outlines before liquid renders. An outline that isn't fading writes

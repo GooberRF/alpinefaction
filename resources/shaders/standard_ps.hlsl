@@ -90,9 +90,9 @@ cbuffer TextureScaleBuffer : register(b2)
     float tex1_lightmap;      // tex1 is the surface's lightmap
     float2 tex0_mirror;       // 1 on the axes where every second tile of the texture is mirrored
     float3 tex0_tint;         // multiplies the texture's color
-    float _ts_pad0;
+    float reflect_strength;   // of plane_reflection_tex seen straight on, on a liquid a factor of it, 0 = none
     float3 glow_color;        // multiplies glow_tex, 0 = no glow map
-    float _ts_pad1;
+    float reflect_surface;    // what shows it: 0 opaque face, 1 alpha blended face, 2 liquid
     float specular_strength;  // of the highlights lights leave on tex0, 0 = none
     float specular_gloss;     // their Blinn-Phong exponent
     float height_scale;       // depth of height_tex's black in repeats of tex0, 0 = no height map
@@ -244,6 +244,10 @@ cbuffer ViewProjTransformBuffer : register(b12)
     float4x3 view_mat;
     float4x4 proj_mat;
     float3 eye_pos;
+    float _vp_pad;
+    float4 mirror_clip;       // over (screen x, screen y, 1) * view depth and 1: below 0 is behind the plane whose
+                              // mirror image is drawn. 0 in other views.
+    float4 screen_to_mirror;  // xy + screen position * zw: where plane_reflection_tex shows a pixel's mirror image
 };
 
 Texture2D tex0;
@@ -270,6 +274,9 @@ Texture2D        glow_tex    : register(t51);
 Texture2D        height_tex  : register(t52);
 // How strongly tex0 shines (b2 specular_*), red
 Texture2D        specular_tex : register(t53);
+// The scene seen from the eye's mirror image behind the plane of the face, so flipped left to right (b2 reflect_*)
+Texture2D        plane_reflection_tex  : register(t54);
+SamplerState     plane_reflection_samp : register(s11);
 
 // What samples height_tex and specular_tex: as the texture they lie on, which on terrain is the crater's
 #ifdef TERRAIN
@@ -1099,12 +1106,100 @@ float3 add_scene_lights(float3 light_color, float2 screen_pos, float4 world_pos_
     return light_color;
 }
 
+// Terrain has a shader of its own for mirror images, so that other views of it are drawn without a discard
+#if !defined(TERRAIN) || defined(MIRROR_IMAGE)
+#define MIRROR_CLIP
+#endif
+
+// Drops what is behind the plane whose mirror image is being drawn. The sky's geometry isn't where it is seen.
+float distance_from_mirror(VsOutput input)
+{
+    return input.world_pos_and_depth.w * dot(float3(input.pos.xy, 1.0f), mirror_clip.xyz) + mirror_clip.w;
+}
+
+void clip_behind_mirror(VsOutput input)
+{
+    clip(sky_room > 0.5f ? 0.0f : distance_from_mirror(input));
+}
+
+#if !defined(TERRAIN) && !defined(INSTANCE_LIGHT)
+// How strongly a liquid shows its mirror image seen straight on, at the flattest angle, and how it grows in between
+static const float liquid_reflect_facing = 0.08f;
+static const float liquid_reflect_grazing = 0.85f;
+static const float liquid_reflect_power = 3.0f;
+// Waves shift the image as if what it shows were this far from the surface, by no more than the image goes on below it
+// and not past the horizon
+static const float liquid_reflect_distance = 0.5f;
+static const float liquid_reflect_max_shift = 0.15f; // liquid_clip_depth in planar_reflections.cpp
+// The slope of the waves: brightness of the liquid's texture over this part of a repeat
+static const float liquid_wave_reach = 1.0f / 32.0f;
+static const float liquid_wave_slope = 1.0f;
+
+// The surface normal with the waves of the liquid's texture, which its waveform and scroll rate move. Fades out where
+// pixels get larger than what the slope is taken over.
+float3 liquid_wave_normal(float3 norm, float2 uv, float2 duvx, float2 duvy, float3 dpx, float3 dpy)
+{
+    float footprint = sqrt(max(dot(duvx, duvx), dot(duvy, duvy))) / liquid_wave_reach;
+    float2 reach = float2(liquid_wave_reach, 0.0f);
+    float3 t;
+    t.x = tex0_height(uv - reach.xy, duvx, duvy) - tex0_height(uv + reach.xy, duvx, duvy);
+    t.y = tex0_height(uv + reach.yx, duvx, duvy) - tex0_height(uv - reach.yx, duvx, duvy);
+    t.xy *= liquid_wave_slope * saturate(2.0f - footprint);
+    t.z = 1.0f;
+    return tilt_normal(norm, t, dpx, dpy, duvx, duvy);
+}
+
+// Where the waves of a liquid take the lookup of its mirror image
+float2 liquid_wave_shift(VsOutput input, float3 norm, float3 wave_norm)
+{
+    float3 to_pixel = normalize(input.world_pos_and_depth.xyz - eye_pos);
+    float3 turn = reflect(to_pixel, wave_norm) - reflect(to_pixel, norm);
+    float3 shift = (turn - 2.0f * dot(turn, norm) * norm) * liquid_reflect_distance;
+    float limit = min(liquid_reflect_max_shift, 0.5f * dot(eye_pos - input.world_pos_and_depth.xyz, norm));
+    shift *= limit / max(length(shift), limit);
+    float2 view_shift = mul(float4(shift, 0.0f), view_mat).xy;
+    return view_shift * float2(proj_mat[0][0], proj_mat[1][1]) / (2.0f * max(input.world_pos_and_depth.w, 0.5f));
+}
+
+// The mirror image over the finished color, stronger at a grazing angle. The reflected scene has its own fog, and its
+// own gas from the plane on.
+float4 add_plane_reflection(float4 target, VsOutput input, float3 bump_norm, float3 gas_color, float gas_transmittance)
+{
+    float3 norm = normalize(input.norm);
+    bool liquid = reflect_surface > 1.5f;
+    float grazing = 1.0f - saturate(dot(normalize(eye_pos - input.world_pos_and_depth.xyz), norm));
+    float strength = liquid
+        ? reflect_strength * lerp(liquid_reflect_facing, liquid_reflect_grazing, pow(grazing, liquid_reflect_power))
+        : saturate(reflect_strength * (1.0f + grazing * grazing * grazing * grazing));
+    // The grain that automatic normals make of a texture would only look like noise
+    float2 tilt = normal_source < 1.5f ? mul(float4(normalize(bump_norm) - norm, 0.0f), view_mat).xy : 0.0f;
+    float2 shift = liquid ? liquid_wave_shift(input, norm, normalize(bump_norm)) : tilt * 0.05f;
+    // One texel of the image away from where things touch the plane: past that edge the image is empty
+    float3 view_pos = mul(float4(input.world_pos_and_depth.xyz, 1.0f), view_mat).xyz;
+    float3 view_norm = mul(float4(norm, 0.0f), view_mat).xyz;
+    float2 away = view_pos.xy * view_norm.z / view_pos.z - view_norm.xy;
+    away *= 2.0f / max(length(away), 0.1f);
+    float2 mirror_pos = input.pos.xy + float2(away.x, -away.y);
+    float2 uv = screen_to_mirror.xy + mirror_pos * screen_to_mirror.zw - shift;
+    float3 reflection = plane_reflection_tex.SampleLevel(plane_reflection_samp, uv, 0.0f).rgb;
+    reflection = reflection * gas_transmittance + gas_color;
+    if (reflect_surface < 0.5f) {
+        target.rgb = lerp(target.rgb, reflection, strength);
+        return target;
+    }
+    float alpha = strength + (1.0f - strength) * target.a;
+    target.rgb = (reflection * strength + target.rgb * target.a * (1.0f - strength)) / max(alpha, 1e-4f);
+    target.a = alpha;
+    return target;
+}
+#endif
+
 // Everything after the light is known: self-illumination, emissive override, caustics, entity
-// shadows, liquid and fog, gas and colorblind. `norm` shades; input.norm only tells pre-transformed
-// vertices apart. `highlight` is light over the texture's color. `glow` is the least the lit and shadowed
-// color can be, and `emissive` adds to it under the fog.
+// shadows, liquid and fog, gas, the plane's reflection and colorblind. `norm` shades; input.norm only tells
+// pre-transformed vertices apart. `highlight` is light over the texture's color. `glow` is the least the lit and
+// shadowed color can be, and `emissive` adds to it under the fog. `bump_norm` tilts the reflection.
 float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 light_color, float3 highlight,
-                       float3 norm, float3 glow, float3 emissive)
+                       float3 norm, float3 bump_norm, float3 glow, float3 emissive)
 {
     // Self-illumination sets a minimum brightness floor (matches stock engine behavior).
     if (self_illumination > 0.0f) {
@@ -1441,6 +1536,8 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
     // Transmittance (dimming) is always applied so sprites behind gas appear occluded.
     // Gas color accumulation is only added when fog is allowed, to avoid artifacts with
     // additive blending (e.g. muzzle flash) where the background already contains the gas color.
+    float3 gas_accumulated = float3(0, 0, 0);
+    float gas_transmittance = 1.0f;
 #if MAX_GAS_REGIONS > 0
     float3 gas_world_pos = input.world_pos_and_depth.xyz;
     int gas_count = min(num_gas_regions, MAX_GAS_REGIONS);
@@ -1457,12 +1554,16 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
         float3 to_pixel = gas_world_pos - ray_origin;
         float ray_len = length(to_pixel);
         float3 ray_dir = to_pixel / max(ray_len, 0.0001f);
+        // A mirror image's rays start at the plane, the view that shows it adds the gas in front
+        float ray_start = 0.0f;
+#ifdef MIRROR_CLIP
+        if (mirror_clip.w < 0.0f) {
+            ray_start = ray_len * saturate(mirror_clip.w / min(mirror_clip.w - distance_from_mirror(input), -1e-4f));
+        }
+#endif
 
         // Composite each region independently via Beer-Lambert extinction.
         // For overlapping regions this is physically correct (optical depths add).
-        float3 gas_accumulated = float3(0, 0, 0);
-        float gas_transmittance = 1.0f;
-
         for (int gi = 0; gi < gas_count; gi++) {
             float t_enter, t_exit;
             bool hit = false;
@@ -1476,7 +1577,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
                 float disc = b * b - c;
                 if (disc > 0.0f) {
                     float sq = sqrt(disc);
-                    t_enter = max(-b - sq, 0.0f);
+                    t_enter = max(-b - sq, ray_start);
                     t_exit = min(-b + sq, ray_len);
                     hit = (t_exit > t_enter);
                 }
@@ -1498,7 +1599,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
                 float3 t1 = ( gas_regions[gi].extents - local_origin) * inv_dir;
                 float3 tmin_v = min(t0, t1);
                 float3 tmax_v = max(t0, t1);
-                t_enter = max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, 0.0f));
+                t_enter = max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, ray_start));
                 t_exit = min(min(tmax_v.x, tmax_v.y), min(tmax_v.z, ray_len));
                 hit = (t_exit > t_enter);
             }
@@ -1518,6 +1619,12 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
     }
 #endif
 
+#if !defined(TERRAIN) && !defined(INSTANCE_LIGHT)
+    [branch] if (reflect_strength > 0.0f && disable_textures < 0.5f) {
+        target = add_plane_reflection(target, input, bump_norm, gas_accumulated, gas_transmittance);
+    }
+#endif
+
     if (colorblind_mode > 0.5f) {
         target.rgb = saturate(apply_colorblind(target.rgb));
     }
@@ -1529,6 +1636,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
 
 float4 main(VsOutput input) : SV_TARGET
 {
+    clip_behind_mirror(input);
 #ifdef INSTANCE_LIGHT
     // Ordered (4x4 Bayer) screen-door fade: keeps inst_keep of the pixels, opaque and depth-written.
     uint2 cell = (uint2)input.pos.xy & 3u;
@@ -1588,6 +1696,7 @@ float4 main(VsOutput input) : SV_TARGET
 
     float3 light_color;
     float3 highlight = float3(0.0f, 0.0f, 0.0f);
+    float3 bump_norm = input.norm;
 #ifdef INSTANCE_LIGHT
     // Per instance, what the mesh path uploads per mesh as ambient_light and sun_scale
     light_color = input.inst_light.rgb + sun_color * input.inst_light.a * saturate(dot(input.norm, -sun_travel_dir));
@@ -1615,7 +1724,6 @@ float4 main(VsOutput input) : SV_TARGET
 #endif
         // Pre-transformed vertices (dynamic decals, particles) have no world position to light
         if (dot(input.norm, input.norm) != 0.0f) {
-            float3 bump_norm = input.norm;
             bool lightmap_relief = false;
             float bump_fade = 0.0f;
 #ifndef INSTANCE_LIGHT
@@ -1645,7 +1753,13 @@ float4 main(VsOutput input) : SV_TARGET
             emissive = glow_tex.SampleGrad(samp0, scaled_uv0, scaled_uv0_dx, scaled_uv0_dy).rgb * glow_color;
         }
     }
-    return finish_fragment(input, target, tex0_color.rgb, light_color, highlight, input.norm, glow, emissive);
+#ifndef INSTANCE_LIGHT
+    [branch] if (reflect_strength > 0.0f && reflect_surface > 1.5f) {
+        bump_norm = liquid_wave_normal(input.norm, scaled_uv0, scaled_uv0_dx, scaled_uv0_dy, world_dx, world_dy);
+    }
+#endif
+    return finish_fragment(input, target, tex0_color.rgb, light_color, highlight, input.norm, bump_norm, glow,
+                           emissive);
 }
 
 #else
@@ -2050,6 +2164,9 @@ float3 ter_base_light(float3 wp, float3 n, float3 bump_n, bool underside)
 
 float4 main(VsOutput input) : SV_TARGET
 {
+#ifdef MIRROR_CLIP
+    clip_behind_mirror(input);
+#endif
     float3 wp = input.world_pos_and_depth.xyz;
     float3 dwx = ddx(wp);
     float3 dwy = ddy(wp);
@@ -2145,7 +2262,8 @@ float4 main(VsOutput input) : SV_TARGET
         light_color = add_scene_lights(light_color, input.pos.xy, input.world_pos_and_depth, n, bump_n,
                                        lightmap_relief, ambient_light, shine, highlight);
     }
-    return finish_fragment(input, target, albedo, light_color, highlight, n, float3(0.0f, 0.0f, 0.0f), emissive);
+    return finish_fragment(input, target, albedo, light_color, highlight, n, bump_n, float3(0.0f, 0.0f, 0.0f),
+                           emissive);
 }
 
 #endif

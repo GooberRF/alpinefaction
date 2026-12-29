@@ -1,4 +1,4 @@
-# Dynamic Lights and Player Headlamp
+# Lighting and Reflections
 
 ## Dynamic lights in levels
 
@@ -57,6 +57,29 @@ An ATX texture can be shiny, so that dynamic lights leave highlights on it, and 
 ## Height maps
 
 An ATX texture can name a height map that gives it visible depth. It changes neither lightmaps nor shadows. See the [`[height]` section](ATX.md#height) of the ATX reference. Direct3D 11 renderer only.
+
+## Reflections
+
+Tick `Mirrored` in the level editor's `Face Properties` to make a flat face reflect its surroundings, such as a polished floor, a mirror or a window. This needs a level saved as RFL v307 or later. Older levels ignore the option. Direct3D 11 renderer only.
+
+- The texture's [`[reflect]` section](ATX.md#reflect) sets how strong the reflection is.
+- Reflections show level geometry, movers, meshes, items, characters and the player. They don't show particles, weather, ropes, lightning bolts, glares, liquids or other reflections. They are drawn at half resolution.
+- Each plane that reflects draws the scene once more, so it costs about as much as another view of the same area. Faces on one plane that face the same way share that cost: a floor of many faces costs as much as one of a single face, but a step up or down makes a second plane.
+- The `Reflections` option or `r_reflections` limits how many planes reflect at once, 4 by default. The nearest and largest in view come first. The rest look like normal faces.
+- Reflections fade out from 45 to 60 meters away. That is measured to the nearest point of the surface, not per pixel, so a long floor the viewer stands on reflects all the way to its end.
+- Faces in moving groups, faces in the sky room and terrain don't reflect.
+- Nothing reflects in monitor views, in the rail gun's scanner or while the viewer is in a liquid.
+- The level editor's 3D view doesn't show reflections.
+
+### Liquids
+
+The surfaces of liquid rooms reflect too, in levels of any version. Water and acid do so by default, and lava doesn't. `Reflection` in the level editor's `Room Effect Properties` sets it per liquid room: `Default` goes by the liquid's type, `On` and `Off` override it.
+
+- The reflection is faint when seen from straight above and strong at flat angles. It also covers clear liquid more than its alpha alone would. It fades with distance like others.
+- The light and dark parts of the liquid's texture ripple the reflection. The liquid's waveform and scroll rate move the ripples.
+- It follows a surface that a `Set_Liquid_Depth` event moves.
+- At most two liquid planes reflect at once, on top of those `r_reflections` allows for faces. Pools at the same height share one if they are seen through the same openings, so level pools cost less than stepped ones. A liquid level with a mirrored floor can share the floor's.
+- The `Liquid reflections` option or `r_liquidreflections 0` turns them off.
 
 ## Player headlamp
 

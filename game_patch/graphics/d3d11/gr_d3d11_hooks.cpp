@@ -34,11 +34,13 @@
 #include "../../os/console.h"
 #include "../detail_texture.h"
 #include "../gr.h"
+#include "../planar_reflections.h"
 #include "gr_d3d11.h"
 #include "gr_d3d11_hooks.h"
 #include "../gr_ghost_mesh.h"
 #include "../../misc/settings_registry.h"
 #include "../../object/object.h"
+#include <common/gr_d3d11/gr_d3d11_context.h>
 #include <common/gr_d3d11/gr_d3d11_terrain.h>
 #include <common/gr_d3d11/gr_d3d11_liquid.h>
 #include <common/gr_d3d11/gr_d3d11_mesh.h>
@@ -789,6 +791,27 @@ namespace gr::d3d11
         return renderer && renderer->set_render_target(bm_handle);
     }
 
+    void begin_mirror_pass(const rf::Plane& plane, const rf::Vector3& main_eye_pos)
+    {
+        if (renderer) {
+            renderer->begin_mirror_pass(plane, main_eye_pos);
+        }
+    }
+
+    void end_mirror_pass()
+    {
+        if (renderer) {
+            renderer->end_mirror_pass();
+        }
+    }
+
+    void set_plane_reflections(std::span<const PlaneReflection> reflections)
+    {
+        if (renderer) {
+            renderer->set_plane_reflections(reflections);
+        }
+    }
+
     void clear_mesh_lights()
     {
         if (renderer) {
@@ -864,6 +887,7 @@ namespace gr::d3d11
         if (renderer) {
             renderer->clear_solid_cache();
         }
+        planar_reflections_geometry_changed();
     }
 
     void release_detail_room_render_cache(rf::GRoom* room)
@@ -871,6 +895,7 @@ namespace gr::d3d11
         if (renderer) {
             renderer->release_detail_room_cache(room);
         }
+        planar_reflections_geometry_changed();
     }
 
     void release_terrain_gpu()
@@ -909,6 +934,7 @@ namespace gr::d3d11
         if (renderer) {
             renderer->reset_solid_cache_after_boolean();
         }
+        planar_reflections_geometry_changed();
     }
 
     void delete_texture(int bm_handle)
@@ -1090,11 +1116,21 @@ namespace gr::d3d11
         },
     };
 
+    // Mirrors show objects and see-through faces, not particles, sprites and other effects
+    static bool shown_in_mirrors(rf::GRoomRenderItemFn render_fn)
+    {
+        return render_fn == rf::obj_render_item || render_fn == rf::room_render_alpha_detail
+            || render_fn == render_mover_brush_alpha;
+    }
+
     // Draws one item of the room's render list. Particles no emitter owns stay batched from one item to
     // the next (batched_particle), so any other item has to find them in the framebuffer first.
     static FunHook<void __fastcall(rf::GRoomRenderItem*, int, void*, rf::GSolid*)> g_room_render_item_render_hook{
         0x004D3460,
         [](rf::GRoomRenderItem* item, int edx, void* user, rf::GSolid* solid) FASTCALL_LAMBDA {
+            if (renderer && renderer->in_mirror_pass() && !shown_in_mirrors(item->render_fn)) {
+                return;
+            }
             if (renderer && item->render_fn != reinterpret_cast<rf::GRoomRenderItemFn>(&rf::particle_render_item)) {
                 renderer->flush_batched_quads();
             }

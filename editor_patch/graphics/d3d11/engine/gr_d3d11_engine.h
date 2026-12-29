@@ -639,6 +639,21 @@ namespace gr::d3d11::engine
         return std::nullopt;
     }
 
+    inline int reflection_plane([[maybe_unused]] const rf::GFace& face)
+    {
+        return -1;
+    }
+
+    inline float reflection_strength([[maybe_unused]] int bm_handle)
+    {
+        return 0.0f;
+    }
+
+    inline int liquid_reflection_plane([[maybe_unused]] const rf::GRoom* room)
+    {
+        return -1;
+    }
+
     inline bool read_file(const char* filename, std::vector<std::byte>& out)
     {
         // RED's File::open only looks a file up; open_mode opens the stream

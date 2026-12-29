@@ -1,12 +1,15 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <vector>
 #include <d3d11.h>
 #include <common/ComPtr.h>
 #include <common/DynamicLinkLibrary.h>
 #include <xlog/xlog.h>
 #include "../../rf/gr/gr.h"
+#include "../../rf/math/plane.h"
 #include "../../rf/os/frametime.h"
 #include <common/gr_d3d11/gr_d3d11_util.h>
 #include <common/gr_d3d11/gr_d3d11_light_grid.h>
@@ -55,6 +58,7 @@ namespace gr::d3d11
     class VfxMeshRenderer;
     class GammaPass;
     struct UiSdfDraw;
+    struct PlaneReflection;
 
     class Renderer
     {
@@ -108,6 +112,17 @@ namespace gr::d3d11
         bool update_weather_columns(int slot, int num_cells, int first, const std::vector<WeatherColumn>& cells);
         void release_weather_columns();
         bool draw_weather(const WeatherDraw& draw);
+        // Everything drawn from here to end_mirror_pass is the scene behind a mirror for the view from main_eye_pos
+        void begin_mirror_pass(const rf::Plane& plane, const rf::Vector3& main_eye_pos);
+        void end_mirror_pass();
+        // The mirror images the main view shows, until the next flip or render target change
+        void set_plane_reflections(std::span<const PlaneReflection> reflections);
+
+        bool in_mirror_pass() const
+        {
+            return mirror_pass_main_eye_.has_value();
+        }
+
         void render_sky_room(rf::GRoom *room, rf::Vector3& out_sky_transform_pos, rf::Matrix3& out_sky_transform_orient);
         void render_room_liquid_surface(rf::GSolid* solid, rf::GRoom* room);
         void render_room_decoration_edges(rf::GSolid* solid, rf::GRoom* room);
@@ -235,6 +250,8 @@ namespace gr::d3d11
         bool scene_depth_wanted_ = false;
         rf::Player* deferred_reticle_player_ = nullptr;
         int render_target_bm_handle_ = -1;
+        std::optional<rf::Vector3> mirror_pass_main_eye_;
+        bool gas_regions_mirrored_ = false;
         bool skip_gamma_pass_ = false;
         bool low_frame_latency_ = false;
         bool allow_tearing_ = false;

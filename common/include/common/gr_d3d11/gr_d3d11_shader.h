@@ -49,6 +49,7 @@ namespace gr::d3d11
         depth_resolve,
         terrain,
         terrain_no_gas,
+        terrain_mirror,
         decoration,
         decoration_no_gas,
     };
@@ -147,6 +148,8 @@ namespace gr::d3d11
                 return "terrain_ps.bin";
             case PixelShaderId::terrain_no_gas:
                 return "terrain_nogas_ps.bin";
+            case PixelShaderId::terrain_mirror:
+                return "terrain_mirror_ps.bin";
             case PixelShaderId::decoration:
                 return "decoration_ps.bin";
             case PixelShaderId::decoration_no_gas:

@@ -42,6 +42,10 @@ Version 1.6.0 (TBD): Not yet released
 - Add `[glow]` section to ATX textures to give them a glow map that can pulse (Direct3D 11 renderer only)
 - Add `[specular]` section to ATX textures to make them shiny (Direct3D 11 renderer only)
 - Add `[height]` section to ATX textures to give them depth, with a `Parallax` option and `r_parallax` console command to turn it off (Direct3D 11 renderer only)
+- Make level faces with the `Mirrored` option in level editor `Face Properties` reflect their surroundings, with a `Reflections` option and `r_reflections` console command to set how many surfaces do at once (RFL v307+, Direct3D 11 renderer only)
+- Add `[reflect]` section to ATX textures to set how strongly mirrored faces with that texture reflect (Direct3D 11 renderer only)
+- Make water and acid surfaces reflect their surroundings, with a `Liquid reflections` option and `r_liquidreflections` console command to turn it off (Direct3D 11 renderer only)
+- Add `Reflection` setting to `Liquid Room` room effects in level editor to set whether the liquid's surface reflects (Direct3D 11 renderer only)
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

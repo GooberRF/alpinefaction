@@ -67,6 +67,8 @@ set(SRCS
     graphics/material_map_cache.h
     graphics/normal_map.cpp
     graphics/normal_map.h
+    graphics/planar_reflections.cpp
+    graphics/planar_reflections.h
     graphics/specular_map.cpp
     graphics/specular_map.h
     graphics/gr_light.cpp

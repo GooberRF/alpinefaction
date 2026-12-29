@@ -16,6 +16,7 @@
 #include <patch_common/MemUtils.h>
 #include <xlog/xlog.h>
 #include <common/alpine_camera_far_clip.h>
+#include <common/alpine_liquid_reflection.h>
 #include <common/lighting/alpine_lighting.h>
 #include <common/lightmap/alpine_lightmap.h>
 #include <common/mover_path.h>
@@ -54,6 +55,7 @@ constexpr int alpine_waypoint_helper_chunk_id = static_cast<int>(alpine_waypoint
 constexpr int alpine_mover_path_chunk_id = static_cast<int>(mover_path::chunk_id); // 0x0AFBAE0E
 constexpr int alpine_liquid_emission_chunk_id = 0x0AFBAE0F; // editor only: Liquid Room light emission
 constexpr int alpine_ambience_region_chunk_id = static_cast<int>(alpine_ambience_region::chunk_id); // 0x0AFBAE10
+constexpr int alpine_liquid_reflection_chunk_id = static_cast<int>(alpine_liquid_reflection::chunk_id); // 0x0AFBAE11
 
 // Other editors save RFL chunks of their own that Alpine Faction can neither read nor parse.
 // AlpineEditor retains them verbatim on load and re-emits them on save, so the originating

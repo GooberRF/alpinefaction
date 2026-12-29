@@ -39,19 +39,26 @@ inline constexpr float liquid_emission_max_distance = 1000.0f;
 
 LiquidEmission liquid_emission_of(const DedRoomEffect& effect);
 
+// The other setting Alpine Faction gives a Liquid Room, whether its surface reflects, is kept and saved the same way
+// in a chunk of its own (common/alpine_liquid_reflection.h), which the game reads.
+
 // A level keys the records by uid. They are held between the load begin and end calls, as the level reader meets the
 // chunk before the room effects.
 void liquid_emission_serialize_chunk(CDedLevel& level, rf::File& file);
 void liquid_emission_level_load_begin();
 void liquid_emission_deserialize_chunk(rf::File& file, std::size_t chunk_len);
+void liquid_reflection_serialize_chunk(CDedLevel& level, rf::File& file);
+void liquid_reflection_deserialize_chunk(rf::File& file, std::size_t chunk_len);
 void liquid_emission_level_load_end(const CDedLevel& level);
 
 // A .rfg keys the records by the order its room effects were written in, as stock renumbers colliding uids on
 // import; the stock serializer reports each one it writes or reads between the begin call and the chunk.
 void liquid_emission_group_save_begin();
 void liquid_emission_group_serialize_chunk(rf::File& file);
+void liquid_reflection_group_serialize_chunk(rf::File& file);
 void liquid_emission_group_load_begin();
 void liquid_emission_group_deserialize_chunk(rf::File& file, std::size_t chunk_len);
+void liquid_reflection_group_deserialize_chunk(rf::File& file, std::size_t chunk_len);
 
 void ApplyLiquidEmissionPatches();
 

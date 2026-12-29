@@ -4,6 +4,7 @@
 #include "../../graphics/detail_texture.h"
 #include "../../graphics/height_map.h"
 #include "../../graphics/normal_map.h"
+#include "../../graphics/planar_reflections.h"
 #include "../../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../../object/object.h"
 #include "../../os/os.h"
@@ -475,6 +476,20 @@ const SettingRow rows[] = {
         .console_cmd = "r_parallax",
     },
     {
+        .id = "reflections",
+        .key = "Reflections",
+        .label = "Reflections",
+        .tooltip = "How many planes of mirrored faces reflect at once (0 = none). "
+                   "Each costs up to another view of the scene.",
+        .category = Cat::Graphics,
+        .subcategory = "Quality",
+        .widget = Wid::Stepper,
+        .access = AccInt{&AGS::reflections, &AGS::set_reflections, AGS::min_reflections, AGS::max_reflections},
+        .flags = SF_D3D11_ONLY,
+        .apply = planar_reflections_release_targets,
+        .console_cmd = "r_reflections",
+    },
+    {
         .id = "precache_rooms",
         .key = "PrecacheRooms",
         .label = "Precache rooms",
@@ -592,6 +607,19 @@ const SettingRow rows[] = {
         .flags = SF_D3D11_ONLY,
         ENUM_LABELS(labels_underwater_fx),
         .console_cmd = "r_underwater",
+    },
+    {
+        .id = "liquid_reflections",
+        .key = "LiquidReflections",
+        .label = "Liquid reflections",
+        .tooltip = "Liquid surfaces reflect their surroundings. Costs up to two more views of the scene.",
+        .category = Cat::Graphics,
+        .subcategory = "Effects",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::liquid_reflections},
+        .flags = SF_D3D11_ONLY,
+        .apply = planar_reflections_release_targets,
+        .console_cmd = "r_liquidreflections",
     },
     {
         .id = "particle_sim_cull",

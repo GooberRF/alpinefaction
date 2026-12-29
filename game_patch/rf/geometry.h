@@ -72,6 +72,7 @@ namespace rf
     enum GFaceFlags
     {
         FACE_SHOW_SKY = 1,
+        FACE_MIRRORED = 0x2,
         FACE_LIQUID = 0x4,
         FACE_IS_DETAIL = 0x8,
         FACE_SCROLL_TEXTURE = 0x10,
@@ -398,6 +399,11 @@ namespace rf
         void set_boolean_side(int side)
         {
             AddrCaller{0x004de9e0}.this_call(this, side);
+        }
+
+        bool is_mirrored() const
+        {
+            return (flags & FACE_MIRRORED) != 0;
         }
 
         bool is_liquid() const
@@ -881,6 +887,9 @@ namespace rf
         const Vector3* liquid_test_low, const Vector3* liquid_test_high, bool gather_lights,
         bool flag11)>(0x004D3560);
 
+    // Render item callback of a detail room with see-through faces, the room in user
+    static auto& room_render_alpha_detail = addr_as_ref<void(void* user, GSolid* solid)>(0x004D34D0);
+
     static auto& find_room = addr_as_ref<GRoom*(GSolid* solid, const Vector3* pos)>(0x004E1630);
 
     // __thiscall on the room (RET 4 verified): pos is under the room's liquid surface.
@@ -888,6 +897,10 @@ namespace rf
     {
         return AddrCaller{0x004CE080}.this_call<bool>(room, pos);
     }
+
+    // Lists the rooms seen from eye_room, all of them for null: sets visited_this_search and clip_wnd of each
+    static auto& g_solid_collect_visible_rooms =
+        addr_as_ref<void(GSolid* solid, GRoom* eye_room, unsigned flags)>(0x004D4760);
 
     static auto& g_solid_portal_render =
         addr_as_ref<void(GSolid* solid, GRoom* eye_room, int flags, const Matrix3* sky_rotation)>(0x004D45D0);

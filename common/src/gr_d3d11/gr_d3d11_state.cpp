@@ -332,6 +332,18 @@ namespace gr::d3d11
         return light_shadow_sampler_state_;
     }
 
+    ID3D11SamplerState* StateManager::get_plane_reflection_sampler_state()
+    {
+        if (!plane_reflection_sampler_state_) {
+            const CD3D11_SAMPLER_DESC desc{CD3D11_DEFAULT()};
+            check_hr(
+                device_->CreateSamplerState(&desc, &plane_reflection_sampler_state_),
+                []() { xlog::error("Failed to create plane reflection sampler state"); }
+            );
+        }
+        return plane_reflection_sampler_state_;
+    }
+
     ComPtr<ID3D11DepthStencilState> StateManager::create_depth_stencil_state(rf::gr::ZbufferType zbt)
     {
         CD3D11_DEPTH_STENCIL_DESC desc{CD3D11_DEFAULT()};

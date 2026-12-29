@@ -880,6 +880,15 @@ struct AlpineGameSettings
         light_shadows = std::clamp(value, light_shadows_off, light_shadows_glows);
     }
 
+    static constexpr int min_reflections = 0; // off
+    static constexpr int max_reflections = 16;
+    int reflections = 4; // planes of mirrored faces drawn at once (d3d11 only)
+    void set_reflections(int value)
+    {
+        reflections = std::clamp(value, min_reflections, max_reflections);
+    }
+    bool liquid_reflections = true; // d3d11 only
+
     // outline rendering (d3d11 multiplayer)
     bool try_outlines = false;
     bool outlines_spectator = false;

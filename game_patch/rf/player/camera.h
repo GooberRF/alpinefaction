@@ -53,6 +53,8 @@ namespace rf
         return result;
     }
 
+    // Where gameplay_render_frame's view is from, before the eye is pulled back. It decides the liquid fog.
+    static auto& gameplay_view_pos = addr_as_ref<Vector3>(0x0062FD90);
     static auto& camera_get_room = addr_as_ref<GRoom*(Camera* camera)>(0x0040E0A0);
     static auto& camera_get_mode = addr_as_ref<CameraMode(const rf::Camera&)>(0x0040D740);
     static auto& camera_shake = addr_as_ref<void(Camera* camera, float amplitude, float time_seconds)>(0x0040E0B0);

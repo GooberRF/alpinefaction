@@ -40,6 +40,7 @@ const AtxSpec::Normal* atx_normal_map(const rf::bm::BitmapEntry& bm_entry);
 const AtxSpec::Glow* atx_glow_map(const rf::bm::BitmapEntry& bm_entry);
 const AtxSpec::Specular* atx_specular_map(const rf::bm::BitmapEntry& bm_entry);
 const AtxSpec::Height* atx_height_map(const rf::bm::BitmapEntry& bm_entry);
+const AtxSpec::Reflect* atx_reflect(const rf::bm::BitmapEntry& bm_entry);
 
 // Loads the texture a [detail], [normal], [glow], [specular] or [height] section names. -1 if it can't be used as one.
 int atx_load_companion_texture(const char* filename);

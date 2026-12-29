@@ -174,6 +174,14 @@ namespace gr::d3d11::engine
     };
     std::optional<HeightMap> height_map(int bm_handle);
 
+    // The plane a level face mirrors the scene in, -1 for a face that doesn't. Faces on one plane share its number,
+    // which stays the plane's for the whole level.
+    int reflection_plane(const rf::GFace& face);
+    // How strongly a texture shows the mirror image, 0 = not
+    float reflection_strength(int bm_handle);
+    // The plane the room's liquid surface mirrors the scene in, -1 for none
+    int liquid_reflection_plane(const rf::GRoom* room);
+
     // Reads a whole packfile or loose file; false when it cannot be opened
     bool read_file(const char* filename, std::vector<std::byte>& out);
     [[noreturn]] void fatal_error(const std::string& text, const std::source_location& loc);

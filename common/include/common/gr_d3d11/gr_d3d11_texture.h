@@ -102,8 +102,9 @@ namespace gr::d3d11
             texture.get_or_create_texture_view(device_, device_context_);
         }
 
-        // Bumped whenever a render target leaves the cache, so owners can notice theirs was
-        // dropped and re-render instead of waiting out their update interval.
+        // Bumped whenever a render target leaves the cache other than by mark_dirty (its owner
+        // freeing it), so owners can notice theirs was dropped and re-render instead of waiting
+        // out their update interval.
         int render_target_generation() const
         {
             return render_target_generation_;
@@ -131,6 +132,7 @@ namespace gr::d3d11
                 }
             }
             for (const int bm_handle : render_targets) {
+                ++render_target_generation_;
                 mark_dirty(bm_handle);
             }
         }

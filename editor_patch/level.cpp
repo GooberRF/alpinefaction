@@ -415,6 +415,10 @@ CodeInjection CDedLevel_LoadLevel_patch2{
                     liquid_emission_deserialize_chunk(file, chunk_size);
                     regs.eip = 0x0043090C;
                 }
+                if (chunk_id == alpine_liquid_reflection_chunk_id) {
+                    liquid_reflection_deserialize_chunk(file, chunk_size);
+                    regs.eip = 0x0043090C;
+                }
             }
         }
     },
@@ -1376,6 +1380,8 @@ CodeInjection CDedLevel_SaveLevel_patch{
         mover_path_serialize_chunk(level, file);
 
         liquid_emission_serialize_chunk(level, file);
+
+        liquid_reflection_serialize_chunk(level, file);
 
         // Re-write any foreign-editor chunks
         retained_chunks_serialize(level, file);

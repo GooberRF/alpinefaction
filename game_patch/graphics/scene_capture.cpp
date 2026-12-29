@@ -157,6 +157,29 @@ FunHook<void(rf::Player*)> monitor_render_all_hook{
 };
 }
 
+void scene_capture_draw_world(const rf::Vector3& pos, const rf::Matrix3& orient, float fov, int w, int h,
+                              rf::GRoom* eye_room, const rf::Color& background)
+{
+    FrametimeGuard frametime_guard;
+
+    rf::gr::set_clip(0, 0, w, h);
+    rf::gr::set_color(background);
+    rf::gr::clear();
+    rf::gr::setup_3d(&orient, &pos, fov, 1, 1);
+    rf::gr::light_frame_begin();
+    rf::g_decal_pass_list_a.clear();
+    rf::g_decal_pass_list_b.clear();
+    rf::gr::light_filter_for_camera();
+    rf::obj_reset_render_flags();
+
+    rf::monitor_render_in_progress = true;
+    // Stock hands the portal renderer the rotating sky room matrix only while the rate is > 0
+    const rf::Matrix3* const sky_rotation =
+        rf::sky_room_rotation_rate > 0.0f ? &rf::sky_room_rotation : nullptr;
+    rf::g_solid_portal_render(rf::g_level_solid, eye_room, 0, sky_rotation);
+    rf::monitor_render_in_progress = false;
+}
+
 bool scene_capture_render(const rf::Vector3& pos, const rf::Matrix3& orient, float fov,
                           int target_bm, int w, int h, rf::GRoom* eye_room)
 {
@@ -173,22 +196,7 @@ bool scene_capture_render(const rf::Vector3& pos, const rf::Matrix3& orient, flo
     int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
     rf::gr::get_clip(&clip_x, &clip_y, &clip_w, &clip_h);
 
-    rf::gr::set_clip(0, 0, w, h);
-    rf::gr::set_color(0, 0, 0, 255);
-    rf::gr::clear();
-    rf::gr::setup_3d(&orient, &pos, fov, 1, 1);
-    rf::gr::light_frame_begin();
-    rf::g_decal_pass_list_a.clear();
-    rf::g_decal_pass_list_b.clear();
-    rf::gr::light_filter_for_camera();
-    rf::obj_reset_render_flags();
-
-    rf::monitor_render_in_progress = true;
-    // Stock hands the portal renderer the rotating sky room matrix only while the rate is > 0
-    const rf::Matrix3* const sky_rotation =
-        rf::sky_room_rotation_rate > 0.0f ? &rf::sky_room_rotation : nullptr;
-    rf::g_solid_portal_render(solid, eye_room, 0, sky_rotation);
-    rf::monitor_render_in_progress = false;
+    scene_capture_draw_world(pos, orient, fov, w, h, eye_room, {0, 0, 0, 255});
 
     for (int i = 0; i < rf::bolt_emitter_list.size(); ++i) {
         rf::BoltEmitter* const emitter = rf::bolt_emitter_list.at_unchecked(i);

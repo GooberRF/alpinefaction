@@ -98,6 +98,7 @@ namespace
         std::optional<AtxSpec::Glow> glow;
         std::optional<AtxSpec::Specular> specular;
         std::optional<AtxSpec::Height> height_map;
+        std::optional<AtxSpec::Reflect> reflect;
         std::optional<AtxSpec::Render> render;
 
         AtxController() = default;
@@ -342,6 +343,7 @@ namespace
         c->glow = std::move(spec->glow);
         c->specular = std::move(spec->specular);
         c->height_map = std::move(spec->height);
+        c->reflect = spec->reflect;
         c->render = spec->render;
 
         std::optional<rf::bm::Format> target_format;
@@ -736,6 +738,12 @@ const AtxSpec::Height* atx_height_map(const rf::bm::BitmapEntry& bm_entry)
 {
     const AtxController* c = find_controller(bm_entry);
     return c && c->height_map ? &*c->height_map : nullptr;
+}
+
+const AtxSpec::Reflect* atx_reflect(const rf::bm::BitmapEntry& bm_entry)
+{
+    const AtxController* c = find_controller(bm_entry);
+    return c && c->reflect ? &*c->reflect : nullptr;
 }
 
 int atx_load_companion_texture(const char* filename)
