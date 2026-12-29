@@ -27,6 +27,9 @@ cbuffer CharacterBuffer : register(b3)
 struct VsOutput
 {
     float4 pos : SV_POSITION;
+#ifdef CUTOUT
+    float2 uv0 : TEXCOORD0;
+#endif
 };
 
 VsOutput main(VsInput input)
@@ -43,5 +46,8 @@ VsOutput main(VsInput input)
     float3 world_pos = mul(float4(model_pos, 1), world_mat);
     float3 view_pos = mul(float4(world_pos, 1), view_mat);
     output.pos = mul(float4(view_pos, 1), proj_mat);
+#ifdef CUTOUT
+    output.uv0 = input.uv0;
+#endif
     return output;
 }

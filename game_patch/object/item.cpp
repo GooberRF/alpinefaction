@@ -273,6 +273,33 @@ rf::Vector3 item_spin_render_pos(const rf::Item& item)
     return pos;
 }
 
+void item_get_render_pose(const rf::Item& item, rf::Vector3* out_pos, rf::Matrix3* out_orient)
+{
+    if (items_spin() && item.info && (item.info->flags & rf::IIF_SPINS_IN_MULTI)) {
+        out_orient->set_from_angles(0.0f, 0.0f, -item.spin_angle);
+        *out_pos = item_spin_render_pos(item);
+    }
+    else {
+        *out_orient = item.orient;
+        *out_pos = item.pos;
+    }
+}
+
+// Banners, uniforms, effects and the like do not
+bool item_casts_shadow(const rf::Item& item)
+{
+    if (!item.info) {
+        return true;
+    }
+    const char* cls = item.info->cls_name;
+    return !string_iequals(cls, "CTF Banner Red")
+        && !string_iequals(cls, "CTF Banner Blue")
+        && !string_iequals(cls, "Doctor Uniform")
+        && !string_iequals(cls, "Brainstem")
+        && !string_iequals(cls, "keycard")
+        && !string_iequals(cls, "Demo_K000");
+}
+
 // item_render's draw of a spinning item, given the item's own pos (ESI + 0x3C)
 static CallHook<void(rf::VMesh*, rf::Vector3*, rf::Matrix3*, rf::MeshRenderParams*)> item_render_spin_vmesh_render_hook{
     0x004590CD,

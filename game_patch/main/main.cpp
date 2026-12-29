@@ -23,6 +23,10 @@
 #include "../debug/debug.h"
 #include "../graphics/gr.h"
 #include "../graphics/detail_texture.h"
+#include "../graphics/glow_map.h"
+#include "../graphics/height_map.h"
+#include "../graphics/normal_map.h"
+#include "../graphics/specular_map.h"
 #include "../graphics/weather.h"
 #include "../graphics/scene_capture.h"
 #include <common/gr_d3d11/gr_d3d11_mesh.h>
@@ -311,6 +315,10 @@ FunHook<int(rf::String&, rf::String&, char*)> level_load_hook{
         projector_clear_all();
         atx_level_reset();
         detail_texture_level_reset();
+        normal_map_level_reset();
+        glow_map_level_reset();
+        specular_map_level_reset();
+        height_map_level_reset();
         particle_sim_level_reset();
         alpine_camera_clear_static_mode();
         if (!save_filename.empty())

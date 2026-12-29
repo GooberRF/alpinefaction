@@ -43,9 +43,12 @@
 #include "weather.h"
 #include "scene_capture.h"
 #include "detail_texture.h"
+#include "height_map.h"
+#include "normal_map.h"
 #include "../misc/alpine_options.h"
 #include "../hud/multi_spectate.h"
 #include "../multi/demo/demo.h"
+#include "../multi/vehicles/vehicle_headlights.h"
 #include "../multi/vehicles/vehicle_view.h"
 #include "legacy/gr_d3d.h"
 #include "d3d11/gr_d3d11_hooks.h"
@@ -420,6 +423,21 @@ ConsoleCommand2 precache_rooms_cmd{
     "r_precache_rooms",
 };
 
+ConsoleCommand2 light_shadows_cmd{
+    "r_lightshadows",
+    [](std::optional<int> level) {
+        if (level) {
+            setting_console_set("light_shadows", std::to_string(level.value()));
+        }
+        rf::console::print("Light shadows level is {} (0 = off, 1 = level lights, headlamp and vehicle headlights, "
+                           "2 = also shots, explosions and fires, 3 = also glows of carriers, objectives and ropes) "
+                           "(Direct3D 11 renderer only)",
+                           g_alpine_game_config.light_shadows);
+    },
+    "Sets which dynamic lights cast shadows (Direct3D 11 renderer only)",
+    "r_lightshadows [0|1|2|3]",
+};
+
 void evaluate_lightmaps_only()
 {
     bool server_side_restrict_lightmaps_only =
@@ -481,6 +499,7 @@ FunHook<void()> gameplay_render_frame_pre_hook{
             return;
         }
 
+        vehicle_headlights_follow_hulls();
         gameplay_render_frame_pre_hook.call_target();
     },
 };
@@ -1131,8 +1150,11 @@ void gr_apply_patch()
     lod_distance_scale_cmd.register_cmd();
     picmip_cmd.register_cmd();
     detail_texture_register_commands();
+    normal_map_register_commands();
+    height_map_register_commands();
     colorblind_cmd.register_cmd();
     precache_rooms_cmd.register_cmd();
+    light_shadows_cmd.register_cmd();
     disable_rendering_cmd.register_cmd();
     pow2_tex_cmd.register_cmd();
     underwater_fx_cmd.register_cmd();

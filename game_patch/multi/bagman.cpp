@@ -21,6 +21,7 @@
 #include "server_internal.h"
 #include "alpine_packets.h"
 #include "../fflink/afstats_events.h"
+#include "../graphics/gr.h"
 #include "../main/main.h"
 #include "../rf/multi.h"
 #include "../rf/item.h"
@@ -903,8 +904,8 @@ void bagman_update_dynamic_light()
     if (!gt_is_bagman_any()) return;
     if (g_bagman_info.state == BagState::BS_Carried) return;
 
-    rf::Vector3 pos;
-    if (!bagman_get_client_pickup_pos(&pos)) return;
+    rf::Item* bag = find_client_side_bag_pickup_item();
+    if (!bag) return;
 
     // Match stock game dynamic light pulse for amps/flags.
     const float pulse_period   = addr_as_ref<float>(0x005947A0);
@@ -919,13 +920,14 @@ void bagman_update_dynamic_light()
     const float intensity = sine_base + sine_amplitude * std::sin(kTwoPi * g_bag_light_pulse_phase / pulse_period);
 
     g_bag_light_handle = rf::gr::light_create_point(
-        &pos,
+        &bag->pos,
         radius,
         intensity,
         0.0f, 1.0f, 0.0f,
         true,
         rf::gr::LightShadowcastCondition::SHADOWCAST_EDITOR,
         0);
+    gr_light_mark_glow(g_bag_light_handle, bag->handle);
 }
 
 CodeInjection bagman_carrier_no_amp_damage_patch1{

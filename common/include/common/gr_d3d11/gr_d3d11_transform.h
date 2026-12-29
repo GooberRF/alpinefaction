@@ -48,6 +48,8 @@ namespace gr::d3d11
             return proj;
         }
 
+        bool operator==(const Projection&) const = default;
+
         bool is_orthographic() const
         {
             return ortho_;

@@ -348,7 +348,7 @@ namespace gr::d3d11
         // The CPU frustum is the only cut, as with RED's Direct3D 8 renderer
         render_context_->set_depth_clip_enabled(false);
         render_context_->set_cull_mode(D3D11_CULL_NONE);
-        render_context_->update_lights(true);
+        render_context_->update_neutral_lights();
 
         overlay_vertex_shader_ = shader_manager_->get_vertex_shader(VertexShaderId::outline_standard);
         overlay_pixel_shader_ = shader_manager_->get_pixel_shader(PixelShaderId::outline);
@@ -1158,6 +1158,7 @@ namespace gr::d3d11
             .level_decals_hidden = !decals_drawn,
             .edges_built = g_editor_settings.show_wireframe || g_editor_settings.wireframe_overlay,
             .portal_planes_built = view_portal_option == VIEW_PORTAL_FACES_SEE_THRU,
+            .shadow_casters_left_out = true,
         };
         if (solid_renderer_->cache_options() != options) {
             clear_solid_cache();
@@ -1290,7 +1291,7 @@ namespace gr::d3d11
         flush_batches();
         const bool uploaded = af_lightmap_renderer_->upload(section, blocks);
         // The lights buffer carries the atlas constants
-        render_context_->update_lights(true);
+        render_context_->update_neutral_lights();
         return uploaded;
     }
 
@@ -1298,7 +1299,7 @@ namespace gr::d3d11
     {
         flush_batches();
         af_lightmap_renderer_->release();
-        render_context_->update_lights(true);
+        render_context_->update_neutral_lights();
     }
 
     bool EditorRenderer::af_lightmap_atlas_live() const
@@ -1308,18 +1309,20 @@ namespace gr::d3d11
 
     void EditorRenderer::render_v3d_vif(rf::VifLodMesh* lod_mesh, int lod_index, const rf::Vector3& pos,
                                         const rf::Matrix3& orient, const rf::MeshRenderParams& params,
-                                        bool skip_ambient_cache)
+                                        PointLights point_lights, bool skip_ambient_cache)
     {
         flush_batches();
-        mesh_renderer_->render_v3d_vif(lod_mesh, lod_index, pos, orient, params, skip_ambient_cache);
+        mesh_renderer_->render_v3d_vif(lod_mesh, lod_index, pos, orient, params, point_lights, skip_ambient_cache);
     }
 
     void EditorRenderer::render_character_vif(rf::VifLodMesh* lod_mesh, int lod_index, const rf::Vector3& pos,
                                               const rf::Matrix3& orient, const rf::CharacterInstance* ci,
-                                              const rf::MeshRenderParams& params, bool skip_ambient_cache)
+                                              const rf::MeshRenderParams& params, PointLights point_lights,
+                                              bool skip_ambient_cache)
     {
         flush_batches();
-        mesh_renderer_->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params, skip_ambient_cache);
+        mesh_renderer_->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params, point_lights,
+                                            skip_ambient_cache);
     }
 
     void EditorRenderer::clear_vif_cache(rf::VifLodMesh* lod_mesh)
@@ -1344,7 +1347,7 @@ namespace gr::d3d11
 
     void EditorRenderer::clear_mesh_lights()
     {
-        render_context_->update_lights();
+        render_context_->update_lights(PointLights::none);
         render_context_->clear_mesh_bounds();
     }
 }

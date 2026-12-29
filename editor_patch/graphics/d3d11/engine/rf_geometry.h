@@ -54,6 +54,7 @@ namespace rf
         FACE_SCROLL_TEXTURE = 0x10,
         FACE_FULL_BRIGHT = 0x20,
         FACE_SEE_THRU = 0x40,
+        FACE_SHOOT_THRU = 0x80,
         FACE_INVISIBLE = 0x2000,
         // Set by the decal clip to the face (0x00493ABE) for a decal without, and with, DF_LEVEL_DECAL
         FACE_HAS_DECAL = 0x100000,
@@ -232,6 +233,11 @@ namespace rf
         bool is_see_thru() const
         {
             return (flags & FACE_SEE_THRU) != 0;
+        }
+
+        bool is_shoot_thru() const
+        {
+            return (flags & FACE_SHOOT_THRU) != 0;
         }
 
         bool is_invisible() const

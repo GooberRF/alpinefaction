@@ -94,6 +94,10 @@ namespace
         bool has_material_override = false;
 
         std::optional<AtxSpec::Detail> detail;
+        std::optional<AtxSpec::Normal> normal;
+        std::optional<AtxSpec::Glow> glow;
+        std::optional<AtxSpec::Specular> specular;
+        std::optional<AtxSpec::Height> height_map;
         std::optional<AtxSpec::Render> render;
 
         AtxController() = default;
@@ -334,6 +338,10 @@ namespace
         c->handle_str = handle_from_filename(filename);
         c->base_frame_time_ms = spec->header.frame_time_ms;
         c->detail = std::move(spec->detail);
+        c->normal = std::move(spec->normal);
+        c->glow = std::move(spec->glow);
+        c->specular = std::move(spec->specular);
+        c->height_map = std::move(spec->height);
         c->render = spec->render;
 
         std::optional<rf::bm::Format> target_format;
@@ -704,6 +712,41 @@ const AtxSpec::Detail* atx_detail_texture(const rf::bm::BitmapEntry& bm_entry)
 {
     const AtxController* c = find_controller(bm_entry);
     return c && c->detail ? &*c->detail : nullptr;
+}
+
+const AtxSpec::Normal* atx_normal_map(const rf::bm::BitmapEntry& bm_entry)
+{
+    const AtxController* c = find_controller(bm_entry);
+    return c && c->normal ? &*c->normal : nullptr;
+}
+
+const AtxSpec::Glow* atx_glow_map(const rf::bm::BitmapEntry& bm_entry)
+{
+    const AtxController* c = find_controller(bm_entry);
+    return c && c->glow ? &*c->glow : nullptr;
+}
+
+const AtxSpec::Specular* atx_specular_map(const rf::bm::BitmapEntry& bm_entry)
+{
+    const AtxController* c = find_controller(bm_entry);
+    return c && c->specular ? &*c->specular : nullptr;
+}
+
+const AtxSpec::Height* atx_height_map(const rf::bm::BitmapEntry& bm_entry)
+{
+    const AtxController* c = find_controller(bm_entry);
+    return c && c->height_map ? &*c->height_map : nullptr;
+}
+
+int atx_load_companion_texture(const char* filename)
+{
+    const int bm = rf::bm::load(filename, -1, true);
+    // Placeholders and render targets are user bitmaps; an ATX could show a live feed
+    const rf::bm::Type type = bm < 0 ? rf::bm::TYPE_NONE : rf::bm::get_type(bm);
+    if (type == rf::bm::TYPE_NONE || type == rf::bm::TYPE_USER || type == rf::bm::TYPE_ATX) {
+        return -1;
+    }
+    return bm;
 }
 
 const AtxSpec::Render* atx_render_params(int bm_handle)

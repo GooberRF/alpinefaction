@@ -114,11 +114,13 @@ set(GR_D3D11_CORE_SRCS
     include/common/gr_d3d11/gr_d3d11_decoration.h
     include/common/gr_d3d11/gr_d3d11_dynamic_geometry.h
     include/common/gr_d3d11/gr_d3d11_gamma.h
+    include/common/gr_d3d11/gr_d3d11_light_grid.h
     include/common/gr_d3d11/gr_d3d11_liquid.h
     include/common/gr_d3d11/gr_d3d11_liquid_mask.h
     include/common/gr_d3d11/gr_d3d11_mesh.h
     include/common/gr_d3d11/gr_d3d11_particle.h
     include/common/gr_d3d11/gr_d3d11_shader.h
+    include/common/gr_d3d11/gr_d3d11_shadow_caster.h
     include/common/gr_d3d11/gr_d3d11_solid.h
     include/common/gr_d3d11/gr_d3d11_state.h
     include/common/gr_d3d11/gr_d3d11_terrain.h
@@ -136,11 +138,13 @@ set(GR_D3D11_CORE_SRCS
     src/gr_d3d11/gr_d3d11_dynamic_geometry.cpp
     src/gr_d3d11/gr_d3d11_error.cpp
     src/gr_d3d11/gr_d3d11_gamma.cpp
+    src/gr_d3d11/gr_d3d11_light_grid.cpp
     src/gr_d3d11/gr_d3d11_liquid.cpp
     src/gr_d3d11/gr_d3d11_liquid_mask.cpp
     src/gr_d3d11/gr_d3d11_mesh.cpp
     src/gr_d3d11/gr_d3d11_particle.cpp
     src/gr_d3d11/gr_d3d11_shader.cpp
+    src/gr_d3d11/gr_d3d11_shadow_caster.cpp
     src/gr_d3d11/gr_d3d11_solid.cpp
     src/gr_d3d11/gr_d3d11_state.cpp
     src/gr_d3d11/gr_d3d11_terrain.cpp

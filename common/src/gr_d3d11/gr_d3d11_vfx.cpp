@@ -208,7 +208,7 @@ namespace gr::d3d11
         }
     }
 
-    void VfxMeshRenderer::render(rf::VfxSfxoRenderObj* obj, float frame)
+    void VfxMeshRenderer::render(rf::VfxSfxoRenderObj* obj, float frame, PointLights point_lights)
     {
         rf::VfxSfxoChunk* chunk = obj->chunk;
         const Topology& topo = get_topology(chunk, obj);
@@ -422,11 +422,11 @@ namespace gr::d3d11
 
         const bool gpu_lit = !vertex_lit && !fullbright;
         if (gpu_lit) {
-            render_context_.update_lights(false, nullptr, engine::mesh_sun_scale(nullptr));
+            render_context_.update_lights(point_lights, nullptr, engine::mesh_sun_scale(nullptr));
             render_context_.update_dir_lights();
         }
         else {
-            render_context_.update_lights(true); // vertex colours are the whole result
+            render_context_.update_neutral_lights(); // vertex colors are the whole result
         }
 
         // Base passes, slots descending (stock sort key bias slot * 61)
@@ -440,7 +440,8 @@ namespace gr::d3d11
                 const rf::ubyte w = to_byte(weight);
                 const rf::Color color{w, w, w, to_byte(weight * sl.opacity)};
                 render_context_.set_textures(bm, -1, true,
-                    engine::detail_material(engine::DetailDraw::mesh, mode.get_alpha_blend(), bm));
+                    engine::detail_material(engine::DetailDraw::mesh, mode.get_alpha_blend(), bm), gpu_lit, weight,
+                    gpu_lit && sl.self_illum < 1.0f ? weight : 0.0f, gpu_lit);
                 render_context_.set_mode(mode, color, false, gpu_lit, gpu_lit ? sl.self_illum : 0.0f, gpu_lit, false,
                     vfx_light_scale);
                 render_context_.draw_indexed(sl.count, ib_start + sl.offset, vb_start);
@@ -461,7 +462,7 @@ namespace gr::d3d11
         // Specular / chrome passes: unlit (vertex colour is the whole result), z-read only
         if (any_specular || any_chrome) {
             if (gpu_lit) {
-                render_context_.update_lights(true);
+                render_context_.update_neutral_lights();
             }
             for (int s = num_slots - 1; s >= 0; --s) {
                 const Slot& sl = slots[s];

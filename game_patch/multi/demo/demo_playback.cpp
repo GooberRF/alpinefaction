@@ -32,6 +32,7 @@
 #include "../vehicles/vehicle_tracers.h"
 #include "../vehicles/vehicle_fx.h"
 #include "../vehicles/vehicle_trails.h"
+#include "../vehicles/vehicle_headlights.h"
 #include "../vehicles/vehicle_render.h"
 #include "../vehicles/vehicle_debris.h"
 #include "../../misc/misc.h"
@@ -1342,6 +1343,7 @@ namespace
         haste_trails_clear();
         vehicle_fx_clear();
         vehicle_trails_clear();
+        vehicle_headlights_clear();
         vehicle_hit_flash_clear();
         vehicle_debris_clear();
         vehicle_hazard_clear_client_clocks();

@@ -368,6 +368,7 @@ struct AlpineGameSettings
 
     bool vehicle_tracers = true;
     bool vehicle_effects = true;
+    bool vehicle_headlights = true;
     bool vehicle_hit_flash = true;
     bool vehicle_debris = true;
     bool vehicle_debris_flames = true;
@@ -848,6 +849,17 @@ struct AlpineGameSettings
         detail_textures = std::clamp(value, detail_textures_off, detail_textures_auto);
     }
 
+    static constexpr int normal_maps_off = 0;
+    static constexpr int normal_maps_atx = 1;
+    static constexpr int normal_maps_auto = 2;
+    int normal_maps = normal_maps_atx; // d3d11 only
+    void set_normal_maps(int value)
+    {
+        normal_maps = std::clamp(value, normal_maps_off, normal_maps_auto);
+    }
+
+    bool parallax = true; // d3d11 only
+
     static constexpr int min_colorblind_mode = 0;
     static constexpr int max_colorblind_mode = 3;
     int colorblind_mode = 0;    // 0=off,1=protanopia,2=deuteranopia,3=tritanopia (d3d11 only)
@@ -857,6 +869,16 @@ struct AlpineGameSettings
     }
 
     bool precache_rooms = true; // d3d11 only
+
+    static constexpr int light_shadows_off = 0;
+    static constexpr int light_shadows_lights = 1;  // level lights set up for them, the headlamp, vehicle headlights
+    static constexpr int light_shadows_effects = 2; // also the short-lived lights of shots, explosions and fires
+    static constexpr int light_shadows_glows = 3;   // also the lasting glows of carriers, objectives and ropes
+    int light_shadows = light_shadows_effects;      // d3d11 only
+    void set_light_shadows(int value)
+    {
+        light_shadows = std::clamp(value, light_shadows_off, light_shadows_glows);
+    }
 
     // outline rendering (d3d11 multiplayer)
     bool try_outlines = false;

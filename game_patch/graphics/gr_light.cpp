@@ -1,8 +1,11 @@
+#include <array>
 #include <cstdint>
 #include <xlog/xlog.h>
 #include <patch_common/CodeInjection.h>
+#include <patch_common/FunHook.h>
 #include <patch_common/MemUtils.h>
 #include "../rf/multi.h"
+#include "../rf/corpse.h"
 #include "../rf/entity.h"
 #include "../rf/gr/gr.h"
 #include "../rf/os/frametime.h"
@@ -23,6 +26,19 @@ static rf::gr::Light game_light_pool[max_scene_lights];
 // stock code calls handle_to_ptr with handle=-1 (allocation failure).
 static rf::gr::Light game_dummy_light = {};
 
+namespace
+{
+    struct LightTraits
+    {
+        int owner_handle = -1;
+        bool effect = false;
+        bool fire = false;
+        bool glow = false;
+    };
+}
+
+static std::array<LightTraits, max_scene_lights> game_light_traits;
+
 // Relevant lights array: replaces the stock 1100-entry array at 0x00C4D588.
 // Used by the renderer to gather lights affecting visible geometry.
 // Defined here; declared extern in rf/gr/gr_light.h so D3D11 code can read it directly.
@@ -42,6 +58,68 @@ CodeInjection game_handle_to_pointer_injection{
             regs.eax = reinterpret_cast<uintptr_t>(&game_dummy_light);
         }
         regs.eip = 0x004d8e05; // jump to RET
+    },
+};
+
+void gr_light_set_owner(int light_handle, int object_handle)
+{
+    if (light_handle >= 0 && light_handle < max_scene_lights) {
+        game_light_traits[light_handle].owner_handle = object_handle;
+    }
+}
+
+void gr_light_mark_effect(int light_handle, int object_handle, bool fire)
+{
+    if (light_handle >= 0 && light_handle < max_scene_lights) {
+        game_light_traits[light_handle] = {object_handle, true, fire};
+    }
+}
+
+void gr_light_mark_glow(int light_handle, int object_handle)
+{
+    if (light_handle >= 0 && light_handle < max_scene_lights) {
+        game_light_traits[light_handle] = {.owner_handle = object_handle, .glow = true};
+    }
+}
+
+static LightTraits gr_light_get_traits(const rf::gr::Light* light)
+{
+    // Copies of lights and those of mesh previews are outside the pool
+    if (light < game_light_pool || light >= game_light_pool + max_scene_lights) {
+        return {};
+    }
+    return game_light_traits[light - game_light_pool];
+}
+
+int gr_light_get_owner(const rf::gr::Light* light)
+{
+    return gr_light_get_traits(light).owner_handle;
+}
+
+bool gr_light_is_effect(const rf::gr::Light* light)
+{
+    return gr_light_get_traits(light).effect;
+}
+
+bool gr_light_is_fire(const rf::gr::Light* light)
+{
+    return gr_light_get_traits(light).fire;
+}
+
+bool gr_light_is_glow(const rf::gr::Light* light)
+{
+    return gr_light_get_traits(light).glow;
+}
+
+// Every light is created through it
+static FunHook<int(bool)> light_alloc_hook{
+    0x004D8E10,
+    [](bool dynamic) {
+        const int handle = light_alloc_hook.call_target(dynamic);
+        if (handle >= 0 && handle < max_scene_lights) {
+            game_light_traits[handle] = {};
+        }
+        return handle;
     },
 };
 
@@ -168,7 +246,8 @@ float explosion_flash_light_intensity(const ExplosionFlashLight& light)
     return light.max_intensity * (1.0f - fade);
 }
 
-void explosion_flash_light_create(const rf::Vector3& pos, float radius, float intensity, float r, float g, float b, int duration_ms, bool fade_only)
+void explosion_flash_light_create(const rf::Vector3& pos, float radius, float intensity, float r, float g, float b, int duration_ms, bool fade_only,
+    bool fire, int owner_handle)
 {
     g_active_explosion_flash_lights.emplace_back(ExplosionFlashLight{
         .pos = pos,
@@ -179,6 +258,8 @@ void explosion_flash_light_create(const rf::Vector3& pos, float radius, float in
         .blue = b,
         .duration_ms = duration_ms,
         .fade_only = fade_only,
+        .fire = fire,
+        .owner_handle = owner_handle,
     });
 }
 
@@ -228,6 +309,7 @@ void explosion_flash_lights_do_frame()
                 light.shadow_condition,
                 light.attenuation_algorithm
             );
+            gr_light_mark_effect(light.light_handle, light.owner_handle, light.fire);
         }
 
         light.elapsed_ms += delta_ms;
@@ -286,8 +368,19 @@ CodeInjection entity_process_post_fire_injection{
                 true,
                 rf::gr::LightShadowcastCondition::SHADOWCAST_EDITOR,
                 0);
+            gr_light_mark_effect(ep->powerup_light_handle, ep->handle, true);
             return;
         }
+    },
+};
+
+// The stock lights of Damage Amp, Invulnerability and flag carriers
+CodeInjection entity_process_carrier_light_injection{
+    0x0041EE24,
+    [](auto& regs) {
+        const int light_handle = regs.eax;
+        const rf::Entity* ep = regs.esi;
+        gr_light_mark_glow(light_handle, ep->handle);
     },
 };
 
@@ -298,6 +391,7 @@ CodeInjection entity_fire_on_dead_light_injection{
             return;
         }
         rf::EntityFireInfo* ef = regs.eax;
+        rf::Corpse* corpse = regs.edi;
         if (!ef) {
             return;
         }
@@ -315,7 +409,9 @@ CodeInjection entity_fire_on_dead_light_injection{
             0.72f,
             0.16f,
             12500,  // 12.5 seconds is roughly the duration of the fire on the corpse
-            true);
+            true,
+            true,
+            corpse->handle);
     },
 };
 
@@ -350,6 +446,8 @@ void gr_light_apply_patch()
     // Update scan end limit in gr_light_alloc
     auto scan_end = reinterpret_cast<uintptr_t>(&game_light_pool[0].type) + max_scene_lights * sizeof(rf::gr::Light);
     write_mem<uint32_t>(0x004d8e24, static_cast<uint32_t>(scan_end));
+    // After the write to 0x004d8e14, which the hook's trampoline copies
+    light_alloc_hook.install();
     // Update count limits
     write_mem<uint32_t>(0x004d8e31, max_scene_lights);
     write_mem<uint32_t>(0x004d8086, max_scene_lights);
@@ -380,5 +478,6 @@ void gr_light_apply_patch()
 
     // Add dynamic fire glow around burning entities
     entity_process_post_fire_injection.install();
+    entity_process_carrier_light_injection.install();
     entity_fire_on_dead_light_injection.install();
 }

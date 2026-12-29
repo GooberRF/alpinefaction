@@ -29,6 +29,8 @@ add_shader(particle_stretched_vs particle_vs.hlsl vs_4_0 -DSTRETCHED)
 add_shader(weather_vs particle_vs.hlsl vs_4_0 -DWEATHER)
 add_shader(shadow_standard_vs shadow_standard_vs.hlsl vs_4_0)
 add_shader(shadow_character_vs shadow_character_vs.hlsl vs_4_0)
+add_shader(shadow_standard_cutout_vs shadow_standard_vs.hlsl vs_4_0 -DCUTOUT)
+add_shader(shadow_character_cutout_vs shadow_character_vs.hlsl vs_4_0 -DCUTOUT)
 
 add_shader(outline_character_vs outline_character_vs.hlsl vs_4_0)
 add_shader(outline_standard_vs outline_standard_vs.hlsl vs_4_0)
@@ -42,6 +44,7 @@ add_shader(decoration_nogas_ps standard_ps.hlsl ps_4_0 -DINSTANCE_LIGHT -DMAX_GA
 add_shader(ui_ps ui_ps.hlsl ps_4_0)
 add_shader(ui_sdf_ps ui_ps.hlsl ps_4_0 -DUI_SDF)
 add_shader(shadow_debug_ps shadow_debug_ps.hlsl ps_4_0)
+add_shader(shadow_cutout_ps shadow_cutout_ps.hlsl ps_4_0)
 add_shader(outline_ps outline_ps.hlsl ps_4_0)
 
 add_shader(gamma_vs gamma_vs.hlsl vs_4_0)

@@ -40,6 +40,10 @@
 #include "../../../os/os.h"
 #include "../../af_lightmap.h"
 #include "../../detail_texture.h"
+#include "../../glow_map.h"
+#include "../../height_map.h"
+#include "../../normal_map.h"
+#include "../../specular_map.h"
 #include "../../gr.h"
 
 #include <common/gr_d3d11/gr_d3d11_bindings.h>
@@ -209,6 +213,26 @@ namespace gr::d3d11::engine
     inline uint32_t dir_light_generation()
     {
         return alpine_dir_light_generation();
+    }
+
+    inline void scene_lights(std::vector<const rf::gr::Light*>& out)
+    {
+        if (rf::gr::lights_suspended || !rf::gr::lights_enabled) {
+            return;
+        }
+        const auto append = [&out](const rf::gr::Light& list) {
+            for (const rf::gr::Light* light = list.next; light != &list; light = light->next) {
+                out.push_back(light);
+            }
+        };
+        if (rf::gr::dynamic_lights_enabled) {
+            append(rf::gr::dynamic_light_list);
+        }
+        // Without static mesh lighting only normal mapped level geometry reads them
+        if (g_alpine_game_config.mesh_lighting_use_static()
+            || g_alpine_game_config.normal_maps != AlpineGameSettings::normal_maps_off) {
+            append(rf::gr::static_light_list);
+        }
     }
 
     inline AfLightmapConstants af_lightmap_constants()
@@ -383,6 +407,42 @@ namespace gr::d3d11::engine
             return std::nullopt;
         }
         return DetailTexture{detail->bm, detail->texels_per_repeat, detail->strength, detail->inv_mean};
+    }
+
+    inline std::optional<NormalMap> normal_map(int bm_handle, int detail_material)
+    {
+        const std::optional<::NormalMap> found = normal_map_find(bm_handle, detail_material);
+        if (!found) {
+            return std::nullopt;
+        }
+        return NormalMap{found->bm, found->strength};
+    }
+
+    inline std::optional<GlowMap> glow_map(int bm_handle)
+    {
+        const std::optional<::GlowMap> found = glow_map_find(bm_handle);
+        if (!found) {
+            return std::nullopt;
+        }
+        return GlowMap{found->bm, found->color, found->pulse_color, found->pulse_speed};
+    }
+
+    inline std::optional<SpecularMap> specular_map(int bm_handle)
+    {
+        const std::optional<::SpecularMap> found = specular_map_find(bm_handle);
+        if (!found) {
+            return std::nullopt;
+        }
+        return SpecularMap{found->bm, found->strength, found->gloss};
+    }
+
+    inline std::optional<HeightMap> height_map(int bm_handle)
+    {
+        const std::optional<::HeightMap> found = height_map_find(bm_handle);
+        if (!found) {
+            return std::nullopt;
+        }
+        return HeightMap{found->bm, found->scale};
     }
 
     inline bool read_file(const char* filename, std::vector<std::byte>& out)

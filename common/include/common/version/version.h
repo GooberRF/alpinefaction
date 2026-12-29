@@ -49,7 +49,8 @@
 // 304 = Alpine 1.3.0
 // 305 = Alpine 1.4.0
 // 306 = Alpine 1.5.0
-#define MAXIMUM_RFL_VERSION    306
+// 307 = Alpine 1.6.0
+#define MAXIMUM_RFL_VERSION    307
 
 // clang-format on
 

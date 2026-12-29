@@ -470,6 +470,8 @@ add_packfile(alpinefaction.vpp
     weather_vs:${CMAKE_BINARY_DIR}/shaders/weather_vs.bin
     shadow_standard_vs:${CMAKE_BINARY_DIR}/shaders/shadow_standard_vs.bin
     shadow_character_vs:${CMAKE_BINARY_DIR}/shaders/shadow_character_vs.bin
+    shadow_standard_cutout_vs:${CMAKE_BINARY_DIR}/shaders/shadow_standard_cutout_vs.bin
+    shadow_character_cutout_vs:${CMAKE_BINARY_DIR}/shaders/shadow_character_cutout_vs.bin
     outline_character_vs:${CMAKE_BINARY_DIR}/shaders/outline_character_vs.bin
     outline_standard_vs:${CMAKE_BINARY_DIR}/shaders/outline_standard_vs.bin
     standard_ps:${CMAKE_BINARY_DIR}/shaders/standard_ps.bin
@@ -482,6 +484,7 @@ add_packfile(alpinefaction.vpp
     ui_ps:${CMAKE_BINARY_DIR}/shaders/ui_ps.bin
     ui_sdf_ps:${CMAKE_BINARY_DIR}/shaders/ui_sdf_ps.bin
     shadow_debug_ps:${CMAKE_BINARY_DIR}/shaders/shadow_debug_ps.bin
+    shadow_cutout_ps:${CMAKE_BINARY_DIR}/shaders/shadow_cutout_ps.bin
     outline_ps:${CMAKE_BINARY_DIR}/shaders/outline_ps.bin
     gamma_vs:${CMAKE_BINARY_DIR}/shaders/gamma_vs.bin
     gamma_ps:${CMAKE_BINARY_DIR}/shaders/gamma_ps.bin

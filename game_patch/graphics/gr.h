@@ -9,6 +9,11 @@
 
 struct DisplayInfo;
 
+namespace rf::gr
+{
+    struct Light;
+}
+
 void gr_apply_patch();
 // The display the game opens on; nullopt keeps stock placement on the primary display
 const std::optional<DisplayInfo>& gr_get_display();
@@ -46,9 +51,24 @@ float gr_floored_half_width(float px_per_m, float min_half_width, float min_half
 void gr_set_colored_vertex(rf::gr::Vertex& v, const rf::Vector3& pos, const rf::Color& color, float alpha);
 int gr_fit_string(std::string& text, int max_width, int font_id = -1, std::string_view suffix = "-");
 void explosion_flash_light_create(
-    const rf::Vector3& pos, float radius, float intensity, float r, float g, float b, int duration_ms, bool fade_only);
+    const rf::Vector3& pos, float radius, float intensity, float r, float g, float b, int duration_ms, bool fade_only,
+    bool fire = false, int owner_handle = -1);
 void explosion_flash_lights_level_init();
 void explosion_flash_lights_destroy_all();
+
+// The object a light belongs to and does not cast a shadow of, -1 for none. Forgotten when the light is deleted and its
+// handle given to a new one, of any type.
+void gr_light_set_owner(int light_handle, int object_handle);
+int gr_light_get_owner(const rf::gr::Light* light);
+// A short-lived light of a shot, an explosion or a fire, with its owner as above. It casts shadows where the
+// r_lightshadows level includes effects, whatever its shadow condition. Those of fires last and give way to the rest.
+void gr_light_mark_effect(int light_handle, int object_handle, bool fire = false);
+bool gr_light_is_effect(const rf::gr::Light* light);
+bool gr_light_is_fire(const rf::gr::Light* light);
+// A long-lived glow of a carrier, an objective or a rope, with its owner as above. It casts shadows where the
+// r_lightshadows level includes glows, whatever its shadow condition, and gives way to all but fires and other glows.
+void gr_light_mark_glow(int light_handle, int object_handle);
+bool gr_light_is_glow(const rf::gr::Light* light);
 
 SunLightState gr_get_sun_state();
 float gr_sun_get_mesh_scale(const float* ambient);

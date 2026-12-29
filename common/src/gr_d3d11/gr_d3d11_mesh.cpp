@@ -15,6 +15,7 @@
 #include <common/gr_d3d11/gr_d3d11_mesh.h>
 #include <common/gr_d3d11/gr_d3d11_context.h>
 #include <common/gr_d3d11/gr_d3d11_shader.h>
+#include <common/gr_d3d11/gr_d3d11_shadow_caster.h>
 
 namespace gr::d3d11
 {
@@ -762,7 +763,7 @@ namespace gr::d3d11
         render_caches_.clear();
     }
 
-    void MeshRenderer::render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, bool skip_ambient_cache)
+    void MeshRenderer::render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache)
     {
         page_in_v3d_mesh(lod_mesh);
 
@@ -779,10 +780,10 @@ namespace gr::d3d11
         uv_scroll.active =
             engine::vehicle_tread_scroll_for_draw(uv_scroll.config, uv_scroll.u, uv_scroll.v);
 
-        draw_cached_mesh(lod_mesh, *render_cache, params, lod_index, skip_ambient_cache, uv_scroll);
+        draw_cached_mesh(lod_mesh, *render_cache, params, lod_index, point_lights, skip_ambient_cache, uv_scroll);
     }
 
-    void MeshRenderer::render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, bool skip_ambient_cache)
+    void MeshRenderer::render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache)
     {
         page_in_character_mesh(lod_mesh);
         auto render_cache = reinterpret_cast<CharacterMeshRenderCache*>(lod_mesh->render_cache);
@@ -807,7 +808,7 @@ namespace gr::d3d11
         render_cache->update_bone_transforms_buffer(ci, render_context_);
         render_cache->bind_buffers(render_context_, morphed);
 
-        draw_cached_mesh(lod_mesh, *render_cache, params, lod_index, skip_ambient_cache, {});
+        draw_cached_mesh(lod_mesh, *render_cache, params, lod_index, point_lights, skip_ambient_cache, {});
     }
 
     const std::vector<BaseMeshRenderCache::Batch>* MeshRenderer::prepare_character_for_draw(
@@ -881,7 +882,7 @@ namespace gr::d3d11
     }
 
 
-    void MeshRenderer::draw_cached_mesh(rf::VifLodMesh *lod_mesh, BaseMeshRenderCache& cache, const rf::MeshRenderParams& params, int lod_index, bool skip_ambient_cache, const UvScroll& uv_scroll)
+    void MeshRenderer::draw_cached_mesh(rf::VifLodMesh *lod_mesh, BaseMeshRenderCache& cache, const rf::MeshRenderParams& params, int lod_index, PointLights point_lights, bool skip_ambient_cache, const UvScroll& uv_scroll)
     {
         bool is_character_mesh = dynamic_cast<const CharacterMeshRenderCache*>(&cache) != nullptr;
         // picmip does not apply to game objects (entities, items, held weapons, fpgun)
@@ -997,25 +998,25 @@ namespace gr::d3d11
                     if (!skip_ambient_cache) {
                         entity_ambient_cache[&params] = {mesh_ambient[0], mesh_ambient[1], mesh_ambient[2]};
                     }
-                    render_context_.update_lights(false, mesh_ambient, engine::mesh_sun_scale(mesh_ambient));
+                    render_context_.update_lights(point_lights, mesh_ambient, engine::mesh_sun_scale(mesh_ambient));
                 } else {
                     if (!skip_ambient_cache) {
                         auto it = entity_ambient_cache.find(&params);
                         if (it != entity_ambient_cache.end()) {
-                            render_context_.update_lights(false, it->second.data(), engine::mesh_sun_scale(it->second.data()));
+                            render_context_.update_lights(point_lights, it->second.data(), engine::mesh_sun_scale(it->second.data()));
                         } else {
-                            render_context_.update_lights(false, nullptr, engine::mesh_sun_scale(nullptr));
+                            render_context_.update_lights(point_lights, nullptr, engine::mesh_sun_scale(nullptr));
                         }
                     } else {
-                        render_context_.update_lights(false, nullptr, engine::mesh_sun_scale(nullptr));
+                        render_context_.update_lights(point_lights, nullptr, engine::mesh_sun_scale(nullptr));
                     }
                 }
             } else {
-                render_context_.update_lights(false, nullptr, engine::mesh_sun_scale(nullptr));
+                render_context_.update_lights(point_lights, nullptr, engine::mesh_sun_scale(nullptr));
             }
             render_context_.update_dir_lights();
         } else {
-            render_context_.update_lights();
+            render_context_.update_lights(point_lights);
         }
 
         const std::vector<BaseMeshRenderCache::Batch>* batches_ptr = &cache.get_batches(lod_index);
@@ -1119,7 +1120,12 @@ namespace gr::d3d11
             const int detail_material = engine::detail_material(
                 is_fp_weapon ? engine::DetailDraw::first_person_mesh : engine::DetailDraw::mesh,
                 b.mode.get_alpha_blend(), texture);
-            render_context_.set_textures(texture, -1, !emissive, detail_material);
+            // A ghost's glow would ignore its tint
+            const bool show_glow = !emissive && !g_ghost_fill.active;
+            const bool show_surface = show_glow && gpu_dynamic_lighting;
+            render_context_.set_textures(texture, -1, !emissive, detail_material, gpu_dynamic_lighting && !emissive,
+                                         show_glow ? 1.0f : 0.0f, show_surface && self_illum < 1.0f ? 1.0f : 0.0f,
+                                         show_surface);
             // Per batch, not per mesh: the rest of the hull draws from the atlas and must not scroll.
             if (uv_scroll.active) {
                 const bool is_tread = engine::vehicle_is_tread_bitmap(texture, uv_scroll.config);
@@ -1424,6 +1430,49 @@ namespace gr::d3d11
                 context->DrawIndexed(batch.num_indices, batch.start_index, batch.base_vertex);
             }
             cache->add_shadow_bounds(ci, pos, orient, bounds);
+        }
+    }
+
+    // Materials that need blending are cut out: a texture with an alpha channel says where they are solid
+    static void draw_mesh_shadow_batches(const std::vector<BaseMeshRenderCache::Batch>& batches,
+                                         const rf::VifMesh& mesh, ShadowCasterPass& pass)
+    {
+        for (const BaseMeshRenderCache::Batch& batch : batches) {
+            const rf::gr::AlphaBlend blend = batch.mode.get_alpha_blend();
+            if (blend != rf::gr::ALPHA_BLEND_NONE && blend != rf::gr::ALPHA_BLEND_ALPHA) {
+                continue;
+            }
+            constexpr int max_textures = std::extent_v<decltype(rf::VifMesh::tex_handles)>;
+            const int texture = batch.texture_index >= 0 && batch.texture_index < max_textures
+                ? mesh.tex_handles[batch.texture_index] : -1;
+            pass.set_two_sided(batch.double_sided);
+            if (blend == rf::gr::ALPHA_BLEND_ALPHA && texture != -1) {
+                pass.draw_cutout(texture, batch.num_indices, batch.start_index, batch.base_vertex);
+            }
+            else {
+                pass.draw_opaque(batch.num_indices, batch.start_index, batch.base_vertex);
+            }
+        }
+    }
+
+    void MeshRenderer::draw_v3d_shadow_caster(rf::VifLodMesh* lod_mesh, const rf::Vector3& pos,
+                                              const rf::Matrix3& orient, ShadowCasterPass& pass)
+    {
+        if (const auto* batches = prepare_v3d_for_draw(lod_mesh, 0, pos + orient.transform_vector(lod_mesh->center),
+                                                       orient)) {
+            pass.set_character(false);
+            draw_mesh_shadow_batches(*batches, *lod_mesh->meshes[0], pass);
+        }
+    }
+
+    void MeshRenderer::draw_character_shadow_caster(rf::VifLodMesh* lod_mesh, const rf::Vector3& pos,
+                                                    const rf::Matrix3& orient, const rf::CharacterInstance* ci,
+                                                    ShadowCasterPass& pass)
+    {
+        if (const auto* batches = prepare_character_for_draw(lod_mesh, 0, pos, orient, ci)) {
+            pass.set_character(true);
+            draw_mesh_shadow_batches(*batches, *lod_mesh->meshes[0], pass);
+            pass.set_character(false);
         }
     }
 

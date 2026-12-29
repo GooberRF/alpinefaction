@@ -620,6 +620,7 @@ FunHook<void(int)> entity_blood_throw_gibs_hook{
             // delete entity muzzle light if active, prevents persistent dynamic lights after entity is deleted
             if (entity->muzzle_light_handle > -1) {
                 rf::gr::light_delete(entity->muzzle_light_handle, 0);
+                entity->muzzle_light_handle = -1;
             }
         }
 

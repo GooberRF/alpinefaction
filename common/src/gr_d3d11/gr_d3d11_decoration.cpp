@@ -148,8 +148,8 @@ namespace gr::d3d11
         render_context_.device_context()->Unmap(cbuffer_, 0);
     }
 
-    void DecorationRenderer::render(rf::GSolid* solid, const std::vector<AlpineTerrainRoomRef>& chunks,
-                                    DecorationPass pass, bool alpha_to_coverage)
+    void DecorationRenderer::render(const std::vector<AlpineTerrainRoomRef>& chunks, DecorationPass pass,
+                                    bool alpha_to_coverage)
     {
         if (chunks.empty() || !shaders_ok_) {
             return;
@@ -180,8 +180,7 @@ namespace gr::d3d11
         render_context_.set_draw_room_uid(-1);
         // Dynamic lights only: the baked light in each instance holds the static ones. A sun scale above zero
         // uploads the sun, which the shader scales per instance.
-        rf::gr::light_filter_set_solid(solid, 1, 0);
-        render_context_.update_lights(false, nullptr, 1.0f);
+        render_context_.update_lights(PointLights::dynamic, nullptr, 1.0f);
         render_context_.set_vertex_shader(vertex_shader_);
         render_context_.set_pixel_shader(render_context_.has_gas_regions() ? pixel_shader_ : pixel_shader_no_gas_);
         render_context_.set_primitive_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -265,7 +264,8 @@ namespace gr::d3d11
                             }
                             const int detail_material = engine::detail_material(
                                 engine::DetailDraw::decoration, b.mode.get_alpha_blend(), texture);
-                            render_context_.set_textures(texture, -1, true, detail_material);
+                            render_context_.set_textures(texture, -1, true, detail_material, false, 1.0f,
+                                                         self_illum < 1.0f ? 1.0f : 0.0f);
                             render_context_.draw_indexed_instanced(b.num_indices, static_cast<int>(chunk.count[d]),
                                                                    b.start_index, b.base_vertex,
                                                                    static_cast<int>(chunk.first[d]));
@@ -279,8 +279,7 @@ namespace gr::d3d11
             }
         }
 
-        rf::gr::light_filter_reset();
-        render_context_.update_lights();
+        render_context_.update_lights(PointLights::none);
         stats.cpu_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
 

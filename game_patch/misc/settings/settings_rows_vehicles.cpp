@@ -65,6 +65,18 @@ const SettingRow rows[] = {
         .console_cmd = "cl_vehiclefx",
     },
     {
+        .id = "vehicle_headlights",
+        .key = "VehicleHeadlights",
+        .label = "Vehicle headlights",
+        .tooltip = "Light the way ahead of driven vehicles.",
+        .category = Cat::Graphics,
+        .subcategory = "Vehicles",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::vehicle_headlights},
+        .flags = SF_MP_ONLY | SF_D3D11_ONLY,
+        .console_cmd = "cl_vehicleheadlights",
+    },
+    {
         .id = "vehicle_hit_flash",
         .key = "VehicleHitFlash",
         .label = "Hull damage flash",

@@ -16,6 +16,7 @@
 #include <common/utils/list-utils.h>
 #include <common/gr_d3d11/gr_d3d11_util.h>
 #include <common/gr_d3d11/gr_d3d11_af_lightmap.h>
+#include <common/gr_d3d11/gr_d3d11_shadow_caster.h>
 #include <common/gr_d3d11/gr_d3d11_solid.h>
 #include <common/gr_d3d11/gr_d3d11_shader.h>
 #include <common/gr_d3d11/gr_d3d11_context.h>
@@ -207,6 +208,35 @@ namespace gr::d3d11
         bool detail; // false for level decals
     };
 
+    // What of a cache casts light shadows. The indices are absolute: base vertex 0.
+    struct ShadowCasterBatches
+    {
+        struct Range
+        {
+            int start_index;
+            int num_indices;
+        };
+
+        struct Cutout
+        {
+            Range range;
+            int texture;
+        };
+
+        void add_opaque(int start_index, int num_indices)
+        {
+            if (!opaque.empty() && opaque.back().start_index + opaque.back().num_indices == start_index) {
+                opaque.back().num_indices += num_indices;
+            }
+            else {
+                opaque.push_back({start_index, num_indices});
+            }
+        }
+
+        std::vector<Range> opaque;
+        std::vector<Cutout> cutouts;
+    };
+
     class SolidBatches
     {
     public:
@@ -255,12 +285,15 @@ namespace gr::d3d11
     class GRenderCache
     {
     public:
-        GRenderCache(SolidBatches batches, SolidGeometryBuffers geometry_buffers, SolidOverlayIndices overlay) :
-            batches_{batches}, geometry_buffers_{geometry_buffers}, overlay_{std::move(overlay)}
+        GRenderCache(SolidBatches batches, ShadowCasterBatches shadow_casters, SolidGeometryBuffers geometry_buffers,
+                     SolidOverlayIndices overlay) :
+            batches_{batches}, shadow_casters_{std::move(shadow_casters)}, geometry_buffers_{geometry_buffers},
+            overlay_{std::move(overlay)}
         {}
 
         void render(FaceRenderType what, RenderContext& context);
         void render_overlay(SolidOverlay what, RenderContext& context, std::span<const int> hidden_edge_face_ids);
+        void draw_shadow_casters(RenderContext& render_context, ShadowCasterPass& pass);
 
         bool has_batches(FaceRenderType what)
         {
@@ -286,6 +319,7 @@ namespace gr::d3d11
 
     private:
         SolidBatches batches_;
+        ShadowCasterBatches shadow_casters_;
         SolidGeometryBuffers geometry_buffers_;
         SolidOverlayIndices overlay_;
     };
@@ -316,10 +350,33 @@ namespace gr::d3d11
             const int detail_material = engine::detail_material(
                 what == FaceRenderType::liquid ? engine::DetailDraw::liquid_surface : engine::DetailDraw::level_face,
                 b.mode.get_alpha_blend(), b.textures[0]);
-            render_context.set_textures(b.textures[0], lightmap_bm, b.detail, detail_material);
+            const bool solid_surface = b.detail && what != FaceRenderType::liquid;
+            render_context.set_textures(b.textures[0], lightmap_bm, b.detail, detail_material, solid_surface,
+                                        b.detail ? 1.0f : 0.0f, solid_surface ? 1.0f : 0.0f, solid_surface);
             render_context.draw_indexed(b.num_indices, b.start_index, b.base_vertex);
         }
         render_context.set_suppress_texture_uv_scale(false);
+    }
+
+    void GRenderCache::draw_shadow_casters(RenderContext& render_context, ShadowCasterPass& pass)
+    {
+        if (shadow_casters_.opaque.empty() && shadow_casters_.cutouts.empty()) {
+            return;
+        }
+        geometry_buffers_.bind_buffers(render_context);
+        // A lamp set into the surface it lights shines out through the back of its faces
+        pass.set_two_sided(false);
+        for (const ShadowCasterBatches::Range& range : shadow_casters_.opaque) {
+            pass.draw_opaque(range.num_indices, range.start_index, 0);
+        }
+        if (!shadow_casters_.cutouts.empty()) {
+            render_context.set_suppress_texture_uv_scale(true);
+            pass.set_two_sided(true);
+            for (const ShadowCasterBatches::Cutout& cutout : shadow_casters_.cutouts) {
+                pass.draw_cutout(cutout.texture, cutout.range.num_indices, cutout.range.start_index, 0);
+            }
+            render_context.set_suppress_texture_uv_scale(false);
+        }
     }
 
     void GRenderCache::render_overlay(SolidOverlay what, RenderContext& render_context,
@@ -773,6 +830,7 @@ namespace gr::d3d11
     GRenderCache GRenderCacheBuilder::build(ID3D11Device* device)
     {
         SolidBatches batches;
+        ShadowCasterBatches shadow_casters;
         std::vector<GpuVertex> vb_data;
         std::vector<uint32_t> ib_data;
         vb_data.reserve(num_verts_);
@@ -791,7 +849,7 @@ namespace gr::d3d11
             auto& faces = e.second;
             auto [render_type, texture_1, texture_2] = key;
             std::size_t start_index = ib_data.size();
-            std::size_t base_vertex = vb_data.size();
+            constexpr std::size_t base_vertex = 0;
 
             for (rf::GFace* face : faces) {
                 if (!face->edge_loop) continue;
@@ -828,6 +886,21 @@ namespace gr::d3d11
                 batches.get_batches(render_type).emplace_back(
                     start_index, num_indices, base_vertex, textures, mode, true
                 );
+                if (!options_.shadow_casters_left_out) {
+                    const AtxSpec::Render* render = engine::texture_render_params(texture_1);
+                    const bool grate = render_type == FaceRenderType::alpha
+                        && std::ranges::all_of(faces, [](const rf::GFace* face) {
+                               return face->attributes.is_shoot_thru();
+                           });
+                    const int start = static_cast<int>(start_index);
+                    const int count = static_cast<int>(num_indices);
+                    if (grate || (render_type == FaceRenderType::opaque && render && render->alpha_test > 0.0f)) {
+                        shadow_casters.cutouts.push_back({{start, count}, texture_1});
+                    }
+                    else if (render_type == FaceRenderType::opaque) {
+                        shadow_casters.add_opaque(start, count);
+                    }
+                }
             }
         }
         std::vector<rf::Vector2> derived_uvs;
@@ -877,7 +950,7 @@ namespace gr::d3d11
         for (auto& [key, faces] : terrain_faces_) {
             const auto [terrain, crater_texture] = key;
             std::size_t start_index = ib_data.size();
-            std::size_t base_vertex = vb_data.size();
+            constexpr std::size_t base_vertex = 0;
 
             for (auto [face, kind] : faces) {
                 if (!face->edge_loop) continue;
@@ -910,6 +983,9 @@ namespace gr::d3d11
             if (num_indices > 0) {
                 batches.get_terrain_batches().push_back({static_cast<int>(start_index),
                     static_cast<int>(num_indices), static_cast<int>(base_vertex), terrain, crater_texture});
+                if (!options_.shadow_casters_left_out) {
+                    shadow_casters.add_opaque(static_cast<int>(start_index), static_cast<int>(num_indices));
+                }
             }
         }
         SolidOverlayIndices overlay;
@@ -949,7 +1025,7 @@ namespace gr::d3d11
         else {
             overlay = {};
         }
-        return GRenderCache{batches, geometry_buffers, std::move(overlay)};
+        return GRenderCache{batches, std::move(shadow_casters), geometry_buffers, std::move(overlay)};
     }
 
     class RoomRenderCache
@@ -967,6 +1043,12 @@ namespace gr::d3d11
             return room_;
         }
 
+        // Changes with each rebuild; none while one is due
+        std::optional<int> build_id() const
+        {
+            return state_ == 2 ? std::nullopt : std::optional{build_id_};
+        }
+
     private:
         char padding_[0x20];
         int state_ = 0; // modified by the game engine during geomod operation
@@ -974,6 +1056,7 @@ namespace gr::d3d11
         rf::GSolid* solid_;
         SolidCacheOptions options_;
         std::optional<GRenderCache> cache_;
+        int build_id_ = 0;
 
         void update(ID3D11Device* device);
         bool invalid() const;
@@ -1000,6 +1083,7 @@ namespace gr::d3d11
     {
         xlog::debug("RoomRenderCache::update room {} start (faces: {})",
             room_->room_index, room_->face_list.size());
+        ++build_id_;
         GRenderCacheBuilder builder{options_};
         builder.add_room(room_, solid_);
 
@@ -1411,7 +1495,7 @@ namespace gr::d3d11
         render_context.set_mode(mode_, {255, 255, 255, 255}, rf::gr::show_lightmaps);
         const int detail_material =
             engine::detail_material(engine::DetailDraw::liquid_surface, mode_.get_alpha_blend(), bitmap_);
-        render_context.set_textures(bitmap_, -1, true, detail_material);
+        render_context.set_textures(bitmap_, -1, true, detail_material, false, 1.0f);
         render_context.draw_indexed(static_cast<int>(inds_.size()), 0, 0);
         render_context.set_suppress_texture_uv_scale(false);
     }
@@ -1625,10 +1709,16 @@ namespace gr::d3d11
                 terrain_renderer_.bind_crater(context_, render_context_, b.crater_texture);
                 bound_crater_texture_ = b.crater_texture;
             }
-            // Face batches drawn between terrain chunks rebind the detail texture, so it is not cached with t19
+            // Face batches drawn between terrain chunks rebind the detail texture and the maps, so they are not cached
+            // with t19
             if (b.crater_texture != no_crater_texture) {
-                render_context_.bind_detail_texture(b.crater_texture,
-                    engine::detail_material(engine::DetailDraw::terrain, rf::gr::ALPHA_BLEND_NONE, b.crater_texture));
+                const int detail_material =
+                    engine::detail_material(engine::DetailDraw::terrain, rf::gr::ALPHA_BLEND_NONE, b.crater_texture);
+                render_context_.bind_detail_texture(b.crater_texture, detail_material);
+                render_context_.bind_normal_map(b.crater_texture, detail_material, false);
+                render_context_.bind_glow_map(b.crater_texture, 1.0f);
+                render_context_.bind_specular_map(b.crater_texture, 1.0f);
+                render_context_.bind_height_map(b.crater_texture);
             }
             return true;
         });
@@ -1723,6 +1813,7 @@ namespace gr::d3d11
 
     void SolidRenderer::clear_cache()
     {
+        ++geometry_version_;
         xlog::debug("Room render cache clear (rooms={}, detail={}, movers={})",
             room_cache_.size(), detail_render_cache_.size(), mover_render_cache_.size());
 
@@ -1750,6 +1841,7 @@ namespace gr::d3d11
         if (!cache || cache == k_empty_detail_sentinel) {
             return;
         }
+        ++geometry_version_;
         auto it = std::find_if(detail_render_cache_.begin(), detail_render_cache_.end(), [cache](const auto& c) {
             return reinterpret_cast<rf::GCache*>(c.get()) == cache;
         });
@@ -1761,6 +1853,7 @@ namespace gr::d3d11
     void SolidRenderer::reset_cache_after_boolean()
     {
         xlog::debug("reset_cache_after_boolean ({} rooms)", geo_cache_rooms_.size());
+        ++geometry_version_;
         for (rf::GRoom* room : geo_cache_rooms_) {
             auto cache = reinterpret_cast<RoomRenderCache*>(room->geo_cache);
             if (cache) {
@@ -1791,7 +1884,7 @@ namespace gr::d3d11
 
         xlog::trace("Rendering sky room {} cache {}", room->room_index, room->geo_cache);
         render_context_.set_sky_room(true);
-        render_context_.update_lights(true);
+        render_context_.update_neutral_lights();
 
         sky_room_transform(out_sky_transform_pos, out_sky_transform_orient);
 
@@ -1821,7 +1914,7 @@ namespace gr::d3d11
             }
         }
 
-        render_context_.update_lights();
+        render_context_.update_lights(PointLights::none);
     }
 
     void SolidRenderer::render_movable_solid(rf::GSolid* solid, const rf::Vector3& pos, const rf::Matrix3& orient,
@@ -1832,8 +1925,8 @@ namespace gr::d3d11
 
         xlog::trace("Rendering movable solid {}", solid);
         render_context_.set_draw_room_uid(-1);
-        // Upload gathered lights so the pixel shader can apply point lighting to movers
-        render_context_.update_lights();
+        // The static lights are baked into the mover's lightmap
+        render_context_.update_lights(PointLights::dynamic);
         GRenderCache* cache = get_or_create_movable_solid_cache(solid);
         before_render(pos, orient);
         cache->render(FaceRenderType::opaque, render_context_);
@@ -1845,6 +1938,7 @@ namespace gr::d3d11
             RenderContext::ScopedPicmipActive decal_scope{render_context_, false};
             render_movable_solid_dynamic_decals(solid, pos, orient, true, include_alpha);
         }
+        render_context_.update_lights(PointLights::none);
     }
 
     bool SolidRenderer::movable_solid_has_alpha(rf::GSolid* solid)
@@ -1859,7 +1953,7 @@ namespace gr::d3d11
 
         xlog::trace("Rendering movable solid alpha {}", solid);
         render_context_.set_draw_room_uid(-1);
-        render_context_.update_lights();
+        render_context_.update_lights(PointLights::dynamic);
         GRenderCache* cache = get_or_create_movable_solid_cache(solid);
         before_render(pos, orient);
         cache->render(FaceRenderType::alpha, render_context_);
@@ -1868,6 +1962,7 @@ namespace gr::d3d11
             RenderContext::ScopedPicmipActive decal_scope{render_context_, false};
             render_movable_solid_dynamic_decals(solid, pos, orient, false, true);
         }
+        render_context_.update_lights(PointLights::none);
     }
 
     GRenderCache* SolidRenderer::get_or_create_movable_solid_cache(rf::GSolid* solid)
@@ -1895,10 +1990,8 @@ namespace gr::d3d11
             // Happens when glass is killed
             return;
         }
-        // Clear stale point lights that may remain from mesh rendering (which runs
-        // between render_solid and render_alpha_detail). Without this, alpha surfaces
-        // pick up mesh lights and get overbright/blinking artifacts.
-        render_context_.update_lights();
+        // Alpha detail takes no point lights
+        render_context_.update_lights(PointLights::none);
         before_render(rf::zero_vector, rf::identity_matrix);
         render_detail(solid, room, true);
         if (rf::gr::decals_enabled) {
@@ -1916,6 +2009,7 @@ namespace gr::d3d11
         // determine_face_mode gives every liquid batch alpha_detail_fullbright_mode, so the pass is
         // always alpha blended with fog allowed - what the shader's distance opacity assumes.
         render_context_.set_liquid_surface(true);
+        render_context_.update_lights(PointLights::none);
         before_render(rf::zero_vector, rf::identity_matrix);
         float surface_y = 0.0f;
         if (engine::liquid_surface_moving(room, surface_y)) {
@@ -1969,8 +2063,7 @@ namespace gr::d3d11
         const bool decorations = engine::decorations_active();
         render_context_.set_sky_room(false);
         render_context_.set_draw_room_uid(-1);
-        rf::gr::light_filter_set_solid(solid, 1, 0);
-        render_context_.update_lights();
+        render_context_.update_lights(PointLights::dynamic);
 
         before_render(rf::zero_vector, rf::identity_matrix);
 
@@ -2014,8 +2107,58 @@ namespace gr::d3d11
             render_dynamic_decals(rooms, num_rooms);
         }
 
-        rf::gr::light_filter_reset();
-        render_context_.update_lights();
+        render_context_.update_lights(PointLights::none);
+    }
+
+    void SolidRenderer::draw_shadow_casters(rf::GSolid* solid, const ShadowFrustum& frustum, ShadowCasterPass& pass,
+                                            SolidShadowCasters& drawn)
+    {
+        drawn.geometry_version = geometry_version_;
+        drawn.rooms.clear();
+        render_context_.set_model_transform(rf::zero_vector, rf::identity_matrix);
+        const auto in_reach = [&frustum](const rf::GRoom* room) {
+            return frustum.touches_box(room->bbox_min, room->bbox_max);
+        };
+        for (rf::GRoom* room : solid->all_rooms) {
+            if (room->is_detail || room->is_sky) {
+                continue;
+            }
+            bool draw_room = in_reach(room);
+            for (rf::GRoom* detail_room : room->detail_rooms) {
+                if (detail_room->face_list.empty() || !in_reach(detail_room)) {
+                    continue;
+                }
+                if (!engine::terrain_is_separate_chunk(room, detail_room)) {
+                    draw_room = true;
+                }
+                else if (GRenderCache* cache = get_or_create_detail_room_cache(solid, detail_room)) {
+                    cache->draw_shadow_casters(render_context_, pass);
+                }
+            }
+            if (!draw_room) {
+                continue;
+            }
+            RoomRenderCache* room_cache = get_or_create_normal_room_cache(solid, room);
+            if (GRenderCache* cache = room_cache->current(device_)) {
+                cache->draw_shadow_casters(render_context_, pass);
+            }
+            drawn.rooms.emplace_back(room_cache, *room_cache->build_id());
+        }
+    }
+
+    bool SolidRenderer::shadow_casters_current(const SolidShadowCasters& drawn) const
+    {
+        // The room caches live as long as the version lasts
+        return drawn.geometry_version == geometry_version_
+            && std::ranges::all_of(drawn.rooms, [](const auto& room) { return room.first->build_id() == room.second; });
+    }
+
+    void SolidRenderer::draw_movable_shadow_casters(rf::GSolid* solid, const rf::Vector3& pos,
+                                                    const rf::Matrix3& orient, ShadowCasterPass& pass)
+    {
+        GRenderCache* cache = get_or_create_movable_solid_cache(solid);
+        render_context_.set_model_transform(pos, orient);
+        cache->draw_shadow_casters(render_context_, pass);
     }
 
     void SolidRenderer::before_render(const rf::Vector3& pos, const rf::Matrix3& orient)

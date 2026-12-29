@@ -24,6 +24,8 @@ namespace gr::d3d11
         transformed,
         shadow_standard,
         shadow_character,
+        shadow_standard_cutout,
+        shadow_character_cutout,
         outline_character,
         outline_standard,
         gamma,
@@ -40,6 +42,7 @@ namespace gr::d3d11
         ui,
         ui_sdf,
         shadow_debug,
+        shadow_cutout,
         outline,
         gamma,
         scenefx,
@@ -63,6 +66,10 @@ namespace gr::d3d11
                 return "shadow_standard_vs.bin";
             case VertexShaderId::shadow_character:
                 return "shadow_character_vs.bin";
+            case VertexShaderId::shadow_standard_cutout:
+                return "shadow_standard_cutout_vs.bin";
+            case VertexShaderId::shadow_character_cutout:
+                return "shadow_character_cutout_vs.bin";
             case VertexShaderId::outline_character:
                 return "outline_character_vs.bin";
             case VertexShaderId::outline_standard:
@@ -87,9 +94,11 @@ namespace gr::d3d11
         switch (vertex_shader_id) {
             case VertexShaderId::standard:
             case VertexShaderId::shadow_standard:
+            case VertexShaderId::shadow_standard_cutout:
                 return VertexLayout::standard;
             case VertexShaderId::character:
             case VertexShaderId::shadow_character:
+            case VertexShaderId::shadow_character_cutout:
                 return VertexLayout::character;
             case VertexShaderId::transformed:
                 return VertexLayout::transformed;
@@ -124,6 +133,8 @@ namespace gr::d3d11
                 return "ui_sdf_ps.bin";
             case PixelShaderId::shadow_debug:
                 return "shadow_debug_ps.bin";
+            case PixelShaderId::shadow_cutout:
+                return "shadow_cutout_ps.bin";
             case PixelShaderId::outline:
                 return "outline_ps.bin";
             case PixelShaderId::gamma:

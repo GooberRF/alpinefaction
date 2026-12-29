@@ -2,6 +2,8 @@
 #include "../../main/main.h"
 #include "../../graphics/gr.h"
 #include "../../graphics/detail_texture.h"
+#include "../../graphics/height_map.h"
+#include "../../graphics/normal_map.h"
 #include "../../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../../object/object.h"
 #include "../../os/os.h"
@@ -120,6 +122,8 @@ const char* const labels_shadow_distance[] = {"Lowest", "Low", "Medium", "High",
 const char* const labels_shadow_quality[] = {"Blob", "Low", "Medium", "High", "Very high", "Maximum"};
 const char* const labels_underwater_fx[] = {"Off", "Caustics", "Caustics + fog", "Full"};
 const char* const labels_detail_textures[] = {"Off", "ATX only", "ATX and automatic"};
+const char* const labels_light_shadows[] = {"Off", "Lights only", "Lights and effects", "All"};
+const char* const labels_normal_maps[] = {"Off", "ATX only", "ATX and automatic"};
 
 bool sample_count_offered(const int value)
 {
@@ -348,6 +352,21 @@ const SettingRow rows[] = {
         .default_str = "1",
     },
     {
+        .id = "light_shadows",
+        .key = "LightShadows",
+        .label = "Light shadows",
+        .tooltip = "Shadows from the headlamp, vehicle headlights and level lights set up for them, or also from "
+                   "gunfire and explosions, or from powerup and flag glows too.",
+        .category = Cat::Graphics,
+        .subcategory = "Lighting",
+        .widget = Wid::Enum,
+        .access = AccInt{&AGS::light_shadows, &AGS::set_light_shadows, AGS::light_shadows_off,
+                         AGS::light_shadows_glows},
+        .flags = SF_D3D11_ONLY,
+        ENUM_LABELS(labels_light_shadows),
+        .console_cmd = "r_lightshadows",
+    },
+    {
         .id = "texture_resolution",
         .key = "TextureDetailLevel",
         .label = "Texture resolution",
@@ -427,6 +446,33 @@ const SettingRow rows[] = {
         .apply = detail_texture_level_reset,
         ENUM_LABELS(labels_detail_textures),
         .console_cmd = "r_detailtextures",
+    },
+    {
+        .id = "normal_maps",
+        .key = "NormalMaps",
+        .label = "Normal maps",
+        .tooltip = "Surface bumps in lighting from ATX files, or also made automatically from textures.",
+        .category = Cat::Graphics,
+        .subcategory = "Quality",
+        .widget = Wid::Enum,
+        .access = AccInt{&AGS::normal_maps, &AGS::set_normal_maps, AGS::normal_maps_off, AGS::normal_maps_auto},
+        .flags = SF_D3D11_ONLY,
+        .apply = normal_map_level_reset,
+        ENUM_LABELS(labels_normal_maps),
+        .console_cmd = "r_normalmaps",
+    },
+    {
+        .id = "parallax",
+        .key = "Parallax",
+        .label = "Parallax",
+        .tooltip = "Depth in surfaces whose ATX files have a height map.",
+        .category = Cat::Graphics,
+        .subcategory = "Quality",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::parallax},
+        .flags = SF_D3D11_ONLY,
+        .apply = height_map_level_reset,
+        .console_cmd = "r_parallax",
     },
     {
         .id = "precache_rooms",

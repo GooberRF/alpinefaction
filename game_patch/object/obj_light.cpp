@@ -19,6 +19,7 @@
 #include "../rf/character.h"
 #include "../rf/gr/gr.h"
 #include <common/gr_d3d11/gr_d3d11_mesh.h>
+#include "../graphics/gr.h"
 #include "../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../rf/multi.h"
 #include "../rf/crt.h"
@@ -278,8 +279,21 @@ CallHook<void(rf::Entity&)> entity_update_muzzle_flash_light_hook{
             return;
         }
         entity_update_muzzle_flash_light_hook.call_target(ep);
+        gr_light_mark_effect(ep.muzzle_light_handle, ep.handle);
     },
 };
+
+static CallHook<int(rf::Vector3*, float, float, float, float, float, bool, rf::gr::LightShadowcastCondition, int)>
+    weapon_create_light_hook{
+        0x004C7B71,
+        [](rf::Vector3* pos, float radius, float intensity, float r, float g, float b, bool dynamic,
+           rf::gr::LightShadowcastCondition shadow_condition, int atten_algo) {
+            const int handle = weapon_create_light_hook.call_target(pos, radius, intensity, r, g, b, dynamic,
+                                                                    shadow_condition, atten_algo);
+            gr_light_mark_effect(handle, -1);
+            return handle;
+        },
+    };
 
 void evaluate_restrict_disable_muzzle_flash()
 {
@@ -376,6 +390,11 @@ CodeInjection dynamic_light_load_patch{
     [](auto& regs) {
         // Note will crash dedicated servers
         if (!rf::is_dedicated_server && af_rfl_version(rf::level.version)) {
+            rf::gr::LevelLight* light = regs.edi;
+            // Older levels can have the flag set, from before it did anything
+            if (light->dynamic && !level_rfl_version_at_least(307)) {
+                light->runtime_shadows = false;
+            }
             regs.eip = 0x0045F507;
         }
     }
@@ -410,6 +429,9 @@ void obj_light_apply_patch()
 
     // Don't create muzzle flash lights
     entity_update_muzzle_flash_light_hook.install();
+
+    // Projectile lights can cast shadows
+    weapon_create_light_hook.install();
 
     // Commands
     mesh_lighting_cmd.register_cmd();

@@ -315,11 +315,7 @@ namespace gr::d3d11
 
         ID3D11DeviceContext* context = render_context_.device_context();
         // The lights the level faces get (SolidRenderer::render_solid); the shader reads the level ambient from them
-        rf::GSolid* const solid = engine::level_solid();
-        if (solid) {
-            rf::gr::light_filter_set_solid(solid, 1, 0);
-        }
-        render_context_.update_lights();
+        render_context_.update_lights(PointLights::dynamic);
         render_context_.set_vertex_shader(vertex_shader_);
         render_context_.set_pixel_shader(render_context_.has_gas_regions() ? pixel_shader_ : pixel_shader_no_gas_);
         render_context_.set_model_transform(rf::zero_vector, rf::identity_matrix);
@@ -337,10 +333,7 @@ namespace gr::d3d11
             }
             terrain_renderer_.unbind(context);
         }
-        if (solid) {
-            rf::gr::light_filter_reset();
-        }
-        render_context_.update_lights();
+        render_context_.update_lights(PointLights::none);
         return bound;
     }
 

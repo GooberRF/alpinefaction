@@ -1468,8 +1468,6 @@ namespace rf::gr
     static auto& get_apparent_distance_from_camera = addr_as_ref<float(const Vector3& pos)>(0x004C5DC0);
 
     static auto& light_get_ambient = ::light_get_ambient;
-    static auto& light_filter_set_solid =
-        addr_as_ref<int(GSolid* s, bool include_dynamic, bool include_static)>(0x004889E0);
     static auto& light_filter_reset = room_cleanup;
     static auto& light_rotate_all = room_lights_to_local;
     static auto& light_apply = addr_as_ref<void(ubyte* r, ubyte* g, ubyte* b, char use_ambient, const Vector3* pos,
@@ -1479,6 +1477,13 @@ namespace rf::gr
         0x00489DC0);
     static auto& apply_chrome_mapping =
         addr_as_ref<void(float* u, float* v, const Vector3* pos, const Vector3* normal)>(0x0048A370);
+    // Head of the circular list of lights
+    static auto& static_light_list = addr_as_ref<Light>(0x007431D8);
+    // What RED's own light search (0x004889E0) checks before it finds any light
+    static auto& lights_suspended = addr_as_ref<int>(0x0057C958);
+    static auto& dynamic_lights_enabled = addr_as_ref<bool>(0x0057C95C);
+    static auto& lights_enabled = addr_as_ref<int>(0x0057C960);
+
     static auto& num_relevant_lights = face_light_count;
     static auto& relevant_lights = face_light_list;
 }

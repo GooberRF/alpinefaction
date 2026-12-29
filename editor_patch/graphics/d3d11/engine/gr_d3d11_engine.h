@@ -425,6 +425,20 @@ namespace gr::d3d11::engine
         return 0;
     }
 
+    inline void scene_lights(std::vector<const rf::gr::Light*>& out)
+    {
+        if (rf::gr::lights_suspended || !rf::gr::lights_enabled) {
+            return;
+        }
+        // RED keeps all its lights in the one list while its editor flag is on
+        const rf::gr::Light& list = rf::gr::static_light_list;
+        for (const rf::gr::Light* light = list.next; light != &list; light = light->next) {
+            if (!light->dynamic || rf::gr::dynamic_lights_enabled) {
+                out.push_back(light);
+            }
+        }
+    }
+
     inline AfLightmapConstants af_lightmap_constants()
     {
         return editor_af_lightmap_constants();
@@ -601,6 +615,26 @@ namespace gr::d3d11::engine
 
     inline std::optional<DetailTexture> detail_texture([[maybe_unused]] int bm_handle,
                                                        [[maybe_unused]] int detail_material)
+    {
+        return std::nullopt;
+    }
+
+    inline std::optional<NormalMap> normal_map([[maybe_unused]] int bm_handle, [[maybe_unused]] int detail_material)
+    {
+        return std::nullopt;
+    }
+
+    inline std::optional<GlowMap> glow_map([[maybe_unused]] int bm_handle)
+    {
+        return std::nullopt;
+    }
+
+    inline std::optional<SpecularMap> specular_map([[maybe_unused]] int bm_handle)
+    {
+        return std::nullopt;
+    }
+
+    inline std::optional<HeightMap> height_map([[maybe_unused]] int bm_handle)
     {
         return std::nullopt;
     }

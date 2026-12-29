@@ -9,6 +9,7 @@
 #include <common/utils/string-utils.h>
 #include <patch_common/CallHook.h>
 #include <xlog/xlog.h>
+#include "../graphics/gr.h"
 #include "../misc/alpine_settings.h"
 #include "../misc/decoration_mesh_cache.h"
 #include "../misc/level.h"
@@ -1612,6 +1613,7 @@ void rope_fx_update(AlpineRope& rope, bool on, int64_t now_ms)
                         fx->light_g / 255.0f, fx->light_b / 255.0f, true,
                         rf::gr::LightShadowcastCondition::SHADOWCAST_EDITOR, 0);
                     inst.light_failed = inst.light_handle < 0;
+                    gr_light_mark_glow(inst.light_handle, -1);
                 }
             }
         }

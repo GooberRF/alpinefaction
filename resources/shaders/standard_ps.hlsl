@@ -50,7 +50,7 @@ struct PointLight {
     float spot_sq_falloff;  // 1.0 = squared cone falloff, 0.0 = linear
     float atten_algo;       // distance attenuation: 0=linear, 1=squared, 2=cosine, 3=sqrt
     float3 pos2;            // tube light second endpoint
-    float _pad1;
+    float shadow_slot;      // first of its shadow records, -1 = casts no shadows
 };
 
 #define MAX_POINT_LIGHTS 32
@@ -59,7 +59,6 @@ cbuffer LightsBuffer : register(b1)
 {
     float3 ambient_light;
     float num_point_lights;
-    PointLight point_lights[MAX_POINT_LIGHTS];
     float3 sun_travel_dir;  // direction the sunlight travels
     float sun_scale;        // 0 = no sun term (all world/solid passes)
     float3 sun_color;       // premultiplied by sun intensity
@@ -67,7 +66,12 @@ cbuffer LightsBuffer : register(b1)
     float af_lm_page_size;  // P, edge length of every atlas page
     float af_lm_tile_step;  // S, chart texel step between tile origins
     float af_lm_gutter;     // G, stored overlap each side of a tiled chart
-    float _af_lm_pad;
+    // Which lights of the pixel's grid cell the draw takes: 0 none, 1 dynamic, 2 all, -1 none though the grid has
+    // static ones for add_lightmap_relief
+    float cell_lights;
+    float3 mesh_center;
+    float mesh_radius;      // negative = no mesh bounds
+    PointLight point_lights[MAX_POINT_LIGHTS];
 };
 
 cbuffer TextureScaleBuffer : register(b2)
@@ -81,6 +85,18 @@ cbuffer TextureScaleBuffer : register(b2)
     float tex0_self_illumination; // least light the texture is drawn with
     float2 tex0_uv_offset;    // the texture's own scroll, in tiles
     float tex0_alpha_test;    // texture alpha below this is discarded
+    float normal_source;      // what shapes tex0's surface: 0 nothing, 1 normal_tex, 2 tex0's own brightness
+    float normal_strength;
+    float tex1_lightmap;      // tex1 is the surface's lightmap
+    float2 tex0_mirror;       // 1 on the axes where every second tile of the texture is mirrored
+    float3 tex0_tint;         // multiplies the texture's color
+    float _ts_pad0;
+    float3 glow_color;        // multiplies glow_tex, 0 = no glow map
+    float _ts_pad1;
+    float specular_strength;  // of the highlights lights leave on tex0, 0 = none
+    float specular_gloss;     // their Blinn-Phong exponent
+    float height_scale;       // depth of height_tex's black in repeats of tex0, 0 = no height map
+    float _ts_pad2;
 };
 
 #define MAX_SHADOW_CASTERS 16
@@ -222,6 +238,14 @@ cbuffer DirLightsBuffer : register(b8)
     DirLight dir_lights[MAX_DIR_LIGHTS];
 };
 
+// The vertex shaders' b1
+cbuffer ViewProjTransformBuffer : register(b12)
+{
+    float4x3 view_mat;
+    float4x4 proj_mat;
+    float3 eye_pos;
+};
+
 Texture2D tex0;
 Texture2D tex1;
 Texture2D shadow_map : register(t2);
@@ -238,6 +262,22 @@ Texture2D<float> scene_depth : register(t6);
 // tex0's detail texture (b2 detail_*), and the terrain crater texture's
 Texture2D        detail_tex  : register(t34);
 SamplerState     detail_samp : register(s8);
+// tex0's tangent space normal map, green up (b2 normal_*), sampled as what it lies on is
+Texture2D        normal_tex  : register(t41);
+// tex0's glow map (b2 glow_color), sampled as what it lies on is
+Texture2D        glow_tex    : register(t51);
+// tex0's height map (b2 height_scale), red: white is the face itself, black the deepest below it
+Texture2D        height_tex  : register(t52);
+// How strongly tex0 shines (b2 specular_*), red
+Texture2D        specular_tex : register(t53);
+
+// What samples height_tex and specular_tex: as the texture they lie on, which on terrain is the crater's
+#ifdef TERRAIN
+SamplerState     ter_layer_samp : register(s6);
+#define tex0_map_samp ter_layer_samp
+#else
+#define tex0_map_samp samp0
+#endif
 
 // Alpine lightmaps. af_lm_index holds the chart records (surfaces, terrains, mover surfaces) and the tile records
 // after them; a chart's .z is already biased past the chart block, so it is added to ty*nx+tx and
@@ -245,6 +285,26 @@ SamplerState     detail_samp : register(s8);
 Texture2DArray            af_lm_pages : register(t4);
 Buffer<uint4>             af_lm_index : register(t5);
 SamplerState              af_lm_samp  : register(s5);
+
+// Clustered lights: the lights of the view, listed per cell of a grid over its volume. Layout owned by
+// gr_d3d11_light_grid.cpp.
+cbuffer LightGridBuffer : register(b11)
+{
+    float2 light_grid_origin;       // of the viewport, in render target pixels
+    float2 light_grid_tile_scale;   // tiles per pixel
+    float3 light_grid_dims;
+    float  light_grid_slice_scale;  // slices per doubling of the view depth, 0 = one slice
+    float  light_grid_slice_bias;
+    float3 _light_grid_pad;
+};
+
+Buffer<float4> light_records : register(t36);   // 5 texels a light, in the layout of PointLight
+Buffer<uint2>  light_cells   : register(t37);   // x: first index, y: dynamic count | static count << 16
+Buffer<uint>   light_indices : register(t38);   // of a cell: its dynamic lights, then its static ones
+
+Buffer<float4>         light_shadow_records : register(t39);  // 6 texels a slot, see LightShadowRecord
+Texture2D<float>       light_shadow_atlas   : register(t40);  // reversed depth
+SamplerComparisonState light_shadow_sampler : register(s10);
 
 // False only where every tap would read cleared texels or casters behind the receiver. Past the far plane a cleared
 // texel compares as shadowed.
@@ -471,6 +531,146 @@ float3 apply_detail(float3 rgb, float2 texel, float2 tx, float2 ty)
     return rgb;
 }
 
+// Normal mapping shows fully up to 4 texels per pixel, and not at all from 16
+float normal_fade(float2 tx, float2 ty)
+{
+    float lod = 0.5f * log2(max(max(dot(tx, tx), dot(ty, ty)), 1e-12f));
+    return saturate(2.0f - 0.5f * lod);
+}
+
+// The gradients of the texture coordinates over the surface with unit normal `n`, from the screen derivatives of
+// position and coordinates, so they follow turned and mirrored mapping. `scale` makes the longer one a unit vector.
+struct TextureFrame
+{
+    float3 tangent;
+    float3 bitangent;
+    float scale;
+};
+
+TextureFrame texture_frame(float3 n, float3 dpx, float3 dpy, float2 duvx, float2 duvy)
+{
+    float3 across_y = cross(dpy, n);
+    float3 across_x = cross(n, dpx);
+    TextureFrame frame;
+    frame.tangent = across_y * duvx.x + across_x * duvy.x;
+    frame.bitangent = across_y * duvx.y + across_x * duvy.y;
+    frame.scale = rsqrt(max(max(dot(frame.tangent, frame.tangent), dot(frame.bitangent, frame.bitangent)), 1e-30f));
+    if (dot(dpx, across_y) < 0.0f) {
+        frame.scale = -frame.scale;
+    }
+    return frame;
+}
+
+// `norm` tilted by a tangent space normal: x along u, y against v
+float3 tilt_normal(float3 norm, float3 tangent_normal, float3 dpx, float3 dpy, float2 duvx, float2 duvy)
+{
+    float3 n = normalize(norm);
+    TextureFrame frame = texture_frame(n, dpx, dpy, duvx, duvy);
+    return normalize(n * tangent_normal.z
+                     + (frame.tangent * tangent_normal.x - frame.bitangent * tangent_normal.y) * frame.scale)
+         * length(norm);
+}
+
+#ifndef INSTANCE_LIGHT
+// Steps along the view ray at the most grazing angles, and seen straight on
+static const int parallax_max_steps = 16;
+static const float parallax_min_steps = 8.0f;
+// How near the interpolated normal has to be to the triangle's, as the cosine between them: below the first only the
+// triangle's counts, above the second only the interpolated one
+static const float parallax_smooth_normal_min = 0.9f;
+static const float parallax_smooth_normal_full = 0.98f;
+
+float height_depth(float2 uv, float2 duvx, float2 duvy)
+{
+    return 1.0f - height_tex.SampleGrad(tex0_map_samp, uv, duvx, duvy).r;
+}
+
+// From texture coordinates on the face to where the view ray through them meets the surface that height_tex sinks
+// below it. Fades out where the map is minified, as normal maps do, and at grazing angles. Follows the interpolated
+// normal, so that gentle curves show no facets, but the flat triangle where a mesh's normals lean far off it.
+float2 parallax_shift(float2 uv, float2 duvx, float2 duvy, float3 norm, float3 pixel_pos, float3 dpx, float3 dpy)
+{
+    float2 size;
+    height_tex.GetDimensions(size.x, size.y);
+    float3 n = cross(dpx, dpy);
+    n *= rsqrt(max(dot(n, n), 1e-30f));
+    n = dot(n, norm) < 0.0f ? -n : n;
+    float3 smooth_n = norm * rsqrt(max(dot(norm, norm), 1e-30f));
+    n = lerp(n, smooth_n, smoothstep(parallax_smooth_normal_min, parallax_smooth_normal_full, dot(n, smooth_n)));
+    n *= rsqrt(max(dot(n, n), 1e-30f));
+    float3 to_eye = normalize(eye_pos - pixel_pos);
+    float facing = dot(n, to_eye);
+    float fade = normal_fade(duvx * size, duvy * size) * saturate((facing - 0.05f) / 0.15f);
+    float2 shift = float2(0.0f, 0.0f);
+    [branch] if (fade > 0.0f) {
+        TextureFrame frame = texture_frame(n, dpx, dpy, duvx, duvy);
+        // Where the ray is at depth 1
+        float2 full_shift = float2(dot(frame.tangent, to_eye), dot(frame.bitangent, to_eye))
+                          * (-frame.scale * height_scale * fade / facing);
+        float step_size = 1.0f / lerp((float)parallax_max_steps, parallax_min_steps, facing);
+        float depth = 0.0f;
+        float prev_depth = 0.0f;
+        float gap = height_depth(uv, duvx, duvy);  // from the ray down to the surface
+        float prev_gap = 0.0f;
+        [loop] for (int i = 0; i < parallax_max_steps && gap > 0.0f; ++i) {
+            prev_depth = depth;
+            prev_gap = gap;
+            depth = min(depth + step_size, 1.0f);
+            gap = height_depth(uv + full_shift * depth, duvx, duvy) - depth;
+        }
+        shift = full_shift * lerp(prev_depth, depth, prev_gap / max(prev_gap - gap, 1e-6f));
+    }
+    return shift;
+}
+#endif
+
+// Height of the surface that automatic normals follow
+float brightness(float3 rgb)
+{
+    return dot(rgb, float3(0.299f, 0.587f, 0.114f));
+}
+
+float tex0_height(float2 uv, float2 duvx, float2 duvy)
+{
+    return brightness(tex0.SampleGrad(samp0, uv, duvx, duvy).rgb);
+}
+
+float3 authored_tangent_normal(float3 texel, float fade)
+{
+    float3 t = texel * 2.0f - 1.0f;
+    t.xy *= normal_strength * fade;
+    t.z = max(t.z, 0.01f);
+    return t;
+}
+
+// Tangent space normal of the surface normal_source gives tex0, z 0 where it has faded out
+float3 tex0_tangent_normal(float2 uv, float2 duvx, float2 duvy, out float fade)
+{
+    bool authored = normal_source < 1.5f;
+    float2 size;
+    if (authored) {
+        normal_tex.GetDimensions(size.x, size.y);
+    } else {
+        tex0.GetDimensions(size.x, size.y);
+    }
+    fade = normal_fade(duvx * size, duvy * size);
+    float3 t = float3(0.0f, 0.0f, 0.0f);
+    [branch] if (fade > 0.0f) {
+        [branch] if (authored) {
+            t = authored_tangent_normal(normal_tex.SampleGrad(samp0, uv, duvx, duvy).xyz, fade);
+            // A mirrored tile holds the bumps turned around
+            t.xy *= 1.0f - 4.0f * tex0_mirror * frac(floor(uv) * 0.5f);
+        } else {
+            float2 texel = 1.0f / size;
+            t.x = tex0_height(uv - float2(texel.x, 0.0f), duvx, duvy) - tex0_height(uv + float2(texel.x, 0.0f), duvx, duvy);
+            t.y = tex0_height(uv + float2(0.0f, texel.y), duvx, duvy) - tex0_height(uv - float2(0.0f, texel.y), duvx, duvy);
+            t.xy *= normal_strength * fade;
+            t.z = 1.0f;
+        }
+    }
+    return t;
+}
+
 // Mirror of alpine_lightmap::sample_page_coords + page_uv. SampleLevel only: vkd3d rejects the
 // implicit-gradient array sample the MSVC compiler would take here.
 float3 af_lm_sample(float2 chart_uv, uint chart)
@@ -486,6 +686,12 @@ float3 af_lm_sample(float2 chart_uv, uint chart)
     float2 pad = float2((float)(rec.w & 0xffffu), (float)(rec.w >> 16));
     float2 p = float2((float)tile.y, (float)tile.z) + pad + (chart_uv - t * step);
     return af_lm_pages.SampleLevel(af_lm_samp, float3(p / af_lm_page_size, (float)tile.x), 0).rgb;
+}
+
+// How directly a normal mapped surface faces a light. A bump does not catch light from behind the surface itself.
+float bump_ndotl(float3 norm, float3 bump_norm, float3 to_light)
+{
+    return min(saturate(dot(bump_norm, to_light)), saturate(dot(norm, to_light)) * 4.0f);
 }
 
 // Transcriptions of alpine_dir_light::volume_inside_distance / volume_weight (common/alpine_dir_light.h);
@@ -523,101 +729,152 @@ float dir_light_weight(int i, float3 p)
 }
 
 // Lit exactly like the sun term, with mode 0's scale being gr_sun_get_mesh_scale's on the draw's mesh ambient.
-float3 add_dir_lights(float3 light_color, float3 pixel_pos, float3 norm, float3 mesh_ambient)
+float3 add_dir_lights(float3 light_color, float3 pixel_pos, float3 norm, float3 bump_norm, float3 mesh_ambient)
 {
     float lm_scale = saturate(dot(mesh_ambient, float3(0.299f, 0.587f, 0.114f)) * 2.0f);
     int count = min((int)num_dir_lights, MAX_DIR_LIGHTS);
     for (int i = 0; i < count; ++i) {
         float scale = dir_lights[i].mesh_mode < 0.5f ? lm_scale : 1.0f;
-        light_color += dir_lights[i].color * scale * saturate(dot(norm, -dir_lights[i].travel_dir)) *
+        light_color += dir_lights[i].color * scale * bump_ndotl(norm, bump_norm, -dir_lights[i].travel_dir) *
                        dir_light_weight(i, pixel_pos);
     }
     return light_color;
 }
 
-// The scene lights over a base light: the sun where the pass enables it, the directional lights and
-// dynamic lights, and for dynamic-lit meshes the light scale and overbright compression.
-float3 add_scene_lights(float3 light_color, float3 pixel_pos, float3 norm, float3 mesh_ambient)
+// Moves the lookup off the surface it starts from, so that the surface does not shadow itself
+static const float light_shadow_normal_offset = 2.0f;    // texels
+
+// The slot of a point light, from its first one, that holds the shadow map of its side towards a pixel:
+// +x, -x, +y, -y, +z, -z
+float shadow_cube_face(float3 to_pixel)
 {
-#ifndef INSTANCE_LIGHT
-    if (sun_scale > 0.0f) {
-        light_color += sun_color * sun_scale * saturate(dot(norm, -sun_travel_dir));
+    float3 extent = abs(to_pixel);
+    if (extent.x >= extent.y && extent.x >= extent.z) {
+        return to_pixel.x >= 0.0f ? 0.0f : 1.0f;
     }
-#endif
-    if (use_dynamic_lighting > 0.5f && num_dir_lights > 0.5f) {
-        light_color = add_dir_lights(light_color, pixel_pos, norm, mesh_ambient);
+    if (extent.y >= extent.z) {
+        return to_pixel.y >= 0.0f ? 2.0f : 3.0f;
     }
-    for (int i = 0; i < num_point_lights; ++i) {
-        float ltype = point_lights[i].light_type;
-        float dist;
-        float3 light_dir;
-        float ndotl_factor;
-        float3 light_vec = float3(0.0f, 0.0f, 0.0f);
+    return to_pixel.z >= 0.0f ? 4.0f : 5.0f;
+}
 
-        if (ltype > 1.5f) {
-            // Tube light: closest point on line segment, no N·L
-            // (matches RED.exe baking which uses distance-only attenuation for tubes)
-            float3 seg_start = point_lights[i].pos;
-            float3 seg_end = point_lights[i].pos2;
-            float3 seg_dir = seg_end - seg_start;
-            float seg_len = length(seg_dir);
-            if (seg_len > 0.001f) {
-                float3 seg_unit = seg_dir / seg_len;
-                float3 delta = pixel_pos - seg_start;
-                float t_proj = dot(seg_unit, delta);
-                float3 closest_pt;
-                if (t_proj <= 0.0f) {
-                    closest_pt = seg_start;
-                } else if (t_proj >= seg_len) {
-                    closest_pt = seg_end;
-                } else {
-                    closest_pt = seg_start + seg_unit * t_proj;
-                }
-                float3 to_closest = pixel_pos - closest_pt;
-                dist = length(to_closest);
+// Fraction of a light that the shadow map in a slot lets through to a pixel
+float light_shadow_factor(float slot, float3 pixel_pos, float3 norm, float3 to_light)
+{
+    int base = (int)slot * 6;
+    float4 row_u = light_shadow_records[base];
+    float4 row_v = light_shadow_records[base + 1];
+    float4 row_depth = light_shadow_records[base + 2];
+    float4 row_w = light_shadow_records[base + 3];
+    float4 uv_bounds = light_shadow_records[base + 4];
+    float2 texel = light_shadow_records[base + 5].xy;  // size in uv, world size at view depth 1
+
+    float cos_light = dot(norm, to_light);
+    float slope = sqrt(saturate(1.0f - cos_light * cos_light));
+    float offset = light_shadow_normal_offset * texel.y * dot(row_w, float4(pixel_pos, 1.0f)) * slope;
+    float4 pos = float4(pixel_pos + norm * offset, 1.0f);
+    float inv_w = 1.0f / max(dot(row_w, pos), 1e-4f);
+    float2 uv = float2(dot(row_u, pos), dot(row_v, pos)) * inv_w;
+    float depth = dot(row_depth, pos) * inv_w;
+
+    // 3x3 tent out of four bilinear comparisons
+    float2 texel_pos = uv / texel.x + 0.5f;
+    float2 base_texel = floor(texel_pos);
+    float2 f = texel_pos - base_texel;
+    float2 w0 = 3.0f - 2.0f * f;
+    float2 w1 = 1.0f + 2.0f * f;
+    float2 uv0 = (base_texel - 0.5f + (2.0f - f) / w0 - 1.0f) * texel.x;
+    float2 uv1 = (base_texel - 0.5f + f / w1 + 1.0f) * texel.x;
+    uv0 = clamp(uv0, uv_bounds.xy, uv_bounds.zw);
+    uv1 = clamp(uv1, uv_bounds.xy, uv_bounds.zw);
+    float lit = w0.x * w0.y * light_shadow_atlas.SampleCmpLevelZero(light_shadow_sampler, uv0, depth)
+              + w1.x * w0.y * light_shadow_atlas.SampleCmpLevelZero(light_shadow_sampler, float2(uv1.x, uv0.y), depth)
+              + w0.x * w1.y * light_shadow_atlas.SampleCmpLevelZero(light_shadow_sampler, float2(uv0.x, uv1.y), depth)
+              + w1.x * w1.y * light_shadow_atlas.SampleCmpLevelZero(light_shadow_sampler, uv1, depth);
+    return lit / 16.0f;
+}
+
+// How one light reaches a pixel, shadows aside
+struct LightReach
+{
+    float3 dir;             // to the light
+    float atten;
+    float spot_factor;
+    float ndotl;
+    float bump_ndotl;       // of the normal mapped surface
+};
+
+LightReach light_reach(PointLight light, float3 pixel_pos, float3 norm, float3 bump_norm)
+{
+    float ltype = light.light_type;
+    float dist;
+    float3 light_vec = float3(0.0f, 0.0f, 0.0f);
+
+    if (ltype > 1.5f) {
+        // Tube light: closest point on line segment, no N·L
+        // (matches RED.exe baking which uses distance-only attenuation for tubes)
+        float3 seg_start = light.pos;
+        float3 seg_end = light.pos2;
+        float3 seg_dir = seg_end - seg_start;
+        float seg_len = length(seg_dir);
+        if (seg_len > 0.001f) {
+            float3 seg_unit = seg_dir / seg_len;
+            float3 delta = pixel_pos - seg_start;
+            float t_proj = dot(seg_unit, delta);
+            float3 closest_pt;
+            if (t_proj <= 0.0f) {
+                closest_pt = seg_start;
+            } else if (t_proj >= seg_len) {
+                closest_pt = seg_end;
             } else {
-                // Degenerate tube (zero length) — treat as point light at pos
-                dist = length(pixel_pos - seg_start);
+                closest_pt = seg_start + seg_unit * t_proj;
             }
+            float3 to_closest = pixel_pos - closest_pt;
+            dist = length(to_closest);
         } else {
-            // Omni or Spot: direction from pixel to light position
-            light_vec = point_lights[i].pos - pixel_pos;
-            dist = length(light_vec);
+            // Degenerate tube (zero length) — treat as point light at pos
+            dist = length(pixel_pos - seg_start);
         }
+    } else {
+        // Omni or Spot: direction from pixel to light position
+        light_vec = light.pos - pixel_pos;
+        dist = length(light_vec);
+    }
 
-        bool is_spot = ltype > 0.5f && ltype < 1.5f;
-        if (is_spot) {
-            dist = (1.0f - point_lights[i].spot_atten) * dist;
-        }
-        // Distance attenuation (same 4 algorithms for all light types,
-        // verified against RED.exe disassembly at 0x00488CC0)
-        float t = saturate(dist / point_lights[i].radius);
-        float algo = point_lights[i].atten_algo;
-        // At t = 1 every curve but the cosine one is exactly 0; cos(1.5707963f) is not
-        [branch] if (t >= 1.0f && !(algo >= 1.5f && algo < 2.5f)) {
-            continue;
-        }
-
-        if (ltype > 1.5f) {
-            light_dir = float3(0.0f, 0.0f, 0.0f); // unused for tube
-            ndotl_factor = 1.0f; // tube lights have no N·L in editor baking
-        } else {
-            light_dir = normalize(light_vec);
-            ndotl_factor = saturate(dot(norm, light_dir));
+    bool is_spot = ltype > 0.5f && ltype < 1.5f;
+    if (is_spot) {
+        dist = (1.0f - light.spot_atten) * dist;
+    }
+    // Distance attenuation (same 4 algorithms for all light types,
+    // verified against RED.exe disassembly at 0x00488CC0)
+    float t = saturate(dist / light.radius);
+    float algo = light.atten_algo;
+    LightReach reach;
+    reach.dir = float3(0.0f, 0.0f, 0.0f);
+    reach.atten = 0.0f;
+    reach.spot_factor = 1.0f;
+    // Tube lights have no N·L in editor baking
+    reach.ndotl = 1.0f;
+    reach.bump_ndotl = 1.0f;
+    // At t = 1 every curve but the cosine one is exactly 0; cos(1.5707963f) is not
+    [branch] if (t < 1.0f || (algo >= 1.5f && algo < 2.5f)) {
+        if (ltype <= 1.5f) {
+            reach.dir = normalize(light_vec);
+            reach.ndotl = saturate(dot(norm, reach.dir));
+            reach.bump_ndotl = bump_ndotl(norm, bump_norm, reach.dir);
         }
 
         // Spotlight cone falloff (only for type 1, matches RED.exe baking)
-        float spot_factor = 1.0f;
         if (is_spot) {
-            float cos_angle = dot(light_dir, point_lights[i].spot_dir);
-            if (cos_angle >= point_lights[i].spot_fov2_dot) {
-                spot_factor = 0.0f;
-            } else if (point_lights[i].spot_fov1_dot <= cos_angle) {
-                float cone_range = point_lights[i].spot_fov2_dot - point_lights[i].spot_fov1_dot;
-                spot_factor = 1.0f - (cos_angle - point_lights[i].spot_fov1_dot)
-                                   / max(cone_range, 0.0001f);
-                if (point_lights[i].spot_sq_falloff > 0.5f) {
-                    spot_factor = spot_factor * spot_factor;
+            float cos_angle = dot(reach.dir, light.spot_dir);
+            if (cos_angle >= light.spot_fov2_dot) {
+                reach.spot_factor = 0.0f;
+            } else if (light.spot_fov1_dot <= cos_angle) {
+                float cone_range = light.spot_fov2_dot - light.spot_fov1_dot;
+                reach.spot_factor = 1.0f - (cos_angle - light.spot_fov1_dot)
+                                         / max(cone_range, 0.0001f);
+                if (light.spot_sq_falloff > 0.5f) {
+                    reach.spot_factor = reach.spot_factor * reach.spot_factor;
                 }
             }
         }
@@ -633,19 +890,190 @@ float3 add_scene_lights(float3 light_color, float3 pixel_pos, float3 norm, float
         } else {
             atten = sqrt(r);                // 3: sqrt
         }
-        atten = max(atten, 0.0f);
-        float intensity;
-        if (use_dynamic_lighting > 0.5f) {
-            intensity = atten * ndotl_factor * spot_factor;
-            light_color += point_lights[i].color * intensity;
-        } else {
-            // Non-dynamic-lighting path (e.g. lightmapped / pre-lit geometry).
-            // Emulates stock D3D8 behavior for dynamic lights on BSP faces,
-            // which uses pure distance attenuation (no N·L). r_dynamiclightndotl
-            // blends between stock (0.0) and full N·L (1.0).
-            float ndotl = lerp(1.0f, ndotl_factor, dynamic_light_ndotl);
-            intensity = atten * ndotl * spot_factor;
-            light_color += point_lights[i].color * intensity;
+        reach.atten = max(atten, 0.0f);
+    }
+    return reach;
+}
+
+// How a pixel shines in the light of [specular]
+struct Shine
+{
+    float3 norm;            // unit normal of the normal mapped surface
+    float3 to_eye;
+    float gloss;
+    float strength;         // 0 = no highlights
+    float relief;           // how much of its bumps shows, and with them the highlights of baked lights
+};
+
+// `amount` 0: the pixel takes no highlights though the draw does
+Shine surface_shine(float amount, float3 pixel_pos, float3 bump_norm, float relief, float2 uv, float2 duvx, float2 duvy)
+{
+    Shine shine;
+    shine.norm = bump_norm;
+    shine.to_eye = float3(0.0f, 0.0f, 0.0f);
+    shine.gloss = 1.0f;
+    shine.strength = 0.0f;
+    shine.relief = relief;
+    [branch] if (specular_strength > 0.0f) {
+        shine.norm = normalize(bump_norm);
+        shine.to_eye = normalize(eye_pos - pixel_pos);
+        // Where the normal turns within a pixel the highlight widens and dims with it, or it would sparkle
+        // (Kaplanyan 2016: the variance over the pixel, capped, added to the squared roughness 2 / (gloss + 2))
+        float3 turn_x = ddx(shine.norm);
+        float3 turn_y = ddy(shine.norm);
+        float variance = min((dot(turn_x, turn_x) + dot(turn_y, turn_y)) * 0.3183f, 0.18f);
+        float narrowness = 1.0f / (1.0f + variance * 0.5f * (specular_gloss + 2.0f));
+        shine.gloss = (specular_gloss + 2.0f) * narrowness - 2.0f;
+        shine.strength = specular_strength * narrowness * amount
+                       * specular_tex.SampleGrad(tex0_map_samp, uv, duvx, duvy).r;
+    }
+    return shine;
+}
+
+// Highlight of a light, tube lights having no direction to make one from. Fades out where the surface turns away from
+// the light or the eye.
+float shine_factor(Shine shine, LightReach reach)
+{
+    float3 halfway = reach.dir + shine.to_eye;
+    float ndoth = saturate(dot(shine.norm, halfway) * rsqrt(max(dot(halfway, halfway), 1e-8f)));
+    float facing = saturate(reach.bump_ndotl * 8.0f) * saturate(dot(shine.norm, shine.to_eye) * 8.0f);
+    return any(reach.dir != 0.0f) ? pow(ndoth, shine.gloss) * facing : 0.0f;
+}
+
+// What one light adds at a pixel, its highlight apart
+float3 point_light_contribution(PointLight light, float3 pixel_pos, float3 norm, float3 bump_norm, Shine shine,
+                                inout float3 highlight)
+{
+    LightReach reach = light_reach(light, pixel_pos, norm, bump_norm);
+    // Non-dynamic-lighting path (e.g. lightmapped / pre-lit geometry).
+    // Emulates stock D3D8 behavior for dynamic lights on BSP faces,
+    // which uses pure distance attenuation (no N·L). r_dynamiclightndotl
+    // blends between stock (0.0) and full N·L (1.0). Bumps show either way.
+    float ndotl = use_dynamic_lighting > 0.5f
+        ? reach.bump_ndotl
+        : max(lerp(1.0f, reach.ndotl, dynamic_light_ndotl) + (reach.bump_ndotl - reach.ndotl), 0.0f);
+    float strength = reach.atten * ndotl * reach.spot_factor;
+    float3 contribution = light.color * strength;
+    float shadow = 1.0f;
+    [branch] if (light.shadow_slot >= 0.0f && strength > 0.0f) {
+        float slot = light.shadow_slot;
+        if (light.light_type < 0.5f) {
+            slot += shadow_cube_face(-reach.dir);
+        }
+        shadow = light_shadow_factor(slot, pixel_pos, norm, reach.dir);
+        contribution *= shadow;
+    }
+    [branch] if (shine.strength > 0.0f) {
+        highlight += light.color * (reach.atten * reach.spot_factor * shadow * shine_factor(shine, reach));
+    }
+    return contribution;
+}
+
+PointLight load_light_record(uint index)
+{
+    int base = (int)index * 5;
+    float4 r0 = light_records[base];
+    float4 r1 = light_records[base + 1];
+    float4 r2 = light_records[base + 2];
+    float4 r3 = light_records[base + 3];
+    float4 r4 = light_records[base + 4];
+    PointLight light;
+    light.pos = r0.xyz;
+    light.radius = r0.w;
+    light.color = r1.xyz;
+    light.light_type = r1.w;
+    light.spot_dir = r2.xyz;
+    light.spot_fov1_dot = r2.w;
+    light.spot_fov2_dot = r3.x;
+    light.spot_atten = r3.y;
+    light.spot_sq_falloff = r3.z;
+    light.atten_algo = r3.w;
+    light.pos2 = r4.xyz;
+    light.shadow_slot = r4.w;
+    return light;
+}
+
+// The pixel's cell in light_cells
+uint2 light_cell(float2 screen_pos, float view_depth)
+{
+    float3 cell = float3((screen_pos - light_grid_origin) * light_grid_tile_scale,
+                         log2(max(view_depth, 1e-3f)) * light_grid_slice_scale + light_grid_slice_bias);
+    cell = floor(clamp(cell, 0.0f, light_grid_dims - 1.0f));
+    return light_cells[(int)((cell.z * light_grid_dims.y + cell.y) * light_grid_dims.x + cell.x)];
+}
+
+// What normal mapping changes about the static lights baked into a lightmap. `light_color` is the lightmap's light.
+// Where it falls short of what the lights would add unblocked, the bake had them in shadow and the bumps fade with it.
+// Highlights fade with it as well.
+float3 add_lightmap_relief(float3 light_color, float2 screen_pos, float4 world_pos_and_depth, float3 norm,
+                           float3 bump_norm, Shine shine, inout float3 highlight)
+{
+    float3 luminance = float3(0.2126f, 0.7152f, 0.0722f);
+    float baked = dot(light_color - ambient_light, luminance);
+    [branch] if (baked > 1.0f / 255.0f) {
+        uint2 entry = light_cell(screen_pos, world_pos_and_depth.w);
+        uint first = entry.x + (entry.y & 0xffffu);
+        uint count = entry.y >> 16;
+        float3 flat_light = float3(0.0f, 0.0f, 0.0f);
+        float3 bump_light = float3(0.0f, 0.0f, 0.0f);
+        float3 shine_light = float3(0.0f, 0.0f, 0.0f);
+        for (uint n = 0; n < count; ++n) {
+            PointLight light = load_light_record(light_indices[(int)(first + n)]);
+            LightReach reach = light_reach(light, world_pos_and_depth.xyz, norm, bump_norm);
+            float3 unfaced = light.color * (reach.atten * reach.spot_factor);
+            flat_light += unfaced * reach.ndotl;
+            bump_light += unfaced * reach.bump_ndotl;
+            [branch] if (shine.strength > 0.0f) {
+                shine_light += unfaced * shine_factor(shine, reach);
+            }
+        }
+        // Doubled like the lightmap
+        float visible = saturate(baked / max(2.0f * dot(flat_light, luminance), 1e-4f));
+        light_color = max(light_color + (bump_light - flat_light) * (2.0f * visible), 0.0f);
+        highlight += shine_light * (2.0f * visible * shine.relief);
+    }
+    return light_color;
+}
+
+// The scene lights over a base light: the sun where the pass enables it, the directional lights and
+// dynamic lights, and for dynamic-lit meshes the light scale and overbright compression. `bump_norm` is the normal
+// mapped `norm`; lightmap_relief: the base light is a lightmap that has none of the bumps yet. `highlight` gets the
+// light that the point lights leave on a shiny surface, whatever its color.
+float3 add_scene_lights(float3 light_color, float2 screen_pos, float4 world_pos_and_depth, float3 norm,
+                        float3 bump_norm, bool lightmap_relief, float3 mesh_ambient, Shine shine,
+                        out float3 highlight)
+{
+    highlight = float3(0.0f, 0.0f, 0.0f);
+    float3 pixel_pos = world_pos_and_depth.xyz;
+#ifndef INSTANCE_LIGHT
+    if (sun_scale > 0.0f) {
+        light_color += sun_color * sun_scale * bump_ndotl(norm, bump_norm, -sun_travel_dir);
+    }
+#endif
+    [branch] if (lightmap_relief && use_dynamic_lighting < 0.5f && cell_lights != 0.0f) {
+        light_color = add_lightmap_relief(light_color, screen_pos, world_pos_and_depth, norm, bump_norm, shine,
+                                          highlight);
+    }
+    if (use_dynamic_lighting > 0.5f && num_dir_lights > 0.5f) {
+        light_color = add_dir_lights(light_color, pixel_pos, norm, bump_norm, mesh_ambient);
+    }
+    for (int i = 0; i < num_point_lights; ++i) {
+        light_color += point_light_contribution(point_lights[i], pixel_pos, norm, bump_norm, shine, highlight);
+    }
+    [branch] if (cell_lights > 0.5f) {
+        uint2 entry = light_cell(screen_pos, world_pos_and_depth.w);
+        uint count = entry.y & 0xffffu;
+        if (cell_lights > 1.5f) {
+            count += entry.y >> 16;
+        }
+        for (uint n = 0; n < count; ++n) {
+            PointLight light = load_light_record(light_indices[(int)(entry.x + n)]);
+            // Attenuation carries a spotlight past its radius, but only over the meshes that touch its sphere
+            bool out_of_reach = mesh_radius >= 0.0f && light.light_type > 0.5f && light.light_type < 1.5f &&
+                                distance(light.pos, mesh_center) > light.radius + mesh_radius;
+            [branch] if (!out_of_reach) {
+                light_color += point_light_contribution(light, pixel_pos, norm, bump_norm, shine, highlight);
+            }
         }
     }
     if (use_dynamic_lighting > 0.5f) {
@@ -653,6 +1081,7 @@ float3 add_scene_lights(float3 light_color, float3 pixel_pos, float3 norm, float
         // (ambient + direct lights), matching stock vmesh_update_lighting_data
         // which applies the modifier to the entire lighting result.
         light_color *= light_scale;
+        highlight *= light_scale;
 
         // Soft-knee luminance compression: prevents overbright while preserving
         // color hue. Per-channel compression would shift hues (e.g. warm lights
@@ -666,13 +1095,16 @@ float3 add_scene_lights(float3 light_color, float3 pixel_pos, float3 norm, float
             light_color *= compressed_lum / lum;
         }
     }
+    highlight *= shine.strength;
     return light_color;
 }
 
 // Everything after the light is known: self-illumination, emissive override, caustics, entity
 // shadows, liquid and fog, gas and colorblind. `norm` shades; input.norm only tells pre-transformed
-// vertices apart. `glow` is the least the lit and shadowed color can be.
-float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 light_color, float3 norm, float3 glow)
+// vertices apart. `highlight` is light over the texture's color. `glow` is the least the lit and shadowed
+// color can be, and `emissive` adds to it under the fog.
+float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 light_color, float3 highlight,
+                       float3 norm, float3 glow, float3 emissive)
 {
     // Self-illumination sets a minimum brightness floor (matches stock engine behavior).
     if (self_illumination > 0.0f) {
@@ -745,6 +1177,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
     }
 
     target.rgb *= light_color;
+    target.rgb += highlight;
 
     if (shadow_enabled > 0.5f) {
         // Early-out: skip all shadow work for fragments beyond the fade distance
@@ -832,7 +1265,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
         }
     }
 
-    target.rgb = saturate(max(target.rgb, glow));
+    target.rgb = saturate(max(target.rgb, glow) + emissive);
 
     // Detect pre-transformed vertices via dummy normal (transformed_vs outputs norm=(0,0,0)).
     // For those, world position has to be reconstructed from screen position and depth.
@@ -1103,9 +1536,19 @@ float4 main(VsOutput input) : SV_TARGET
 #endif
 
     float2 scaled_uv0 = (input.uv0 + tex0_uv_offset) * tex0_uv_scale;
-    float4 tex0_color = disable_textures > 0.5f ? float4(1.0, 1.0, 1.0, 1.0) : tex0.Sample(samp0, scaled_uv0);
+    float4 tex0_color = disable_textures > 0.5f ? float4(1.0, 1.0, 1.0, 1.0)
+                                                : tex0.Sample(samp0, scaled_uv0) * float4(tex0_tint, 1.0f);
     float2 scaled_uv0_dx = ddx(scaled_uv0);
     float2 scaled_uv0_dy = ddy(scaled_uv0);
+    float3 world_dx = ddx(input.world_pos_and_depth.xyz);
+    float3 world_dy = ddy(input.world_pos_and_depth.xyz);
+#ifndef INSTANCE_LIGHT
+    [branch] if (height_scale > 0.0f && disable_textures < 0.5f) {
+        scaled_uv0 += parallax_shift(scaled_uv0, scaled_uv0_dx, scaled_uv0_dy, input.norm,
+                                     input.world_pos_and_depth.xyz, world_dx, world_dy);
+        tex0_color = tex0.SampleGrad(samp0, scaled_uv0, scaled_uv0_dx, scaled_uv0_dy) * float4(tex0_tint, 1.0f);
+    }
+#endif
     [branch] if (detail_texels > 0.0f && disable_textures < 0.5f && sky_room < 0.5f) {
         // Texel coordinates in the texture as bound, so a texture padded to a power of two keeps its texel grid
         float2 tex0_size;
@@ -1144,6 +1587,7 @@ float4 main(VsOutput input) : SV_TARGET
 #endif
 
     float3 light_color;
+    float3 highlight = float3(0.0f, 0.0f, 0.0f);
 #ifdef INSTANCE_LIGHT
     // Per instance, what the mesh path uploads per mesh as ambient_light and sun_scale
     light_color = input.inst_light.rgb + sun_color * input.inst_light.a * saturate(dot(input.norm, -sun_travel_dir));
@@ -1171,18 +1615,37 @@ float4 main(VsOutput input) : SV_TARGET
 #endif
         // Pre-transformed vertices (dynamic decals, particles) have no world position to light
         if (dot(input.norm, input.norm) != 0.0f) {
-            light_color = add_scene_lights(light_color, input.world_pos_and_depth.xyz, input.norm, mesh_ambient);
+            float3 bump_norm = input.norm;
+            bool lightmap_relief = false;
+            float bump_fade = 0.0f;
+#ifndef INSTANCE_LIGHT
+            [branch] if (normal_source > 0.5f) {
+                float3 tangent_normal = tex0_tangent_normal(scaled_uv0, scaled_uv0_dx, scaled_uv0_dy, bump_fade);
+                [branch] if (tangent_normal.z > 0.0f) {
+                    bump_norm = tilt_normal(input.norm, tangent_normal, world_dx, world_dy, scaled_uv0_dx, scaled_uv0_dy);
+                    lightmap_relief = tex1_lightmap > 0.5f || (af_lm_enabled > 0.5f && input.uv1.z >= 0.0f);
+                }
+            }
+#endif
+            Shine shine = surface_shine(1.0f, input.world_pos_and_depth.xyz, bump_norm, bump_fade, scaled_uv0,
+                                        scaled_uv0_dx, scaled_uv0_dy);
+            light_color = add_scene_lights(light_color, input.pos.xy, input.world_pos_and_depth, input.norm, bump_norm,
+                                           lightmap_relief, mesh_ambient, shine, highlight);
         }
     }
     float3 glow = float3(0.0f, 0.0f, 0.0f);
+    float3 emissive = float3(0.0f, 0.0f, 0.0f);
     if (disable_textures < 0.5f) {
         glow = tex0_color.rgb * current_color.rgb * tex0_self_illumination;
         // World and mesh vertex colors carry light; a pre-transformed vertex's is its tint
         if (dot(input.norm, input.norm) == 0.0f) {
             glow *= input.color.rgb;
         }
+        [branch] if (any(glow_color > 0.0f)) {
+            emissive = glow_tex.SampleGrad(samp0, scaled_uv0, scaled_uv0_dx, scaled_uv0_dy).rgb * glow_color;
+        }
     }
-    return finish_fragment(input, target, tex0_color.rgb, light_color, input.norm, glow);
+    return finish_fragment(input, target, tex0_color.rgb, light_color, highlight, input.norm, glow, emissive);
 }
 
 #else
@@ -1206,7 +1669,8 @@ cbuffer TerrainBuffer : register(b7)
     float4 ter_overlay_enabled;
     float4 ter_overlay_premultiplied;   // 1: the texture holds premultiplied colour
     float  ter_fullbright;              // 1: lit as a stock fullbright face
-    // Per layer, then the underside: x base texels per detail repeat (0: none), y strength, z 1 / mean
+    // Per layer, then the underside: x base texels per detail repeat (0: none), y strength, z 1 / mean,
+    // w normal map strength (0: none, below 0: automatic)
     float4 ter_detail[9];
 };
 
@@ -1237,7 +1701,15 @@ Texture2D        ter_detail5    : register(t30);
 Texture2D        ter_detail6    : register(t31);
 Texture2D        ter_detail7    : register(t32);
 Texture2D        ter_detail_underside : register(t33);
-SamplerState     ter_layer_samp : register(s6);
+Texture2D        ter_normal0    : register(t42);
+Texture2D        ter_normal1    : register(t43);
+Texture2D        ter_normal2    : register(t44);
+Texture2D        ter_normal3    : register(t45);
+Texture2D        ter_normal4    : register(t46);
+Texture2D        ter_normal5    : register(t47);
+Texture2D        ter_normal6    : register(t48);
+Texture2D        ter_normal7    : register(t49);
+Texture2D        ter_normal_underside : register(t50);
 SamplerState     ter_map_samp   : register(s7);
 
 // Texture space of one layer: u = x / uv_scale, v = z / uv_scale as the emitted faces' layer_uv,
@@ -1266,7 +1738,7 @@ float3 ter_triplanar_weights(float3 n)
     return w / max(w.x + w.y + w.z, 1e-4f);
 }
 
-// Projection `k` of a layer's texture space as TER_PLANAR (0) and TER_SIDES (1, 2) lay them; returns
+// Projection `k` of a layer's texture space as TER_PLANAR (0) and TER_SIDE (1, 2) lay them; returns
 // its weight.
 float ter_projection(TerCoords tc, float3 tw, int k, bool triplanar, out float2 st, out float2 gx, out float2 gy)
 {
@@ -1283,11 +1755,9 @@ static const float ter_projection_min = 1.0f / 512.0f;
 // them. Explicit gradients, so a layer without weight can be skipped per pixel. Macros because
 // texture parameters are not portable to every HLSL compiler the build uses.
 #define TER_PLANAR(tex, tc) tex.SampleGrad(ter_layer_samp, tc.p.xz, tc.gx.xz, tc.gy.xz).rgb
-#define TER_SIDES(tex, tc, tw)                                                                     \
-    (tex.SampleGrad(ter_layer_samp, float2(tc.p.z, -tc.p.y), float2(tc.gx.z, -tc.gx.y),            \
-                    float2(tc.gy.z, -tc.gy.y)).rgb * tw.x                                          \
-   + tex.SampleGrad(ter_layer_samp, float2(tc.p.x, -tc.p.y), float2(tc.gx.x, -tc.gx.y),            \
-                    float2(tc.gy.x, -tc.gy.y)).rgb * tw.z)
+#define TER_SIDE(tex, tc, u)                                                                       \
+    tex.SampleGrad(ter_layer_samp, float2(tc.p.u, -tc.p.y), float2(tc.gx.u, -tc.gx.y),             \
+                   float2(tc.gy.u, -tc.gy.y)).rgb
 
 // s *= dtex (entry dp) laid over tex's texels, per projection
 #define TER_DETAIL(s, tex, dtex, dp, tc, tw, triplanar)                                            \
@@ -1314,19 +1784,65 @@ static const float ter_projection_min = 1.0f / 512.0f;
         s *= f_;                                                                                   \
     }
 
-// Adds `w` of one layer to `c`, triplanar when the layer asks for it, with its detail texture.
-#define TER_ADD(tex, dtex, dp, w, uv_scale, triplanar)                                             \
+// Automatic normals of a layer projection under this weight are skipped
+static const float ter_auto_bump_min = 1.0f / 128.0f;
+
+// Adds `weight` of a layer's normal map (strength (dp).w) to the slope of the ground, per projection. Along
+// ter_projection's axes: u is +x or +z, and v +z or -y. Automatic normals follow the brightness of `tex`, whose value
+// at the pixel is `height`, per projection.
+#define TER_BUMP(tex, ntex, dp, weight, height, tc, tw, triplanar)                                 \
+    [branch] if ((dp).w != 0.0f) {                                                                 \
+        bool nauto_ = (dp).w < 0.0f;                                                               \
+        float2 nsize_;                                                                             \
+        if (nauto_) {                                                                              \
+            tex.GetDimensions(nsize_.x, nsize_.y);                                                 \
+        } else {                                                                                   \
+            ntex.GetDimensions(nsize_.x, nsize_.y);                                                \
+        }                                                                                          \
+        bool ntri_ = (triplanar) > 0.5f;                                                           \
+        for (int nk_ = 0; nk_ < (ntri_ ? 3 : 1); nk_++) {                                          \
+            float2 nst_, ngx_, ngy_;                                                               \
+            float nw_ = ter_projection(tc, tw, nk_, ntri_, nst_, ngx_, ngy_);                      \
+            bool nshown_ = nw_ > ter_projection_min && (!nauto_ || nw_ * (weight) > ter_auto_bump_min);\
+            float nfade_ = nshown_ ? normal_fade(ngx_ * nsize_, ngy_ * nsize_) : 0.0f;             \
+            [branch] if (nfade_ > 0.0f) {                                                          \
+                float3 t_;                                                                         \
+                [branch] if (nauto_) {                                                             \
+                    float2 nstep_ = 1.0f / nsize_;                                                 \
+                    float h_ = nk_ == 0 ? (height).x : nk_ == 1 ? (height).y : (height).z;         \
+                    float hu_ = brightness(tex.SampleGrad(ter_layer_samp, nst_ + float2(nstep_.x, 0.0f),\
+                                                          ngx_, ngy_).rgb);                        \
+                    float hv_ = brightness(tex.SampleGrad(ter_layer_samp, nst_ + float2(0.0f, nstep_.y),\
+                                                          ngx_, ngy_).rgb);                        \
+                    t_ = float3(h_ - hu_, hv_ - h_, 1.0f);                                         \
+                } else {                                                                           \
+                    t_ = ntex.SampleGrad(ter_layer_samp, nst_, ngx_, ngy_).xyz * 2.0f - 1.0f;      \
+                }                                                                                  \
+                float2 ns_ = t_.xy * (abs((dp).w) * nfade_ * nw_ * (weight) / max(t_.z, 0.1f));    \
+                slope += nk_ == 0 ? float3(ns_.x, 0.0f, -ns_.y)                                    \
+                       : nk_ == 1 ? float3(0.0f, ns_.y, ns_.x) : float3(ns_.x, ns_.y, 0.0f);       \
+            }                                                                                      \
+        }                                                                                          \
+    }
+
+// Adds `w` of one layer to `c`, triplanar when the layer asks for it, with its detail texture and normal map.
+#define TER_ADD(tex, dtex, ntex, dp, w, uv_scale, triplanar)                                       \
     [branch] if ((w) > 0.0f) {                                                                     \
         TerCoords tc = ter_coords(wp, dwx, dwy, (uv_scale));                                       \
         float3 s = TER_PLANAR(tex, tc);                                                            \
+        float3 sh_ = brightness(s);                                                                \
         if ((triplanar) > 0.5f) {                                                                  \
-            s = s * tw.y + TER_SIDES(tex, tc, tw);                                                 \
+            float3 sx_ = TER_SIDE(tex, tc, z);                                                     \
+            float3 sz_ = TER_SIDE(tex, tc, x);                                                     \
+            sh_.yz = float2(brightness(sx_), brightness(sz_));                                     \
+            s = s * tw.y + (sx_ * tw.x + sz_ * tw.z);                                              \
         }                                                                                          \
         TER_DETAIL(s, tex, dtex, dp, tc, tw, triplanar)                                            \
+        TER_BUMP(tex, ntex, dp, w, sh_, tc, tw, triplanar)                                         \
         c += (w) * s;                                                                              \
     }
 
-float3 ter_albedo(float3 wp, float3 dwx, float3 dwy, float3 tw)
+float3 ter_albedo(float3 wp, float3 dwx, float3 dwy, float3 tw, inout float3 slope)
 {
     float2 map_uv = (wp.xz - ter_origin.xz) / ter_extent;
     // Only the terrain's own layers count; with no weight left, layer 0 is the base.
@@ -1344,23 +1860,28 @@ float3 ter_albedo(float3 wp, float3 dwx, float3 dwy, float3 tw)
     w1 /= sum;
 
     float3 c = float3(0.0f, 0.0f, 0.0f);
-    TER_ADD(ter_layer0, ter_detail0, ter_detail[0], w0.x, ter_layer_uv_scale[0].x, ter_layer_triplanar[0].x)
-    TER_ADD(ter_layer1, ter_detail1, ter_detail[1], w0.y, ter_layer_uv_scale[0].y, ter_layer_triplanar[0].y)
-    TER_ADD(ter_layer2, ter_detail2, ter_detail[2], w0.z, ter_layer_uv_scale[0].z, ter_layer_triplanar[0].z)
-    TER_ADD(ter_layer3, ter_detail3, ter_detail[3], w0.w, ter_layer_uv_scale[0].w, ter_layer_triplanar[0].w)
-    TER_ADD(ter_layer4, ter_detail4, ter_detail[4], w1.x, ter_layer_uv_scale[1].x, ter_layer_triplanar[1].x)
-    TER_ADD(ter_layer5, ter_detail5, ter_detail[5], w1.y, ter_layer_uv_scale[1].y, ter_layer_triplanar[1].y)
-    TER_ADD(ter_layer6, ter_detail6, ter_detail[6], w1.z, ter_layer_uv_scale[1].z, ter_layer_triplanar[1].z)
-    TER_ADD(ter_layer7, ter_detail7, ter_detail[7], w1.w, ter_layer_uv_scale[1].w, ter_layer_triplanar[1].w)
+    TER_ADD(ter_layer0, ter_detail0, ter_normal0, ter_detail[0], w0.x, ter_layer_uv_scale[0].x, ter_layer_triplanar[0].x)
+    TER_ADD(ter_layer1, ter_detail1, ter_normal1, ter_detail[1], w0.y, ter_layer_uv_scale[0].y, ter_layer_triplanar[0].y)
+    TER_ADD(ter_layer2, ter_detail2, ter_normal2, ter_detail[2], w0.z, ter_layer_uv_scale[0].z, ter_layer_triplanar[0].z)
+    TER_ADD(ter_layer3, ter_detail3, ter_normal3, ter_detail[3], w0.w, ter_layer_uv_scale[0].w, ter_layer_triplanar[0].w)
+    TER_ADD(ter_layer4, ter_detail4, ter_normal4, ter_detail[4], w1.x, ter_layer_uv_scale[1].x, ter_layer_triplanar[1].x)
+    TER_ADD(ter_layer5, ter_detail5, ter_normal5, ter_detail[5], w1.y, ter_layer_uv_scale[1].y, ter_layer_triplanar[1].y)
+    TER_ADD(ter_layer6, ter_detail6, ter_normal6, ter_detail[6], w1.z, ter_layer_uv_scale[1].z, ter_layer_triplanar[1].z)
+    TER_ADD(ter_layer7, ter_detail7, ter_normal7, ter_detail[7], w1.w, ter_layer_uv_scale[1].w, ter_layer_triplanar[1].w)
     return c;
 }
 
 // Always triplanar, at its own scale (layer 0's, as the faces were mapped)
-float3 ter_underside_albedo(float3 wp, float3 dwx, float3 dwy, float3 tw)
+float3 ter_underside_albedo(float3 wp, float3 dwx, float3 dwy, float3 tw, inout float3 slope)
 {
     TerCoords tc = ter_coords(wp, dwx, dwy, ter_underside_uv_scale);
-    float3 s = TER_PLANAR(ter_underside, tc) * tw.y + TER_SIDES(ter_underside, tc, tw);
+    float3 sy = TER_PLANAR(ter_underside, tc);
+    float3 sx = TER_SIDE(ter_underside, tc, z);
+    float3 sz = TER_SIDE(ter_underside, tc, x);
+    float3 height = float3(brightness(sy), brightness(sx), brightness(sz));
+    float3 s = sy * tw.y + (sx * tw.x + sz * tw.z);
     TER_DETAIL(s, ter_underside, ter_detail_underside, ter_detail[8], tc, tw, 1.0f)
+    TER_BUMP(ter_underside, ter_normal_underside, ter_detail[8], 1.0f, height, tc, tw, 1.0f)
     return s;
 }
 
@@ -1458,9 +1979,10 @@ float ter_hex_cell(TerHex h, int i, inout float2 st, inout float2 gx, inout floa
             }                                                                                      \
         }                                                                                          \
         albedo = albedo * (1.0f - s.a * (cov)) + s.rgb * (cov);                                    \
+        slope *= 1.0f - s.a * (cov);                                                               \
     }
 
-float3 ter_overlays(float3 albedo, float3 wp, float3 dwx, float3 dwy, float3 tw)
+float3 ter_overlays(float3 albedo, float3 wp, float3 dwx, float3 dwy, float3 tw, inout float3 slope)
 {
     [branch] if (ter_overlay_count > 0.5f) {
         float2 map_uv = (wp.xz - ter_origin.xz) / ter_extent;
@@ -1512,13 +2034,13 @@ float ter_crater_factor(float3 wp)
 
 // A terrain fragment's base light as a lightmap texel, doubled unless lightmaps are shown raw: the baked
 // chart at its XZ; with no chart or on the underside, terrain_fallback_texel's texel.
-float3 ter_base_light(float3 wp, float3 n, bool underside)
+float3 ter_base_light(float3 wp, float3 n, float3 bump_n, bool underside)
 {
     float3 light;
     [branch] if (ter_lm_chart >= 0.0f && af_lm_enabled > 0.5f && !underside) {
         light = af_lm_sample((wp.xz - ter_lm_origin) / ter_lm_texel_size, (uint)(ter_lm_chart + 0.5f));
     } else {
-        light = ambient_light * 0.5f + ter_sun_color * saturate(dot(n, -ter_sun_travel_dir));
+        light = ambient_light * 0.5f + ter_sun_color * bump_ndotl(n, bump_n, -ter_sun_travel_dir);
     }
     if (disable_textures < 0.5f) {
         light *= 2.0f;
@@ -1540,19 +2062,60 @@ float4 main(VsOutput input) : SV_TARGET
     float3 tw = ter_triplanar_weights(n);
 
     float3 albedo = float3(1.0f, 1.0f, 1.0f);
+    float3 slope = float3(0.0f, 0.0f, 0.0f);
+    float3 bump_n = n;
+    float3 emissive = float3(0.0f, 0.0f, 0.0f);
+    float2 crater_uv = input.uv0;
+    float bump_fade = 0.0f;
     if (disable_textures < 0.5f) {
         [branch] if (crater) {
             // The texture and planar UVs the carve gave the face
-            albedo = ter_crater.SampleGrad(ter_layer_samp, input.uv0, duvx, duvy).rgb;
+            [branch] if (height_scale > 0.0f) {
+                crater_uv += parallax_shift(crater_uv, duvx, duvy, n, wp, dwx, dwy);
+            }
+            albedo = ter_crater.SampleGrad(ter_layer_samp, crater_uv, duvx, duvy).rgb;
+            float height = brightness(albedo);
             [branch] if (detail_texels > 0.0f) {
                 float2 size;
                 ter_crater.GetDimensions(size.x, size.y);
-                albedo = apply_detail(albedo, input.uv0 * size, duvx * size, duvy * size);
+                albedo = apply_detail(albedo, crater_uv * size, duvx * size, duvy * size);
+            }
+            [branch] if (normal_source > 0.5f) {
+                bool authored = normal_source < 1.5f;
+                float2 size;
+                if (authored) {
+                    normal_tex.GetDimensions(size.x, size.y);
+                } else {
+                    ter_crater.GetDimensions(size.x, size.y);
+                }
+                bump_fade = normal_fade(duvx * size, duvy * size);
+                [branch] if (bump_fade > 0.0f) {
+                    float3 t;
+                    [branch] if (authored) {
+                        t = authored_tangent_normal(
+                            normal_tex.SampleGrad(ter_layer_samp, crater_uv, duvx, duvy).xyz, bump_fade);
+                    } else {
+                        float2 uv_u = crater_uv + float2(1.0f / size.x, 0.0f);
+                        float2 uv_v = crater_uv + float2(0.0f, 1.0f / size.y);
+                        t.x = height - brightness(ter_crater.SampleGrad(ter_layer_samp, uv_u, duvx, duvy).rgb);
+                        t.y = brightness(ter_crater.SampleGrad(ter_layer_samp, uv_v, duvx, duvy).rgb) - height;
+                        t.xy *= normal_strength * bump_fade;
+                        t.z = 1.0f;
+                    }
+                    bump_n = tilt_normal(n, t, dwx, dwy, duvx, duvy);
+                }
+            }
+            [branch] if (any(glow_color > 0.0f)) {
+                emissive = glow_tex.SampleGrad(ter_layer_samp, crater_uv, duvx, duvy).rgb * glow_color;
             }
         } else if (underside) {
-            albedo = ter_underside_albedo(wp, dwx, dwy, tw);
+            albedo = ter_underside_albedo(wp, dwx, dwy, tw, slope);
         } else {
-            albedo = ter_overlays(ter_albedo(wp, dwx, dwy, tw), wp, dwx, dwy, tw);
+            albedo = ter_albedo(wp, dwx, dwy, tw, slope);
+            albedo = ter_overlays(albedo, wp, dwx, dwy, tw, slope);
+        }
+        [branch] if (any(slope != 0.0f)) {
+            bump_n = normalize(n + slope - n * dot(n, slope));
         }
     }
     if (ter_debug > 0.5f) {
@@ -1564,18 +2127,25 @@ float4 main(VsOutput input) : SV_TARGET
     // Craters take the top's light at their XZ, dimmed by depth. A fullbright terrain has a stock
     // fullbright face's light: no lightmap, the neutral texel doubled to 1 (raw when lightmaps are shown).
     float3 light_color;
+    float3 highlight = float3(0.0f, 0.0f, 0.0f);
     [branch] if (ter_fullbright > 0.5f) {
         light_color = disable_textures < 0.5f ? 1.0f : 0.5f;
     } else {
-        light_color = ter_base_light(wp, n, underside);
+        light_color = ter_base_light(wp, n, bump_n, underside);
         if (crater) {
             light_color *= ter_crater_factor(wp);
         }
     }
     if (disable_textures < 0.5f) {
-        light_color = add_scene_lights(light_color, wp, n, ambient_light);
+        // Baked lights leave highlights on the level parts of a crater's normal map too
+        bool lightmap_relief = (bump_fade > 0.0f || any(bump_n != n)) && ter_fullbright < 0.5f && !underside &&
+                               ter_lm_chart >= 0.0f && af_lm_enabled > 0.5f;
+        // b2 describes the crater texture, also for the other faces of its draw
+        Shine shine = surface_shine(crater ? 1.0f : 0.0f, wp, bump_n, bump_fade, crater_uv, duvx, duvy);
+        light_color = add_scene_lights(light_color, input.pos.xy, input.world_pos_and_depth, n, bump_n,
+                                       lightmap_relief, ambient_light, shine, highlight);
     }
-    return finish_fragment(input, target, albedo, light_color, n, float3(0.0f, 0.0f, 0.0f));
+    return finish_fragment(input, target, albedo, light_color, highlight, n, float3(0.0f, 0.0f, 0.0f), emissive);
 }
 
 #endif

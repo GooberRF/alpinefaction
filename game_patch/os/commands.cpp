@@ -220,6 +220,18 @@ ConsoleCommand2 level_info_cmd{
                 rf::console::print("Player headlamp radius: {}", headlamp_radius);
             }
 
+            // Player headlamp cone angle
+            if (g_alpine_level_info_config.is_option_loaded(rf::level.filename, AlpineLevelInfoID::PlayerHeadlampConeAngle)) {
+                float headlamp_cone_angle = get_level_info_value<float>(AlpineLevelInfoID::PlayerHeadlampConeAngle);
+                rf::console::print("Player headlamp cone angle: {}", headlamp_cone_angle);
+            }
+
+            // Player headlamp cone softness
+            if (g_alpine_level_info_config.is_option_loaded(rf::level.filename, AlpineLevelInfoID::PlayerHeadlampConeSoftness)) {
+                float headlamp_cone_softness = get_level_info_value<float>(AlpineLevelInfoID::PlayerHeadlampConeSoftness);
+                rf::console::print("Player headlamp cone softness: {}", headlamp_cone_softness);
+            }
+
             // Ideal player count
             if (g_alpine_level_info_config.is_option_loaded(rf::level.filename, AlpineLevelInfoID::IdealPlayerCount)) {
                 int player_count = get_level_info_value<int>(AlpineLevelInfoID::IdealPlayerCount);

@@ -7,6 +7,7 @@
 #include <common/ComPtr.h>
 #include <gr_d3d11_engine.h>
 #include "gr_d3d11_buffer.h"
+#include "gr_d3d11_light_grid.h"
 #include "gr_d3d11_shader.h"
 #include "gr_d3d11_vertex.h"
 
@@ -26,7 +27,7 @@ namespace gr::d3d11
     {
     public:
         VfxMeshRenderer(ComPtr<ID3D11Device> device, ShaderManager& shader_manager, RenderContext& render_context);
-        void render(rf::VfxSfxoRenderObj* obj, float frame); // obj must have passed vfx_gpu_eligible
+        void render(rf::VfxSfxoRenderObj* obj, float frame, PointLights point_lights); // obj must have passed vfx_gpu_eligible
         void clear_cache();
 
     private:

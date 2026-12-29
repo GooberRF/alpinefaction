@@ -14,6 +14,7 @@
 #include <dxgi.h>
 #include <common/ComPtr.h>
 #include <common/DynamicLinkLibrary.h>
+#include <common/gr_d3d11/gr_d3d11_light_grid.h>
 #include <common/gr_d3d11/gr_d3d11_shader.h>
 #include <common/gr_d3d11/gr_d3d11_transform.h>
 #include <gr_d3d11_engine.h>
@@ -139,10 +140,11 @@ namespace gr::d3d11
         bool af_lightmap_atlas_live() const;
 
         void render_v3d_vif(rf::VifLodMesh* lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient,
-                            const rf::MeshRenderParams& params, bool skip_ambient_cache);
+                            const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache);
         void render_character_vif(rf::VifLodMesh* lod_mesh, int lod_index, const rf::Vector3& pos,
                                   const rf::Matrix3& orient, const rf::CharacterInstance* ci,
-                                  const rf::MeshRenderParams& params, bool skip_ambient_cache);
+                                  const rf::MeshRenderParams& params, PointLights point_lights,
+                                  bool skip_ambient_cache);
         void clear_vif_cache(rf::VifLodMesh* lod_mesh);
         void page_in_v3d_mesh(rf::VifLodMesh* lod_mesh, rf::MeshMaterial* materials, int num_materials);
         void page_in_character_mesh(rf::VifLodMesh* lod_mesh);

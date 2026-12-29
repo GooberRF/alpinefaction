@@ -18,6 +18,7 @@
 #include "vehicle_tracers.h"
 #include "vehicle_fx.h"
 #include "vehicle_trails.h"
+#include "vehicle_headlights.h"
 #include "vehicle_debris.h"
 #include "../alpine_packets.h"
 #include "../demo/demo.h"
@@ -512,6 +513,7 @@ void vehicle_client_do_frame()
         vehicle_update_treads();
         vehicle_fx_do_frame();
         vehicle_trails_do_frame();
+        vehicle_headlights_do_frame();
         vehicle_hit_flash_do_frame();
         vehicle_debris_do_frame();
         vehicle_hazard_client_do_frame();
@@ -1157,6 +1159,7 @@ void vehicle_apply_patches()
     vehicle_spawn_install();
     vehicle_tracers_install();
     vehicle_fx_install();
+    vehicle_headlights_install();
     vehicle_debris_install();
     vehicle_horn_install();
 }

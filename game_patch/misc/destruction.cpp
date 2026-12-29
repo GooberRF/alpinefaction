@@ -1620,26 +1620,32 @@ CodeInjection reset_damage_type_injection{
     },
 };
 
+// Marks every normal room that lists the detail room for a render cache rebuild: each one's cache has its faces.
+// room_to_render_with names at most one of them, and may be null or left over from another level.
+static void invalidate_parent_room_caches(const rf::GRoom* detail_room)
+{
+    auto* solid = rf::level.geometry;
+    if (!solid) {
+        return;
+    }
+    for (auto& r : solid->all_rooms) {
+        if (!r || r->is_detail || !r->geo_cache) continue;
+        for (auto* dr : r->detail_rooms) {
+            if (dr == detail_room) {
+                r->geo_cache->state = 2; // mark dirty — rebuilt on next render
+                break;
+            }
+        }
+    }
+}
+
 // Immediately invalidate room's rendering state after face extraction.
 // Must be called BEFORE the next render frame to prevent stale geo_cache access.
 static void invalidate_room_rendering(rf::GRoom* room)
 {
     if (!room) return;
 
-    // Invalidate parent room's render cache (same logic as process_destroy_cleanup_injection)
-    auto* parent = room->room_to_render_with;
-    if (parent) {
-        bool valid = false;
-        auto* solid = rf::level.geometry;
-        if (solid) {
-            for (auto& r : solid->all_rooms) {
-                if (r == parent) { valid = true; break; }
-            }
-        }
-        if (valid && parent->geo_cache) {
-            parent->geo_cache->state = 2; // triggers cache rebuild
-        }
-    }
+    invalidate_parent_room_caches(room);
 
     // Prevent rendering of this room
     room->room_to_render_with = nullptr;
@@ -2730,13 +2736,13 @@ CodeInjection glass_shards_entry_injection{
 // At this point: EBX = GRoom* (room being destroyed).
 // Original instruction: MOV EAX, [0x0076d034] (5 bytes, loads free room counter).
 //
-// Stock process_destroy does NOT invalidate the parent room's render cache or remove
+// Stock process_destroy does NOT invalidate the parent rooms' render caches or remove
 // the detail room from parent->detail_rooms. For stock glass (alpha), this isn't an issue
 // because alpha faces are in separate render batches and the alpha pass has its own handling.
 // For opaque detail rooms (new for Alpine), the parent room's RoomRenderCache includes
 // detail room faces baked in (via GRenderCacheBuilder::add_room recursion). We must:
 //
-// 1. Invalidate parent room's render cache: set GCache::state to 2.
+// 1. Invalidate the parent rooms' render caches: set GCache::state to 2.
 //    This triggers a cache rebuild on the next render frame. The rebuild calls add_room,
 //    which iterates detail_rooms — the destroyed room has empty face_list, so no faces
 //    are added. Works for both D3D11 (RoomRenderCache) and D3D9 (stock GCache).
@@ -2753,24 +2759,7 @@ CodeInjection process_destroy_cleanup_injection{
             // so this is a no-op there; it never fires links, only records the state.
             note_brush_break(room->uid, false);
 
-            // Invalidate parent room's render cache so the destroyed detail room's faces
-            // are excluded on the next cache rebuild. room_to_render_with may be stale during
-            // save/load (the save restore at FUN_004b47a0 destroys killed rooms AFTER
-            // level_init_post completes, so the pointer can reference freed memory from the
-            // previous level). We validate it against the live room list before dereferencing.
-            auto* parent = room->room_to_render_with;
-            if (parent) {
-                bool valid = false;
-                auto* solid = rf::level.geometry;
-                if (solid) {
-                    for (auto& r : solid->all_rooms) {
-                        if (r == parent) { valid = true; break; }
-                    }
-                }
-                if (valid && parent->geo_cache) {
-                    parent->geo_cache->state = 2;
-                }
-            }
+            invalidate_parent_room_caches(room);
 
             // Prevent direct rendering of this detail room
             room->room_to_render_with = nullptr;
@@ -2802,21 +2791,7 @@ CodeInjection pregame_glass_render_cleanup_injection{
             // The D3D11 renderer's page_in_solid pre-builds parent room caches (RoomRenderCache)
             // which bake detail room faces into the parent via add_room. This runs BEFORE the
             // pregame handler, so the parent cache contains stale geometry from this destroyed room.
-            // We can't use room_to_render_with to find the parent (it may be uninitialized at
-            // pregame time). Instead, search all non-detail rooms' detail_rooms lists. A detail
-            // room can appear in multiple parent rooms, so check all of them.
-            auto* solid = rf::level.geometry;
-            if (solid) {
-                for (auto& r : solid->all_rooms) {
-                    if (!r || r->is_detail || !r->geo_cache) continue;
-                    for (auto* dr : r->detail_rooms) {
-                        if (dr == room) {
-                            r->geo_cache->state = 2; // mark dirty — rebuilt on next render
-                            break;
-                        }
-                    }
-                }
-            }
+            invalidate_parent_room_caches(room);
             room->room_to_render_with = nullptr;
             room->geo_cache = nullptr;
 

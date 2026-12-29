@@ -283,6 +283,8 @@ namespace rf
         float base_radius;
         float max_range;
         int attenuation_algorithm;
+        float cone_angle; // degrees
+        float cone_softness;
     };
 
     struct PlayerSettings

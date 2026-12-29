@@ -10,11 +10,13 @@ namespace gr::d3d11
     {
     }
 
-    ComPtr<ID3D11RasterizerState> StateManager::create_rasterizer_state(D3D11_CULL_MODE cull_mode, int depth_bias, bool depth_clip_enable)
+    ComPtr<ID3D11RasterizerState> StateManager::create_rasterizer_state(D3D11_CULL_MODE cull_mode, int depth_bias, bool depth_clip_enable,
+                                                                        float slope_scaled_depth_bias)
     {
         CD3D11_RASTERIZER_DESC desc{D3D11_DEFAULT};
         desc.CullMode = cull_mode;
         desc.DepthBias = depth_bias;
+        desc.SlopeScaledDepthBias = slope_scaled_depth_bias;
         desc.MultisampleEnable = TRUE;
         desc.DepthClipEnable = depth_clip_enable;
 
@@ -314,6 +316,20 @@ namespace gr::d3d11
             );
         }
         return alpha_to_coverage_blend_state_;
+    }
+
+    ID3D11SamplerState* StateManager::get_light_shadow_sampler_state()
+    {
+        if (!light_shadow_sampler_state_) {
+            CD3D11_SAMPLER_DESC desc{CD3D11_DEFAULT()};
+            desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+            desc.ComparisonFunc = D3D11_COMPARISON_GREATER_EQUAL;
+            check_hr(
+                device_->CreateSamplerState(&desc, &light_shadow_sampler_state_),
+                []() { xlog::error("Failed to create light shadow sampler state"); }
+            );
+        }
+        return light_shadow_sampler_state_;
     }
 
     ComPtr<ID3D11DepthStencilState> StateManager::create_depth_stencil_state(rf::gr::ZbufferType zbt)

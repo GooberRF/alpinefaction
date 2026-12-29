@@ -16,9 +16,21 @@ namespace gr::d3d11
     namespace
     {
         constexpr UINT dir_lights_cbuffer_slot = 8;
+        constexpr UINT light_grid_cbuffer_slot = 11;
+        // ViewProjTransformBuffer in standard_ps.hlsl
+        constexpr UINT view_cbuffer_slot = 12;
         // detail_tex and detail_samp in standard_ps.hlsl
         constexpr UINT detail_srv_slot = 34;
         constexpr UINT detail_sampler_slot = 8;
+        // normal_tex in standard_ps.hlsl
+        constexpr UINT normal_srv_slot = 41;
+        // glow_tex in standard_ps.hlsl, past the terrain's normal maps
+        constexpr UINT glow_srv_slot = 51;
+        // height_tex and specular_tex in standard_ps.hlsl
+        constexpr UINT height_srv_slot = 52;
+        constexpr UINT specular_srv_slot = 53;
+        // light_shadow_sampler in standard_ps.hlsl
+        constexpr UINT light_shadow_sampler_slot = 10;
 
         // Must stay byte for byte with DirLightsBuffer (b8) in standard_ps.hlsl
         struct DirLightsBufferData
@@ -74,6 +86,7 @@ namespace gr::d3d11
         model_transform_cbuffer_{device_},
         view_proj_transform_cbuffer_{device_},
         lights_buffer_{device_},
+        light_grid_{device_},
         render_mode_cbuffer_{device_},
         per_frame_buffer_{device_},
         texture_scale_cbuffer_{device_},
@@ -84,6 +97,10 @@ namespace gr::d3d11
         dir_lights_buffer_{device_}
     {
         bind_cbuffers();
+
+        // The pixel shader expects it even while no light has a shadow map. Nothing else uses the slot.
+        ID3D11SamplerState* light_shadow_sampler = state_manager_.get_light_shadow_sampler_state();
+        device_context_->PSSetSamplers(light_shadow_sampler_slot, 1, &light_shadow_sampler);
     }
 
     void RenderContext::bind_cbuffers()
@@ -118,6 +135,12 @@ namespace gr::d3d11
         // Directional lights buffer (b7 is the terrain buffer)
         ID3D11Buffer* dir_lights_cbuffer = dir_lights_buffer_;
         device_context_->PSSetConstantBuffers(dir_lights_cbuffer_slot, 1, &dir_lights_cbuffer);
+
+        ID3D11Buffer* light_grid_cbuffer = light_grid_;
+        device_context_->PSSetConstantBuffers(light_grid_cbuffer_slot, 1, &light_grid_cbuffer);
+
+        ID3D11Buffer* view_cbuffer = view_proj_transform_cbuffer_;
+        device_context_->PSSetConstantBuffers(view_cbuffer_slot, 1, &view_cbuffer);
     }
 
     void RenderContext::update_detail_texture(int tex_handle, int detail_material)
@@ -140,6 +163,101 @@ namespace gr::d3d11
             // Minified wherever it shows, so it needs mips; the sprite sampler pins mip 0 under r_picmip
             ID3D11SamplerState* sampler = state_manager_.lookup_sampler_state(rf::gr::TEXTURE_SOURCE_WRAP, 0, true);
             device_context_->PSSetSamplers(detail_sampler_slot, 1, &sampler);
+        }
+    }
+
+    // Null when the map can't be drawn at the texture's own coordinates: p2t has to have padded both alike
+    ID3D11ShaderResourceView* RenderContext::lookup_aligned_map(int tex_handle, int map_bm)
+    {
+        const auto [base_srv, base_u_scale, base_v_scale] = texture_manager_.lookup_texture_with_scale(tex_handle);
+        const auto [map_srv, u_scale, v_scale] = texture_manager_.lookup_texture_with_scale(map_bm);
+        return u_scale == base_u_scale && v_scale == base_v_scale ? map_srv : nullptr;
+    }
+
+    void RenderContext::update_normal_map(int tex_handle, int detail_material, bool lightmapped)
+    {
+        current_normal_tex_handle_ = tex_handle;
+        current_normal_material_ = detail_material;
+        current_normal_lightmapped_ = lightmapped;
+        const std::optional<engine::NormalMap> normal_map = engine::normal_map(tex_handle, detail_material);
+        const bool automatic = normal_map && normal_map->bm < 0;
+        ID3D11ShaderResourceView* srv = nullptr;
+        if (normal_map && !automatic) {
+            srv = lookup_aligned_map(tex_handle, normal_map->bm);
+        }
+        const float source = srv ? 1.0f : automatic ? 2.0f : 0.0f;
+        texture_scale_cbuffer_.update_normal_map(source, source > 0.0f ? normal_map->strength : 0.0f,
+                                                 source > 0.0f && lightmapped, device_context_);
+        if (current_normal_srv_ != srv) {
+            current_normal_srv_ = srv;
+            device_context_->PSSetShaderResources(normal_srv_slot, 1, &srv);
+        }
+    }
+
+    void RenderContext::update_glow_map(int tex_handle)
+    {
+        current_glow_tex_handle_ = tex_handle;
+        current_glow_map_ = engine::glow_map(tex_handle);
+        ID3D11ShaderResourceView* srv = nullptr;
+        if (current_glow_map_) {
+            srv = lookup_aligned_map(tex_handle, current_glow_map_->bm);
+        }
+        if (!srv) {
+            current_glow_map_.reset();
+        }
+        if (current_glow_srv_ != srv) {
+            current_glow_srv_ = srv;
+            device_context_->PSSetShaderResources(glow_srv_slot, 1, &srv);
+        }
+    }
+
+    void RenderContext::update_glow_constants(float scale)
+    {
+        AtxSpec::Color glow{};
+        if (current_glow_map_) {
+            const engine::GlowMap& map = *current_glow_map_;
+            float pulse = 0.0f;
+            if (map.pulse_speed > 0.0f) {
+                const double phase = std::fmod(rf::frametime_total_milliseconds / 1000.0 * map.pulse_speed, 1.0);
+                pulse = static_cast<float>(1.0 - std::abs(phase * 2.0 - 1.0));
+            }
+            for (std::size_t i = 0; i < glow.size(); ++i) {
+                glow[i] = std::lerp(map.color[i], map.pulse_color[i], pulse) * scale;
+            }
+        }
+        texture_scale_cbuffer_.update_glow(glow, device_context_);
+    }
+
+    void RenderContext::update_specular_map(int tex_handle)
+    {
+        current_specular_tex_handle_ = tex_handle;
+        const std::optional<engine::SpecularMap> specular_map = engine::specular_map(tex_handle);
+        ID3D11ShaderResourceView* srv = nullptr;
+        if (specular_map) {
+            srv = specular_map->bm < 0 ? texture_manager_.get_white_texture()
+                                       : lookup_aligned_map(tex_handle, specular_map->bm);
+        }
+        current_specular_strength_ = srv ? specular_map->strength : 0.0f;
+        current_specular_gloss_ = srv ? specular_map->gloss : 0.0f;
+        if (current_specular_srv_ != srv) {
+            current_specular_srv_ = srv;
+            device_context_->PSSetShaderResources(specular_srv_slot, 1, &srv);
+        }
+    }
+
+    void RenderContext::update_height_map(int tex_handle)
+    {
+        current_height_tex_handle_ = tex_handle;
+        const std::optional<engine::HeightMap> height_map = engine::height_map(tex_handle);
+        ID3D11ShaderResourceView* srv = nullptr;
+        // The coordinates it shifts would run into p2t's padding
+        if (height_map && detail_texture_view(tex_handle)) {
+            srv = detail_texture_view(height_map->bm);
+        }
+        texture_scale_cbuffer_.update_height(srv ? height_map->scale : 0.0f, device_context_);
+        if (current_height_srv_ != srv) {
+            current_height_srv_ = srv;
+            device_context_->PSSetShaderResources(height_srv_slot, 1, &srv);
         }
     }
 
@@ -175,7 +293,9 @@ namespace gr::d3d11
         texture_scale_cbuffer_.update_render(scroll_offset(current_tex_render_.scroll_u),
                                              scroll_offset(current_tex_render_.scroll_v),
                                              current_tex_render_.self_illumination, current_tex_render_.alpha_test,
-                                             device_context_);
+                                             current_tex_render_.wrap_u == AtxSpec::Render::Wrap::Mirror,
+                                             current_tex_render_.wrap_v == AtxSpec::Render::Wrap::Mirror,
+                                             current_tex_render_.color, device_context_);
     }
 
     void RenderContext::clear()
@@ -211,6 +331,7 @@ namespace gr::d3d11
         vp.MinDepth = 0.0f;
         vp.MaxDepth = 1.0f;
         device_context_->RSSetViewports(1, &vp);
+        light_grid_.set_viewport(vp);
     }
 
     struct alignas(16) ModelTransformBufferData
@@ -254,7 +375,11 @@ namespace gr::d3d11
     {
         GpuMatrix4x3 view_mat;
         GpuMatrix4x4 proj_mat;
+        // Only the pixel shader reads it
+        std::array<float, 3> eye_pos;
+        float _pad;
     };
+    static_assert(offsetof(ViewProjTransformBufferData, eye_pos) == 112);
     static_assert(sizeof(ViewProjTransformBufferData) % 16 == 0);
 
     ViewProjTransformBuffer::ViewProjTransformBuffer(ID3D11Device* device)
@@ -268,17 +393,13 @@ namespace gr::d3d11
         DF_GR_D3D11_CHECK_HR(device->CreateBuffer(&desc, nullptr, &buffer_));
     }
 
-    void ViewProjTransformBuffer::update(const Projection& proj, ID3D11DeviceContext* device_context)
-    {
-        update(proj, rf::gr::eye_pos, rf::gr::eye_matrix, device_context);
-    }
-
     void ViewProjTransformBuffer::update(const Projection& proj, const rf::Vector3& eye_pos,
         const rf::Matrix3& eye_orient, ID3D11DeviceContext* device_context)
     {
-        ViewProjTransformBufferData data;
+        ViewProjTransformBufferData data{};
         data.view_mat = build_view_matrix(eye_pos, eye_orient);
         data.proj_mat = proj.matrix();
+        data.eye_pos = {eye_pos.x, eye_pos.y, eye_pos.z};
 
         D3D11_MAPPED_SUBRESOURCE mapped_subres;
         DF_GR_D3D11_CHECK_HR(
@@ -318,39 +439,30 @@ namespace gr::d3d11
         device_context->Unmap(buffer_, 0);
     }
 
+    // LightsBuffer (b1) in standard_ps.hlsl
     struct LightsBufferData
     {
-        struct PointLight
-        {
-            std::array<float, 3> pos;
-            float radius;
-            std::array<float, 3> color;       // rgb
-            float light_type;                 // 0=omni, 1=spot, 2=tube
-            std::array<float, 3> spot_dir;    // spotlight direction (0,0,0 for omni)
-            float spot_fov1_dot;              // -cos(fov1/2): inner cone threshold (negated)
-            float spot_fov2_dot;              // -cos(fov2/2): outer cone threshold (negated)
-            float spot_atten;                 // spotlight distance attenuation modifier
-            float spot_sq_falloff;            // 1.0 if squared cone falloff, 0.0 for linear
-            float atten_algo;                 // distance attenuation: 0=linear, 1=squared, 2=cosine, 3=sqrt
-            std::array<float, 3> pos2;        // tube light second endpoint
-            float _pad;
-        };
-
         std::array<float, 3> ambient_light;
         float num_point_lights;
-        PointLight point_lights[max_point_lights];
         std::array<float, 3> sun_travel_dir;
         float sun_scale;
         std::array<float, 3> sun_color;       // premultiplied by sun intensity
-        // Alpine lightmap atlas constants; must stay byte for byte with the b1 tail in
-        // standard_ps.hlsl, which both pixel shader permutations share.
+        // Alpine lightmap atlas constants
         float af_lm_enabled;
         float af_lm_page_size;
         float af_lm_tile_step;
         float af_lm_gutter;
-        float _af_lm_pad;
+        float cell_lights;                    // the lights of the pixel's grid cell: 0 none, 1 dynamic, 2 all, -1 relief only
+        std::array<float, 3> mesh_center;
+        float mesh_radius;                    // negative without mesh bounds
+        // Last, so that an upload can stop at the lights it has
+        std::array<GpuPointLight, max_point_lights> point_lights;
     };
-    static_assert(sizeof(LightsBufferData::PointLight) % 16 == 0);
+    static_assert(offsetof(LightsBufferData, sun_travel_dir) == 16);
+    static_assert(offsetof(LightsBufferData, sun_color) == 32);
+    static_assert(offsetof(LightsBufferData, af_lm_page_size) == 48);
+    static_assert(offsetof(LightsBufferData, mesh_center) == 64);
+    static_assert(offsetof(LightsBufferData, point_lights) == 80);
     static_assert(sizeof(LightsBufferData) % 16 == 0);
 
     LightsBuffer::LightsBuffer(ID3D11Device* device)
@@ -364,75 +476,42 @@ namespace gr::d3d11
         DF_GR_D3D11_CHECK_HR(device->CreateBuffer(&desc, nullptr, &buffer_));
     }
 
-    void LightsBuffer::update(ID3D11DeviceContext* device_context, bool force_neutral, const float* ambient_override,
-        float sun_scale)
+    void LightsBuffer::update(ID3D11DeviceContext* device_context, PointLights point_lights, bool force_neutral,
+        const float* ambient_override, float sun_scale, const rf::Vector3* mesh_center, float mesh_radius)
     {
-        D3D11_MAPPED_SUBRESOURCE mapped_subres;
-        DF_GR_D3D11_CHECK_HR(
-            device_context->Map(buffer_, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped_subres)
-        );
-
-        LightsBufferData data{};
-        if (!force_neutral) {
-            for (int i = 0; i < std::min(rf::gr::num_relevant_lights, max_point_lights); ++i) {
-                LightsBufferData::PointLight& gpu_light = data.point_lights[i];
-                // Make sure radius is never 0 because we divide by it
-                gpu_light.radius = 0.0001f;
-            }
-
-            if (ambient_override) {
-                data.ambient_light = {ambient_override[0], ambient_override[1], ambient_override[2]};
-            } else {
-                rf::gr::light_get_ambient(&data.ambient_light[0], &data.ambient_light[1], &data.ambient_light[2]);
-            }
-
-            int num_point_lights = std::min(rf::gr::num_relevant_lights, max_point_lights);
-            data.num_point_lights = static_cast<float>(num_point_lights);
-
-            int gpu_index = 0;
-            for (int i = 0; i < num_point_lights; ++i) {
-                rf::gr::Light* light = rf::gr::relevant_lights[i];
-                // Skip negative-intensity lights at upload time as a safety net
-                if (light->r < 0.0f || light->g < 0.0f || light->b < 0.0f) {
-                    continue;
-                }
-                LightsBufferData::PointLight& gpu_light = data.point_lights[gpu_index];
-                gpu_light.pos = {light->vec.x, light->vec.y, light->vec.z};
-                gpu_light.color = {light->r, light->g, light->b};
-                gpu_light.radius = light->rad_2;
-                gpu_light.pos2 = {0.0f, 0.0f, 0.0f};
-                gpu_light._pad = 0.0f;
-                if (light->type == rf::gr::LT_SPOT) {
-                    gpu_light.light_type = 1.0f;
-                    gpu_light.spot_dir = {light->spotlight_dir.x, light->spotlight_dir.y, light->spotlight_dir.z};
-                    gpu_light.spot_fov1_dot = light->spotlight_fov1_dot;
-                    gpu_light.spot_fov2_dot = light->spotlight_fov2_dot;
-                    gpu_light.spot_atten = light->spotlight_atten;
-                    gpu_light.spot_sq_falloff = light->use_squared_fov_falloff ? 1.0f : 0.0f;
-                } else if (light->type == rf::gr::LT_TUBE) {
-                    gpu_light.light_type = 2.0f;
-                    gpu_light.pos2 = {light->vec2.x, light->vec2.y, light->vec2.z};
-                    gpu_light.spot_dir = {0.0f, 0.0f, 0.0f};
-                    gpu_light.spot_fov1_dot = 0.0f;
-                    gpu_light.spot_fov2_dot = 0.0f;
-                    gpu_light.spot_atten = 0.0f;
-                    gpu_light.spot_sq_falloff = 0.0f;
-                } else {
-                    gpu_light.light_type = 0.0f;
-                    gpu_light.spot_dir = {0.0f, 0.0f, 0.0f};
-                    gpu_light.spot_fov1_dot = 0.0f;
-                    gpu_light.spot_fov2_dot = 0.0f;
-                    gpu_light.spot_atten = 0.0f;
-                    gpu_light.spot_sq_falloff = 0.0f;
-                }
-                gpu_light.atten_algo = static_cast<float>(light->attenuation_algorithm);
-                gpu_index++;
-            }
-            data.num_point_lights = static_cast<float>(gpu_index);
+        LightsBufferData data;
+        std::memset(&data, 0, offsetof(LightsBufferData, point_lights));
+        int num_point_lights = 0;
+        if (force_neutral) {
+            data.ambient_light = {1.0f, 1.0f, 1.0f};
+        }
+        else if (ambient_override) {
+            data.ambient_light = {ambient_override[0], ambient_override[1], ambient_override[2]};
         }
         else {
-            data.ambient_light = {1.0f, 1.0f, 1.0f};
-            data.num_point_lights = 0.0f;
+            rf::gr::light_get_ambient(&data.ambient_light[0], &data.ambient_light[1], &data.ambient_light[2]);
+        }
+
+        if (point_lights == PointLights::gathered) {
+            for (int i = 0; i < std::min(rf::gr::num_relevant_lights, max_point_lights); ++i) {
+                const rf::gr::Light& light = *rf::gr::relevant_lights[i];
+                // Skip negative-intensity lights at upload time as a safety net
+                if (light.r < 0.0f || light.g < 0.0f || light.b < 0.0f) {
+                    continue;
+                }
+                data.point_lights[num_point_lights++] = make_gpu_point_light(light);
+            }
+            data.num_point_lights = static_cast<float>(num_point_lights);
+        }
+        else if (point_lights != PointLights::none) {
+            data.cell_lights = point_lights == PointLights::relief_only ? -1.0f
+                : point_lights == PointLights::all ? 2.0f
+                                                   : 1.0f;
+        }
+        data.mesh_radius = -1.0f;
+        if (mesh_center) {
+            data.mesh_center = {mesh_center->x, mesh_center->y, mesh_center->z};
+            data.mesh_radius = mesh_radius;
         }
 
         if (sun_scale > 0.0f && !force_neutral) {
@@ -442,17 +521,41 @@ namespace gr::d3d11
             data.sun_color = {sun.color[0], sun.color[1], sun.color[2]};
         }
 
-        // Outside the force_neutral branch: a neutral upload still has to describe the atlas,
-        // because the draws that follow one carry the same charted vertices.
+        // A neutral upload still has to describe the atlas, because the draws that follow one carry the same charted
+        // vertices.
         const AfLightmapConstants af_lm = engine::af_lightmap_constants();
         data.af_lm_enabled = af_lm.enabled;
         data.af_lm_page_size = af_lm.page_size;
         data.af_lm_tile_step = af_lm.tile_step;
         data.af_lm_gutter = af_lm.gutter;
 
-        std::memcpy(mapped_subres.pData, &data, sizeof(data));
-
+        D3D11_MAPPED_SUBRESOURCE mapped_subres;
+        DF_GR_D3D11_CHECK_HR(
+            device_context->Map(buffer_, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped_subres)
+        );
+        std::memcpy(mapped_subres.pData, &data,
+                    offsetof(LightsBufferData, point_lights) + num_point_lights * sizeof(GpuPointLight));
         device_context->Unmap(buffer_, 0);
+    }
+
+    void RenderContext::update_lights(PointLights point_lights, const float* ambient_override, float sun_scale)
+    {
+        if (point_lights == PointLights::dynamic || point_lights == PointLights::all) {
+            light_grid_.update(device_context_);
+            if (!light_grid_.has_lights()) {
+                point_lights = PointLights::none;
+            }
+            else if (point_lights == PointLights::dynamic && !light_grid_.has_dynamic_lights()) {
+                point_lights = PointLights::relief_only;
+            }
+        }
+        lights_buffer_.update(device_context_, point_lights, false, ambient_override, sun_scale,
+                              has_mesh_bounds_ ? &mesh_bounds_center_ : nullptr, mesh_bounds_radius_);
+    }
+
+    void RenderContext::update_neutral_lights()
+    {
+        lights_buffer_.update(device_context_, PointLights::none, true, nullptr, 0.0f, nullptr, 0.0f);
     }
 
     DirLightsBuffer::DirLightsBuffer(ID3D11Device* device)
@@ -614,9 +717,20 @@ namespace gr::d3d11
         float tex0_self_illumination;
         std::array<float, 2> tex0_uv_offset;
         float tex0_alpha_test;
-        float pad;
+        float normal_source;
+        float normal_strength;
+        float tex1_lightmap;
+        std::array<float, 2> tex0_mirror;
+        std::array<float, 3> tex0_tint;
+        float _pad0;
+        std::array<float, 3> glow_color;
+        float _pad1;
+        float specular_strength;
+        float specular_gloss;
+        float height_scale;
+        float _pad2;
     };
-    static_assert(sizeof(TextureScaleBufferData) == 48);
+    static_assert(sizeof(TextureScaleBufferData) == 112);
     static_assert(offsetof(TextureScaleBufferData, ghost_fill_y) == 8);
     static_assert(offsetof(TextureScaleBufferData, ghost_alpha_ratio) == 12);
     static_assert(offsetof(TextureScaleBufferData, detail_texels) == 16);
@@ -625,6 +739,15 @@ namespace gr::d3d11
     static_assert(offsetof(TextureScaleBufferData, tex0_self_illumination) == 28);
     static_assert(offsetof(TextureScaleBufferData, tex0_uv_offset) == 32);
     static_assert(offsetof(TextureScaleBufferData, tex0_alpha_test) == 40);
+    static_assert(offsetof(TextureScaleBufferData, normal_source) == 44);
+    static_assert(offsetof(TextureScaleBufferData, normal_strength) == 48);
+    static_assert(offsetof(TextureScaleBufferData, tex1_lightmap) == 52);
+    static_assert(offsetof(TextureScaleBufferData, tex0_mirror) == 56);
+    static_assert(offsetof(TextureScaleBufferData, tex0_tint) == 64);
+    static_assert(offsetof(TextureScaleBufferData, glow_color) == 80);
+    static_assert(offsetof(TextureScaleBufferData, specular_strength) == 96);
+    static_assert(offsetof(TextureScaleBufferData, specular_gloss) == 100);
+    static_assert(offsetof(TextureScaleBufferData, height_scale) == 104);
     static_assert(sizeof(TextureScaleBufferData) % 16 == 0);
 
     TextureScaleBuffer::TextureScaleBuffer(ID3D11Device* device)
@@ -633,6 +756,7 @@ namespace gr::d3d11
         init_data.tex0_uv_scale = {1.0f, 1.0f};
         init_data.ghost_fill_y = 0.0f;
         init_data.ghost_alpha_ratio = 0.0f;
+        init_data.tex0_tint = {1.0f, 1.0f, 1.0f};
         D3D11_SUBRESOURCE_DATA subres_data{&init_data, 0, 0};
         CD3D11_BUFFER_DESC desc{
             sizeof(TextureScaleBufferData),
@@ -655,6 +779,15 @@ namespace gr::d3d11
         data.tex0_self_illumination = current_self_illumination_;
         data.tex0_uv_offset = {current_u_offset_, current_v_offset_};
         data.tex0_alpha_test = current_alpha_test_;
+        data.normal_source = current_normal_source_;
+        data.normal_strength = current_normal_strength_;
+        data.tex1_lightmap = current_lightmapped_ ? 1.0f : 0.0f;
+        data.tex0_mirror = {current_mirror_u_ ? 1.0f : 0.0f, current_mirror_v_ ? 1.0f : 0.0f};
+        data.tex0_tint = current_tint_;
+        data.glow_color = current_glow_;
+        data.specular_strength = current_specular_strength_;
+        data.specular_gloss = current_specular_gloss_;
+        data.height_scale = current_height_scale_;
 
         D3D11_MAPPED_SUBRESOURCE mapped_subres;
         DF_GR_D3D11_CHECK_HR(

@@ -185,7 +185,7 @@ FONT 8, "MS Sans Serif", 0, 0, 1
     CONTROL         "Cancel", 2, "Button", 0x50010000, 220, 25, 50, 14, 0x00000000
 }
 
-// Stock dialog rearranged to show the controls RED 1.20 hid. Runtime Shadows stays hidden.
+// Stock dialog rearranged to show the controls RED 1.20 hid.
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 IDD_LIGHT_PROPERTIES DIALOGEX 0, 0, 263, 278
 STYLE DS_MODALFRAME | DS_SETFONT | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU
@@ -218,7 +218,7 @@ FONT 8, "MS Sans Serif", 0, 0, 1
     CONTROL         "Is Enabled", 1215, "Button", 0x50010006, 149, 118, 49, 10, 0x00000000
     CONTROL         "Always Show Range", 1128, "Button", 0x50010006, 149, 130, 81, 10, 0x00000000
     CONTROL         "Editor only", 1669, "Button", 0x50010003, 149, 142, 49, 10, 0x00000000
-    CONTROL         "Runtime Shadows", 1097, "Button", 0x40010006 | NOT WS_VISIBLE, 149, 152, 66, 10, 0x00000000
+    CONTROL         "Runtime Shadows", 1097, "Button", 0x50010006, 149, 153, 81, 10, 0x00000000
     CONTROL         "Tube Light Size", -1, "Button", 0x50000007, 139, 168, 117, 32, 0x00000000
     CONTROL         "Width:", -1, "Static", 0x50020000, 149, 181, 22, 8, 0x00000000
     CONTROL         "Static", 1526, "Static", 0x50020000, 175, 179, 37, 14, 0x00000200

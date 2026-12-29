@@ -63,11 +63,13 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `r_fullrangelighting` | | Toggles full range lighting. Applies on the next level load. Default: on. |
 | `r_gamma` | `[value]` | Sets gamma (0.7-2.2, the stock slider range). Default: 1.0. |
 | `r_lightmaps` | | Toggles rendering only lightmaps (no textures) on level geometry. In multiplayer, only applies if the server allows it. Default: off. |
+| `r_lightshadows` | `[0\|1\|2\|3]` | Sets which dynamic lights cast shadows: `0` none, `1` the headlamp, vehicle headlights and level lights with `Runtime Shadows`, `2` also gunfire, explosions and fires, `3` also glows of powerup holders, flag carriers, objectives and ropes. D3D11 only. Default: 2. |
 | `r_lodscale` | `[scale]` | Sets the LOD distance scale (0.1-1000). Default: 10. |
 | `r_meshlighting` | `[0-2]` | Mesh lighting: `0` ambient only, `1` vertex (legacy), `2` pixel (D3D11). A level's `_info.tbl` can force vertex lighting. Default: 2. |
 | `r_monitorscale` | `[scale]` | Sets the resolution scale of security monitors and mirrors (1-8). Reload the level to apply. Default: 2. |
 | `r_muzzleflash` | | Toggles muzzle flash lights. In multiplayer, turning them off only applies if the server allows it. Default: on. |
 | `r_nearest` | | Toggles nearest (unfiltered) texture filtering. Default: off. |
+| `r_normalmaps` | `[0\|1\|2]` | Normal maps: `0` off, `1` only those an ATX file names, `2` also automatic ones made from texture brightness. D3D11 only. Default: 1. |
 | `r_outlines` | | Toggles player outlines during gameplay. D3D11 only. Default: off. |
 | `r_outlines_color` | `[RRGGBB\|RRGGBBAA\|clear]` | Sets the outline color for non-team game modes. D3D11 only. Default: `FF3232FF`. |
 | `r_outlines_color_enemy` | `[RRGGBB\|RRGGBBAA\|clear]` | Overrides the outline color for enemies; `clear` removes the override. D3D11 only. |
@@ -77,6 +79,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `r_outlines_spectator` | | Toggles player outlines while spectating. D3D11 only. Default: off. |
 | `r_outlines_spectator_xray` | | Toggles showing player outlines through walls while spectating. D3D11 only. Default: on. |
 | `r_outlines_team_xray` | | Toggles showing teammate outlines through walls. D3D11 only. Default: on. |
+| `r_parallax` | `[0\|1]` | Toggles the depth that height maps of ATX files give textures. D3D11 only. Default: on. |
 | `r_picmip` | `[divisor]` | Sets the global texture resolution divisor (1-256, 1 = full resolution). D3D11 only. Default: 1. |
 | `r_pixellightoverbright` | `[0.0-3.0]` | Sets the overbright range for pixel lighting. A level's `_info.tbl` can override it. D3D11 only. Default: 0.5. |
 | `r_precache_rooms` | | Toggles room precaching (longer level loads, fewer hitches during play). D3D11 only. Default: on. |
@@ -312,6 +315,7 @@ Colors are hex `RRGGBB` or `RRGGBBAA`, or comma-separated `R,G,B[,A]` values in 
 | `cl_vehicledebris` | `[bool]` | Breaks destroyed vehicles into pieces of wreckage in multiplayer. Default: on. |
 | `cl_vehicledebrisflames` | `[bool]` | Sets some of the wreckage of destroyed vehicles on fire in multiplayer. Default: on. |
 | `cl_vehiclefx` | `[bool]` | Shows dust, sparks, spray, smoke and fire effects, with their sounds and lights, and wingtip trails, for vehicles in multiplayer. Default: on. |
+| `cl_vehicleheadlights` | `[bool]` | Lights the way ahead of driven vehicles in multiplayer. D3D11 only. Default: on. |
 | `cl_vehiclehealthbars` | `[bool]` | Shows health bars over damaged vehicles and turrets. Default: on. |
 | `cl_vehiclehitflash` | `[bool]` | Flashes a vehicle red when it takes damage in multiplayer. Default: on. |
 | `cl_vehiclehints` | `[bool]` | Shows the list of vehicle controls while riding a vehicle or turret. Default: on. |

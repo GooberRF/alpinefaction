@@ -9,9 +9,11 @@
 #include "../../rf/gr/gr.h"
 #include "../../rf/os/frametime.h"
 #include <common/gr_d3d11/gr_d3d11_util.h>
+#include <common/gr_d3d11/gr_d3d11_light_grid.h>
 #include <common/gr_d3d11/gr_d3d11_transform.h>
 #include <common/gr_d3d11/gr_d3d11_liquid.h>
 #include "gr_d3d11_scenefx.h"
+#include "gr_d3d11_light_shadow.h"
 
 namespace rf
 {
@@ -118,10 +120,10 @@ namespace gr::d3d11
                                       const std::vector<std::uint8_t>& blocks);
         void release_af_lightmap_atlas();
         bool af_lightmap_atlas_live() const;
-        void render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, bool skip_ambient_cache = false);
-        void render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, bool skip_ambient_cache = false);
+        void render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache = false);
+        void render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache = false);
         void clear_vif_cache(rf::VifLodMesh *lod_mesh);
-        void render_vfx(rf::VfxSfxoRenderObj* obj, float frame);
+        void render_vfx(rf::VfxSfxoRenderObj* obj, float frame, PointLights point_lights);
         void fog_set();
         void page_in_v3d_mesh(rf::VifLodMesh* lod_mesh, rf::MeshMaterial* materials = nullptr, int num_materials = 0);
         void page_in_character_mesh(rf::VifLodMesh* lod_mesh);
@@ -218,6 +220,7 @@ namespace gr::d3d11
         std::unique_ptr<DecorationRenderer> decoration_renderer_;
         std::unique_ptr<VfxMeshRenderer> vfx_renderer_;
         std::unique_ptr<EntityShadowRenderer> entity_shadow_renderer_;
+        std::unique_ptr<LightShadowRenderer> light_shadow_renderer_;
         std::unique_ptr<OutlineRenderer> outline_renderer_;
         std::unique_ptr<GammaPass> gamma_pass_;
         std::unique_ptr<ScenePostPass> scene_post_pass_;

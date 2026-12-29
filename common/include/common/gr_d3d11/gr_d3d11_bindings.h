@@ -74,6 +74,9 @@ namespace gr::d3d11::engine
     const std::vector<AlpineDirLight>& dir_lights();
     uint32_t dir_light_generation();
 
+    // Appends the lights in the scene, without the kinds the game or its settings leave out
+    void scene_lights(std::vector<const rf::gr::Light*>& out);
+
     // Alpine lightmap atlas charts
     AfLightmapConstants af_lightmap_constants();
     int af_lightmap_synthesized_page_bm();
@@ -138,6 +141,38 @@ namespace gr::d3d11::engine
     bool detail_textures_enabled();
     int detail_material(DetailDraw draw, rf::gr::AlphaBlend blend, int bm_handle);
     std::optional<DetailTexture> detail_texture(int bm_handle, int detail_material);
+
+    struct NormalMap
+    {
+        int bm; // -1: taken from the texture's own brightness
+        float strength;
+    };
+    std::optional<NormalMap> normal_map(int bm_handle, int detail_material);
+
+    struct GlowMap
+    {
+        int bm;
+        // Scaled by the strength
+        AtxSpec::Color color;
+        AtxSpec::Color pulse_color;
+        float pulse_speed; // pulses per second, 0 = steady
+    };
+    std::optional<GlowMap> glow_map(int bm_handle);
+
+    struct SpecularMap
+    {
+        int bm; // -1: the texture shines evenly
+        float strength;
+        float gloss;
+    };
+    std::optional<SpecularMap> specular_map(int bm_handle);
+
+    struct HeightMap
+    {
+        int bm;
+        float scale; // depth of black, in repeats of the texture
+    };
+    std::optional<HeightMap> height_map(int bm_handle);
 
     // Reads a whole packfile or loose file; false when it cannot be opened
     bool read_file(const char* filename, std::vector<std::byte>& out);

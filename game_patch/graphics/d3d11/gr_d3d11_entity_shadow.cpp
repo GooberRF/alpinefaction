@@ -4,7 +4,6 @@
 #include <limits>
 #include <xlog/xlog.h>
 #include <common/utils/list-utils.h>
-#include <common/utils/string-utils.h>
 #include "gr_d3d11.h"
 #include "gr_d3d11_entity_shadow.h"
 #include <common/gr_d3d11/gr_d3d11_context.h>
@@ -670,17 +669,7 @@ namespace gr::d3d11
             if (item.obj_flags & (rf::OF_DELAYED_DELETE | rf::OF_HIDDEN)) continue;
             if (!item.vmesh) continue;
 
-            // Skip item classes that shouldn't cast shadows (banners, uniforms, effects, etc.)
-            if (item.info) {
-                const char* cls = item.info->cls_name;
-                if (string_iequals(cls, "CTF Banner Red") ||
-                    string_iequals(cls, "CTF Banner Blue") ||
-                    string_iequals(cls, "Doctor Uniform") ||
-                    string_iequals(cls, "Brainstem") ||
-                    string_iequals(cls, "keycard") ||
-                    string_iequals(cls, "Demo_K000"))
-                    continue;
-            }
+            if (!item_casts_shadow(item)) continue;
 
             // Skip CTF flag shadow if carried by the first-person player (self or spectated)
             if (first_person_player &&
@@ -697,16 +686,9 @@ namespace gr::d3d11
             float dist_sq = dx * dx + dy * dy + dz * dz;
             if (dist_sq > fade_end_sq) continue;
 
-            // Spinning items use a fresh orientation from spin_angle (matching stock renderer)
             rf::Matrix3 orient;
             rf::Vector3 pos;
-            if (item.info && (item.info->flags & rf::IIF_SPINS_IN_MULTI)) {
-                orient.set_from_angles(0.0f, 0.0f, -item.spin_angle);
-                pos = item_spin_render_pos(item);
-            } else {
-                orient = item.orient;
-                pos = item.pos;
-            }
+            item_get_render_pose(item, &pos, &orient);
 
             rf::VMesh* vmesh = item.vmesh;
             if (vmesh->type == rf::MESH_TYPE_STATIC) {

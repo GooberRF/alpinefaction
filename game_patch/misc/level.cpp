@@ -19,6 +19,7 @@
 #include "../multi/payload.h"
 #include "../multi/server.h"
 #include "../multi/vehicles/vehicle_physics.h"
+#include "../multi/vehicles/vehicle_headlights.h"
 #include "../object/alpine_corona.h"
 #include "../object/alpine_bag.h"
 #include "../object/alpine_projection_camera.h"
@@ -167,6 +168,7 @@ void level_shutdown()
     alpine_terrain_clear_state();
     gr::d3d11::release_terrain_gpu();
     alpine_mesh_free_collision_proxies();
+    vehicle_headlights_clear();
     vehicle_physics_level_reset(); // the Bullet world keys on GRoom*, so it goes before the rooms
     snd_level_looping_reset(); // the stock close that follows stops every channel, so nothing still plays the loop
     payload_level_close();

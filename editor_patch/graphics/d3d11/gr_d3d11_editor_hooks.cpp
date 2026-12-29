@@ -37,35 +37,29 @@ namespace gr::d3d11
             return g_renderer && !g_renderer->stopped() ? &*g_renderer : nullptr;
         }
 
-        // The point lights of a GPU-lit mesh, left in relevant_lights and ordered as in the game. RED's light search
-        // reads the editor flag (0x010A7810) where the game reads its static-light switch, so one pass finds the
-        // static and the dynamic lights.
-        bool gather_mesh_lights(const rf::Vector3& pos, float mesh_radius)
-        {
-            rf::GSolid* const solid = engine::level_solid();
-            if (!solid) {
-                return false;
-            }
-            rf::gr::light_filter_set_solid(solid, true, true);
-            const int found = std::clamp(rf::gr::num_relevant_lights, 0, max_scene_lights);
-            rf::gr::num_relevant_lights = prioritize_mesh_lights(rf::gr::relevant_lights, found, pos, mesh_radius);
-            return true;
-        }
-
-        // The lights of the mesh about to draw, true when they have to be released after it. View > Fullbright Meshes
-        // leaves none, and the core then draws it unlit (static_meshes_fullbright, character_meshes_fullbright).
-        // `pos` is already the mesh centre: the stock caller adds orient * lod_mesh->center.
-        bool begin_mesh_lights(EditorRenderer& r, const rf::Vector3& pos, float radius)
+        // The point lights of the mesh about to draw, whose bounds are set when it takes the scene's. View > Fullbright
+        // Meshes leaves none, and the core then draws it unlit (static_meshes_fullbright,
+        // character_meshes_fullbright). `pos` is already the mesh center: the stock caller adds
+        // orient * lod_mesh->center.
+        PointLights begin_mesh_lights(EditorRenderer& r, const rf::Vector3& pos, float radius)
         {
             if (g_editor_settings.fullbright_meshes) {
                 rf::gr::light_filter_reset();
-                return false;
+                return PointLights::none;
             }
-            if (!gather_mesh_lights(pos, radius)) {
-                return false;
+            if (!engine::level_solid()) {
+                return PointLights::gathered;
             }
             r.set_mesh_bounds(pos, radius);
-            return true;
+            return PointLights::all;
+        }
+
+        void end_mesh_lights(EditorRenderer& r, PointLights point_lights)
+        {
+            if (point_lights == PointLights::all) {
+                rf::gr::light_filter_reset();
+                r.clear_mesh_lights();
+            }
         }
 
         void flip()
@@ -347,17 +341,14 @@ namespace gr::d3d11
             }
             // A scaled orient scales the mesh's extent too
             const float radius = lod_mesh->radius * orient.rvec.len();
-            const bool lights_gathered = begin_mesh_lights(*r, pos, radius);
+            const PointLights point_lights = begin_mesh_lights(*r, pos, radius);
             r->page_in_v3d_mesh(lod_mesh, nullptr, 0);
             mark_fullbright_batches(lod_mesh, lod_index, params);
             // The pixel shader lights the mesh instead of RED's vertex colours
             rf::MeshRenderParams gpu_params = params;
             gpu_params.vertex_colors = nullptr;
-            r->render_v3d_vif(lod_mesh, lod_index, pos, orient, gpu_params, true);
-            if (lights_gathered) {
-                rf::gr::light_filter_reset();
-                r->clear_mesh_lights();
-            }
+            r->render_v3d_vif(lod_mesh, lod_index, pos, orient, gpu_params, point_lights, true);
+            end_mesh_lights(*r, point_lights);
         }
 
         void render_character_vif(rf::VifLodMesh* lod_mesh, [[maybe_unused]] rf::VifMesh* mesh,
@@ -370,7 +361,7 @@ namespace gr::d3d11
                 return;
             }
             const float radius = lod_mesh->radius * orient.rvec.len();
-            const bool lights_gathered = begin_mesh_lights(*r, pos, radius);
+            const PointLights point_lights = begin_mesh_lights(*r, pos, radius);
             // White vertex colours: the pixel shader does all the lighting, as in the game
             const rf::VifMesh* lod = lod_mesh->meshes[lod_index];
             std::size_t total_vertices = 0;
@@ -383,11 +374,8 @@ namespace gr::d3d11
             }
             rf::MeshRenderParams gpu_params = params;
             gpu_params.vertex_colors = white_vertex_colors.data();
-            r->render_character_vif(lod_mesh, lod_index, pos, orient, ci, gpu_params, true);
-            if (lights_gathered) {
-                rf::gr::light_filter_reset();
-                r->clear_mesh_lights();
-            }
+            r->render_character_vif(lod_mesh, lod_index, pos, orient, ci, gpu_params, point_lights, true);
+            end_mesh_lights(*r, point_lights);
         }
 
         // VifLodMesh constructor: the render cache pointer past the stock structure starts empty

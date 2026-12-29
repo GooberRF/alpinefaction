@@ -26,10 +26,22 @@ Version 1.6.0 (TBD): Not yet released
 - Restore level editor `Light Properties` controls such as initial light state and light on/off times
 - Make static lights with an alternating initial state bake at their on intensity in the level editor
 - Add `Select All` and `Select None` to the level editor `Tools` menu
-- Add `[render]` section to ATX textures to set their edge wrapping, filtering, scrolling, self-illumination and alpha testing (Direct3D 11 renderer only)
+- Add `[render]` section to ATX textures to set their edge wrapping, filtering, scrolling, self-illumination, alpha testing and color tint (Direct3D 11 renderer only)
 - Add a random `animation_mode` and a `random_start` option to ATX textures
 - Play animated textures continuously in the level editor's 3D view, including ATX ones (`Animate Textures` on the `View` menu, on by default, Direct3D 11 renderer only)
 - Generate mipmaps for `png` and `jpg` textures so they no longer shimmer in the distance (Direct3D 11 renderer only)
+- Remove the limit of 32 dynamic lights on level geometry and 32 lights on each mesh (Direct3D 11 renderer only)
+- Bump RFL version to 307
+- Restore the `Runtime Shadows` option in level editor `Light Properties`, which makes a dynamic point light or spotlight cast shadows (RFL v307+, Direct3D 11 renderer only)
+- Add `Light shadows` option and `r_lightshadows` console command to set which dynamic lights cast shadows (Direct3D 11 renderer only)
+- Make the player headlamp a spotlight that casts shadows and shines from beside the view (Direct3D 11 renderer only)
+- Add `$Player Headlamp Cone Angle` and `$Player Headlamp Cone Softness` options to `af_game.tbl` and `mapname_info.tbl` (Direct3D 11 renderer only)
+- Add headlights to driven vehicles in multiplayer, with a `Vehicle headlights` option and `cl_vehicleheadlights` console command to turn them off (Direct3D 11 renderer only)
+- Add `[normal]` section to ATX textures to give level geometry, meshes and terrain a normal map (Direct3D 11 renderer only)
+- Add `Normal maps` option and `r_normalmaps` console command to turn normal maps off or make automatic ones for other textures (Direct3D 11 renderer only)
+- Add `[glow]` section to ATX textures to give them a glow map that can pulse (Direct3D 11 renderer only)
+- Add `[specular]` section to ATX textures to make them shiny (Direct3D 11 renderer only)
+- Add `[height]` section to ATX textures to give them depth, with a `Parallax` option and `r_parallax` console command to turn it off (Direct3D 11 renderer only)
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

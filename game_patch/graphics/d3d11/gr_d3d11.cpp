@@ -85,6 +85,8 @@ namespace gr::d3d11
             std::make_unique<DecorationRenderer>(device_, *shader_manager_, *render_context_, *mesh_renderer_);
         vfx_renderer_ = std::make_unique<VfxMeshRenderer>(device_, *shader_manager_, *render_context_);
         entity_shadow_renderer_ = std::make_unique<EntityShadowRenderer>(device_, *shader_manager_, *mesh_renderer_);
+        light_shadow_renderer_ = std::make_unique<LightShadowRenderer>(device_, *shader_manager_, *state_manager_,
+            *render_context_, *solid_renderer_, *mesh_renderer_);
         outline_renderer_ = std::make_unique<OutlineRenderer>(device_, *shader_manager_, *state_manager_, *render_context_);
         gamma_pass_ = std::make_unique<GammaPass>(device_, *shader_manager_);
         scene_post_pass_ = std::make_unique<ScenePostPass>(device_, *shader_manager_);
@@ -1087,6 +1089,11 @@ namespace gr::d3d11
         // Generate entity shadow map before rendering the scene
         entity_shadow_renderer_->generate_shadow_map(context_, *render_context_, rf::gr::eye_pos);
 
+        // Other views use the light shadows of the last main one
+        if (render_target_bm_handle_ == -1 && solid == rf::level.geometry) {
+            light_shadow_renderer_->update(solid);
+        }
+
         // Restore render target and viewport after shadow pass
         // Use the current render target (may be a security camera/mirror texture, not the backbuffer)
         ID3D11RenderTargetView* current_rtv = default_render_target_view_;
@@ -1105,8 +1112,7 @@ namespace gr::d3d11
         // With the opaque world, before objects and alpha detail draw over it
         if (solid == rf::level.geometry && !solid_renderer_->decoration_chunks().empty()) {
             const bool multisampled = msaa_render_target_ && render_target_bm_handle_ == -1;
-            decoration_renderer_->render(solid, solid_renderer_->decoration_chunks(), DecorationPass::core,
-                                         multisampled);
+            decoration_renderer_->render(solid_renderer_->decoration_chunks(), DecorationPass::core, multisampled);
         }
     }
 
@@ -1119,7 +1125,7 @@ namespace gr::d3d11
         if (decoration_renderer_->has_soft_edges(chunks)) {
             particle_renderer_->flush_batch();
             dyn_geo_renderer_->flush();
-            decoration_renderer_->render(solid, chunks, DecorationPass::edge);
+            decoration_renderer_->render(chunks, DecorationPass::edge);
             render_context_->set_draw_room_uid(object_room_uid_);
         }
     }
@@ -1517,12 +1523,12 @@ namespace gr::d3d11
         return af_lightmap_renderer_->live();
     }
 
-    void Renderer::render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, bool skip_ambient_cache)
+    void Renderer::render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache)
     {
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
         render_context_->set_draw_room_uid(object_room_uid_);
-        mesh_renderer_->render_v3d_vif(lod_mesh, lod_index, pos, orient, params, skip_ambient_cache);
+        mesh_renderer_->render_v3d_vif(lod_mesh, lod_index, pos, orient, params, point_lights, skip_ambient_cache);
 
         // Skip outline queuing when rendering to a texture (e.g. rail gun scanner).
         if (render_target_bm_handle_ != -1) {
@@ -1554,21 +1560,21 @@ namespace gr::d3d11
         outline_renderer_->maybe_queue_bag_outline(lod_mesh, lod_index, pos, orient);
     }
 
-    void Renderer::render_vfx(rf::VfxSfxoRenderObj* obj, float frame)
+    void Renderer::render_vfx(rf::VfxSfxoRenderObj* obj, float frame, PointLights point_lights)
     {
         // Keep ordering against gr_poly-drawn geometry (billboard vfx chunks, particles)
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
         render_context_->set_draw_room_uid(object_room_uid_);
-        vfx_renderer_->render(obj, frame);
+        vfx_renderer_->render(obj, frame, point_lights);
     }
 
-    void Renderer::render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, bool skip_ambient_cache)
+    void Renderer::render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache)
     {
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
         render_context_->set_draw_room_uid(object_room_uid_);
-        mesh_renderer_->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params, skip_ambient_cache);
+        mesh_renderer_->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params, point_lights, skip_ambient_cache);
 
         // Skip outline queuing when rendering to a texture (e.g. rail gun scanner).
         // Outlines use the main depth/stencil buffer and should only render to the back buffer.
@@ -1648,7 +1654,7 @@ namespace gr::d3d11
 
     void Renderer::clear_mesh_lights()
     {
-        render_context_->update_lights();
+        render_context_->update_lights(PointLights::none);
         render_context_->clear_mesh_bounds();
     }
 

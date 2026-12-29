@@ -22,6 +22,7 @@
 #include "demo/demo.h"
 #include "../fflink/afstats_events.h"
 #include "../fflink/fflink_session.h"
+#include "../graphics/gr.h"
 #include "../hud/multi_spectate.h"
 #include "../misc/waypoints.h"
 #include "../object/object.h"
@@ -1133,17 +1134,22 @@ void salvage_update_dynamic_light()
     // Only the Delayed respawn window, where no flag exists, stays dark.
     rf::Vector3 pos{};
     float radius = 0.0f;
+    int owner_handle = -1;
     if (g_salvage_info.state == SalFlagState::Carried) {
         if (!g_salvage_info.carrier) return;
         rf::Entity* ep = rf::entity_from_handle(g_salvage_info.carrier->entity_handle);
         if (!ep) return;
         pos = ep->pos; // same anchor the engine uses for the CTF carrier light
         radius = kSalCarrierLightRadius;
+        owner_handle = ep->handle;
     }
     else if (g_salvage_info.state == SalFlagState::AtSpawn
         || g_salvage_info.state == SalFlagState::Dropped) {
-        if (!salvage_get_client_flag_pos(&pos)) return;
+        const rf::Item* item = find_client_side_flag_item();
+        if (!item) return;
+        pos = item->pos;
         radius = addr_as_ref<float>(0x0059479C);
+        owner_handle = item->handle;
     }
     else {
         return;
@@ -1160,6 +1166,7 @@ void salvage_update_dynamic_light()
         true,
         rf::gr::LightShadowcastCondition::SHADOWCAST_EDITOR,
         0);
+    gr_light_mark_glow(g_salvage_light_handle, owner_handle);
 }
 
 float salvage_advance_pickup_light_pulse(float& pulse_phase)
