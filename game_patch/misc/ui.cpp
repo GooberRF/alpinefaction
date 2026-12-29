@@ -274,26 +274,6 @@ CallHook<void(int*, int*, const char*, int, int, char, int)> popup_set_text_gr_s
     },
 };
 
-static bool is_any_font_modded()
-{
-    auto rfpc_large_checksum = rf::get_file_checksum("rfpc-large.vf");
-    auto rfpc_medium_checksum = rf::get_file_checksum("rfpc-medium.vf");
-    auto rfpc_small_checksum = rf::get_file_checksum("rfpc-small.vf");
-    // Note: rfpc-large differs between Steam and CD game distributions
-    bool rfpc_large_modded = rfpc_large_checksum != 0x5E7DC24Au && rfpc_large_checksum != 0xEB80AD63u;
-    bool rfpc_medium_modded = rfpc_medium_checksum != 0x19E7184Cu;
-    bool rfpc_small_modded = rfpc_small_checksum != 0xAABA52E6u;
-    bool any_font_modded = rfpc_large_modded || rfpc_medium_modded || rfpc_small_modded;
-    if (any_font_modded) {
-        xlog::info("Detected modded fonts: rfpc-large {} ({:08X}) rfpc-medium {} ({:08X}) rfpc-small {} ({:08X})",
-            rfpc_large_modded, rfpc_large_checksum,
-            rfpc_medium_modded, rfpc_medium_checksum,
-            rfpc_small_modded, rfpc_small_checksum
-        );
-    }
-    return any_font_modded;
-}
-
 FunHook<void()> menu_init_hook{
     0x00442BB0,
     []() {
@@ -303,7 +283,7 @@ FunHook<void()> menu_init_hook{
         menu_init_hook.call_target();
 #if SHARP_UI_TEXT
         xlog::info("UI scale: {:.4f} {:.4f}", rf::ui::scale_x, rf::ui::scale_y);
-        if (rf::ui::scale_y > 1.0f && !is_any_font_modded()) {
+        if (rf::ui::scale_y > 1.0f && !gr_is_any_stock_text_font_modded()) {
             int large_font_size = std::min(128, static_cast<int>(std::round(rf::ui::scale_y * 14.5f))); // 32
             int medium_font_size = std::min(128, static_cast<int>(std::round(rf::ui::scale_y * 9.0f))); // 20
             int small_font_size = std::min(128, static_cast<int>(std::round(rf::ui::scale_y * 7.5f))); // 16
