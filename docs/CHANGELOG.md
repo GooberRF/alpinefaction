@@ -31,6 +31,9 @@ Version 1.6.0 (TBD): Not yet released
 - Play animated textures continuously in the level editor's 3D view, including ATX ones (`Animate Textures` on the `View` menu, on by default, Direct3D 11 renderer only)
 - Generate mipmaps for `png` and `jpg` textures so they no longer shimmer in the distance (Direct3D 11 renderer only)
 
+[@is-this-c](https://github.com/is-this-c)
+- Speed up drawing levels with many solid detail brushes in the game and the level editor (Direct3D 11 renderer only)
+
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
 - Fix a crash when rendering the Bagman bag with vertex mesh lighting (Direct3D 11 renderer only)
@@ -59,6 +62,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `Reload Textures` in the level editor never picking up an added texture after an earlier reload without it
 - Fix `Rope Emitter` decorations twitching as a hanging rope comes to rest
 - Fix a memory leak on every HTTP request under Wine that could run dedicated servers out of memory
+- Fix solid detail brushes appearing too bright in the level editor's see-through view (Direct3D 11 renderer only)
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------
