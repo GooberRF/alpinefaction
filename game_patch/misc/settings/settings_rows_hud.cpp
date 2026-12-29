@@ -217,6 +217,17 @@ const SettingRow rows[] = {
         .default_str = "1",
     },
     {
+        .id = "subtitles",
+        .key = "Subtitles",
+        .label = "Subtitles",
+        .tooltip = "Show subtitles for spoken voice lines and cutscenes.",
+        .category = Cat::Hud,
+        .subcategory = "Core",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::subtitles},
+        .console_cmd = "cl_subtitles",
+    },
+    {
         .id = "show_hud_ammo",
         .label = "Show ammo",
         .tooltip = "Show the ammo counter.",

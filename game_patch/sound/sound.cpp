@@ -21,6 +21,7 @@
 #include "../main/main.h"
 #include "../os/console.h"
 #include "../misc/vpackfile.h"
+#include "../hud/subtitles.h"
 #include "../ui/menu_scene.h"
 
 static int g_cutscene_bg_sound_sig = -1;
@@ -145,10 +146,16 @@ CallHook<int(int, float, float)> snd_music_play_oneshot_track_hook{
 FunHook<int(const char*, float)> snd_music_play_cutscene_hook{
     0x00505D70,
     [](const char *filename, float volume) {
+        subtitles_cutscene_begin(filename);
         g_cutscene_bg_sound_sig = snd_music_play_cutscene_hook.call_target(filename, volume);
         return g_cutscene_bg_sound_sig;
     },
 };
+
+bool is_cutscene_music_playing()
+{
+    return g_cutscene_bg_sound_sig != -1 && rf::snd_pc_is_playing(g_cutscene_bg_sound_sig);
+}
 
 void disable_sound_before_cutscene_skip()
 {
@@ -249,6 +256,10 @@ FunHook<int(int, int, float, float)> snd_play_hook{
         if (sig < 0) {
             return -1;
         }
+
+        // Only once the sound is actually playing: a saturated channel pool returns
+        // -1, and a subtitle for a line nobody heard is worse than none.
+        subtitles_on_sound_play(handle, nullptr);
 
         instance.sig = sig;
         instance.handle = handle;
@@ -365,7 +376,11 @@ FunHook<int(int, const rf::Vector3&, float, const rf::Vector3&, int)> snd_play_3
     0x005056A0,
     [](int handle, const rf::Vector3& pos, float volume, const rf::Vector3&, int group) {
         const bool looping = handle >= 0 && handle < rf::g_num_sounds && rf::sounds[handle].is_looping;
-        return snd_play_3d_instance(handle, pos, volume, group, looping);
+        const int instance_handle = snd_play_3d_instance(handle, pos, volume, group, looping);
+        if (instance_handle != -1) {
+            subtitles_on_sound_play(handle, &pos);
+        }
+        return instance_handle;
     },
 };
 
