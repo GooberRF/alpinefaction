@@ -14,6 +14,7 @@ function(add_shader TARGET_NAME SRC_FILE TARGET_LEVEL)
         OUTPUT ${SHADER_OUTPUT}
         COMMAND ${SHADER_COMPILER} -O3 -t ${TARGET_LEVEL} ${SHADER_HOST_DEFS} ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/${SRC_FILE} -o ${SHADER_OUTPUT}
         MAIN_DEPENDENCY ${CMAKE_CURRENT_SOURCE_DIR}/${SRC_FILE}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/liquid_volumes.hlsli
     )
     add_custom_target(${TARGET_NAME} ALL DEPENDS ${SHADER_OUTPUT})
     add_dependencies(${TARGET_NAME} shader_compiler)

@@ -16,8 +16,8 @@ struct VsOutput
     float inst_keep : TEXCOORD4;
 #endif
 #ifdef PARTICLE
-    // The liquid volumes that may lie between the eye and the particle, as bits
-    nointerpolation uint liquid_volumes : TEXCOORD3;
+    // How much of the way from the eye lies in liquid. Taken at the corners, as there are many layers of particles up close.
+    float liquid_part : TEXCOORD3;
 #endif
 };
 
@@ -141,14 +141,8 @@ cbuffer GasRegionBuffer : register(b4)
 
 #endif
 
-// Which part of a liquid room's box is the room itself. Layout owned by gr_d3d11_liquid_mask.h.
-struct LiquidMaskRegion
-{
-    float3 origin;       float inv_cell;
-    float3 dims;         float enabled;
-    float3 atlas_offset; float _pad0;
-    float3 atlas_scale;  float _pad1;
-};
+#define LIQUID_BUFFER_SLOT b6
+#include "liquid_volumes.hlsli"
 
 struct CausticVolume
 {
@@ -175,34 +169,6 @@ cbuffer CausticsBuffer : register(b5)
     float caustic_wall_stretch;
     float _caustic_hdr_pad;
     CausticVolume caustic_volumes[MAX_CAUSTIC_VOLUMES];
-};
-
-#define MAX_LIQUID_VOLUMES 16
-
-// One liquid room. The box arrives pre-expanded and already capped at the surface plane.
-struct LiquidVolume
-{
-    float3 bbox_min; float _pad0;
-    float3 bbox_max; float _pad1;
-    LiquidMaskRegion mask;
-};
-
-cbuffer LiquidBuffer : register(b6)
-{
-    float3 liq_eye_pos;        float liq_mode;         // 0 disables the block; nonzero is not inspected
-    float3 liq_cam_right;      float liq_proj_sx;
-    float3 liq_cam_up;         float liq_proj_sy;
-    float3 liq_cam_forward;    float liq_viewport_w;
-    float  liq_viewport_h;     float liq_surface_y;
-    float  liq_visibility;     float liq_eye_under;
-    float3 liq_color;          float liq_viewport_x;
-    float3 liq_over_fog_color; float liq_over_fog_far;
-    float4 liq_params;         // sigma_k, absorb_hi, absorb_lo, depth_darken
-    float  liq_far_clip;       float liq_num_volumes;  // far plane the fade targets, volume count
-    float  liq_dark_surface_y; float liq_viewport_y;   // blended surface, depth darkening only
-    LiquidVolume liq_volumes[MAX_LIQUID_VOLUMES];
-    float  liq_depth_sz;       float liq_depth_tz;     // view z = tz / (device depth - sz)
-    float  liq_depth_mode;     float liq_over_fog_near; // 0 none, 1 Texture2D; level fog start
 };
 
 // Directional Light objects over this draw, GPU-lit meshes only. Layout owned by gr_d3d11_context.cpp
@@ -235,8 +201,6 @@ SamplerComparisonState shadow_sampler : register(s2);
 SamplerState shadow_depth_sampler : register(s3);
 Texture2DArray caustic_tex : register(t3);
 SamplerState   caustic_samp : register(s4);
-Texture3D<float2> liquid_mask_tex : register(t35);
-SamplerState     liquid_mask_samp : register(s9);
 // Copy of the scene depth buffer, for the liquid surface pass only.
 Texture2D<float> scene_depth : register(t6);
 // tex0's detail texture (b2 detail_*), and the terrain crater texture's
@@ -414,54 +378,6 @@ float caustic_sample_plane(float2 p, float2 drift, float s0, float s1, float sf,
     float cb = lerp(caustic_tex.SampleGrad(caustic_samp, float3(uv_b, s0), ARRAY_GRAD(gb_x), ARRAY_GRAD(gb_y)).r,
                     caustic_tex.SampleGrad(caustic_samp, float3(uv_b, s1), ARRAY_GRAD(gb_x), ARRAY_GRAD(gb_y)).r, sf);
     return (ca + cb) * 0.5f;
-}
-
-// x: how much of the liquid room is at p, y: cells around p's over which that stays the same
-float2 liquid_mask_at(LiquidMaskRegion m, float3 p)
-{
-    float3 tc = (p - m.origin) * m.inv_cell;
-    if (any(tc < 0.0f) || any(tc > m.dims)) {
-        return float2(1.0f, 0.0f);
-    }
-    tc = clamp(tc, 0.5f, m.dims - 0.5f);
-    return liquid_mask_tex.SampleLevel(liquid_mask_samp, (tc + m.atlas_offset) * m.atlas_scale, 0.0f)
-        * float2(1.0f, 255.0f);
-}
-
-// How much of the ray between t0 and t1 lies in the room rather than only in its box
-float liquid_mask_length(LiquidMaskRegion m, float3 origin, float3 dir, float3 inv_dir, float t0, float t1,
-                         float jitter)
-{
-    float len = max(t1 - t0, 0.0f);
-    [branch] if (m.enabled > 0.5f && len > 0.0f) {
-        float3 d0 = (m.origin - origin) * inv_dir;
-        float3 d1 = (m.origin + m.dims / m.inv_cell - origin) * inv_dir;
-        float3 lo = min(d0, d1);
-        float3 hi = max(d0, d1);
-        float a = max(max(lo.x, lo.y), max(lo.z, t0));
-        float b = min(min(hi.x, hi.y), min(hi.z, t1));
-        float span = b - a;
-        [branch] if (span > 0.0f) {
-            float3 abs_dir = abs(dir);
-            float cells_per_unit = max(abs_dir.x, max(abs_dir.y, abs_dir.z)) * m.inv_cell;
-            float t = a;
-            float inside_len = 0.0f;
-            // Even steps over what is left of the span, except that one goes on for as far as the mask stays the same
-            [loop] for (float steps = clamp(ceil(span * m.inv_cell), 1.0f, 16.0f); steps > 0.5f && t < b; steps -= 1.0f) {
-                float even_step = (b - t) / steps;
-                float t_sample = t + even_step * jitter;
-                float2 s = liquid_mask_at(m, origin + dir * t_sample);
-                // Less the cells filtering reaches, both of the mask at the far end and of the count itself
-                float t_same = t_sample + (s.y - 2.5f) / cells_per_unit;
-                float t_next = min(max(t + even_step, t_same), b);
-                // Half-inside cells border another room and carry no fog
-                inside_len += saturate(s.x * 2.0f - 1.0f) * (t_next - t);
-                t = t_next;
-            }
-            len -= span - inside_len;
-        }
-    }
-    return len;
 }
 
 // Shown where the base texture is magnified: fully from ~1.4 pixels per texel, not at all from ~1.4 texels per pixel
@@ -709,6 +625,11 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
         float3 tint = float3(1, 1, 1);
         float3 mask_dir = norm * rsqrt(max(dot(norm, norm), 1e-8f));
         for (int ci = 0; ci < num_caustic_volumes; ++ci) {
+            // First, as most of what is in view is above any water
+            float vol_depth = caustic_volumes[ci].surface_y - wp.y;
+            [branch] if (vol_depth <= caustic_surface_cutoff) {
+                continue;
+            }
             CausticVolume v = caustic_volumes[ci];
             // A room AABB routinely overshoots into dry neighbours, so prefer matching the
             // fragment's own room. A draw without one asks the mask which room the face looks into.
@@ -721,8 +642,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
                     in_volume = liquid_mask_at(v.mask, wp + mask_dir * (0.5f / v.mask.inv_cell)).x > 0.25f;
                 }
             }
-            bool inside = in_volume && wp.y < v.surface_y - caustic_surface_cutoff;
-            if (inside && mask == 0.0f) { mask = 1.0f; depth = v.surface_y - wp.y; tint = v.color; }
+            if (in_volume && mask == 0.0f) { mask = 1.0f; depth = vol_depth; tint = v.color; }
         }
         float  slice = frac(caustic_time * caustic_speed) * 16.0f;
         float  s0 = floor(slice), s1 = fmod(s0 + 1.0f, 16.0f), sf = slice - s0;
@@ -747,10 +667,17 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
         float2 dxy_x = float2(dwp_x.x, dwp_x.y * caustic_wall_stretch);
         float2 dxy_y = float2(dwp_y.x, dwp_y.y * caustic_wall_stretch);
         [branch] if (mask > 0.0f) {
-            float  c_xz = caustic_sample_plane(p_xz, drift, s0, s1, sf, dxz_x, dxz_y);
-            float  c_zy = caustic_sample_plane(p_zy, drift, s0, s1, sf, dzy_x, dzy_y);
-            float  c_xy = caustic_sample_plane(p_xy, drift, s0, s1, sf, dxy_x, dxy_y);
-            float  c_mix = c_xz * tw.y + c_zy * tw.x + c_xy * tw.z;
+            // Most faces have a plane to themselves
+            float c_mix = 0.0f;
+            [branch] if (tw.y > 0.005f) {
+                c_mix += tw.y * caustic_sample_plane(p_xz, drift, s0, s1, sf, dxz_x, dxz_y);
+            }
+            [branch] if (tw.x > 0.005f) {
+                c_mix += tw.x * caustic_sample_plane(p_zy, drift, s0, s1, sf, dzy_x, dzy_y);
+            }
+            [branch] if (tw.z > 0.005f) {
+                c_mix += tw.z * caustic_sample_plane(p_xy, drift, s0, s1, sf, dxy_x, dxy_y);
+            }
             float  c = saturate((c_mix - caustic_floor) / max(1.0f - caustic_floor, 0.001f));
             c = pow(c, caustic_exponent);
             float atten  = saturate(1.0f - depth / max(caustic_depth_fade, 0.01f))
@@ -862,17 +789,24 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
 #ifdef PARTICLE
     // Without any liquid on the way the block below comes to the same as the plain fog after it, and up close there are
     // many layers of particles to pay it for
-    through_liquid = through_liquid && (input.liquid_volumes != 0u || liq_eye_under > 0.5f);
+    through_liquid = through_liquid && (input.liquid_part > 0.0f || liq_eye_under > 0.5f);
 #else
     // The same goes for whatever has no liquid between it and the eye. A pre-transformed vertex has no position to tell
     // by, a liquid surface also needs what is behind it, and a sky fragment without liquid in front only has the fog.
     [branch] if (through_liquid && !is_pretransformed && liquid_surface < 0.5f && liq_eye_under < 0.5f) {
-        float3 seg_min = min(input.world_pos_and_depth.xyz, liq_eye_pos);
-        float3 seg_max = max(input.world_pos_and_depth.xyz, liq_eye_pos);
+        float3 seg_vec = input.world_pos_and_depth.xyz - liq_eye_pos;
+        float3 inv_seg = liquid_inverse_dir(seg_vec);
+        float lowest_y = min(input.world_pos_and_depth.y, liq_eye_pos.y);
         through_liquid = false;
         for (int li = 0; li < min((int)liq_num_volumes, MAX_LIQUID_VOLUMES) && sky_room < 0.5f; ++li) {
-            through_liquid = through_liquid
-                || (all(seg_min <= liq_volumes[li].bbox_max) && all(seg_max >= liq_volumes[li].bbox_min));
+            [branch] if (lowest_y < liq_volumes[li].bbox_max.y) {
+                float3 t0 = (liq_volumes[li].bbox_min - liq_eye_pos) * inv_seg;
+                float3 t1 = (liq_volumes[li].bbox_max - liq_eye_pos) * inv_seg;
+                float3 tmin_v = min(t0, t1);
+                float3 tmax_v = max(t0, t1);
+                through_liquid = through_liquid || max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, 0.0f))
+                    < min(min(tmax_v.x, tmax_v.y), min(tmax_v.z, 1.0f));
+            }
         }
     }
 #endif
@@ -909,6 +843,11 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
             }
             under_len = min(seg_len, max(under_depth, 0.0f));
         }
+#ifdef PARTICLE
+        else {
+            under_len = seg_len * input.liquid_part;
+        }
+#else
         else {
             // Clip the eye->pixel segment against every nearby liquid room of the camera room's
             // type, each capped at its own surface plane and masked to the room itself, and add the
@@ -919,28 +858,11 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
             float3 seg_vec = liq_pixel_pos - liq_eye_pos;
             float geo_len = length(seg_vec);
             float3 seg_dir = seg_vec / max(geo_len, 1e-6f);
-            float3 dir_sign = step(float3(0, 0, 0), seg_dir) * 2.0f - 1.0f;
-            float3 safe_dir = dir_sign * max(abs(seg_dir), float3(1e-8f, 1e-8f, 1e-8f));
-            float3 inv_dir = 1.0f / safe_dir;
+            float3 inv_dir = liquid_inverse_dir(seg_dir);
             float mask_jitter = frac(52.9829189f * frac(dot(input.pos.xy, float2(0.06711056f, 0.00583715f))));
 
-            float under_len_geo = 0.0f;
-            int vol_count = min((int)liq_num_volumes, MAX_LIQUID_VOLUMES);
-            for (int vi = 0; vi < vol_count; ++vi) {
-#ifdef PARTICLE
-                [branch] if (((input.liquid_volumes >> (uint)vi) & 1u) == 0u) {
-                    continue;
-                }
-#endif
-                float3 t0 = (liq_volumes[vi].bbox_min - liq_eye_pos) * inv_dir;
-                float3 t1 = (liq_volumes[vi].bbox_max - liq_eye_pos) * inv_dir;
-                float3 tmin_v = min(t0, t1);
-                float3 tmax_v = max(t0, t1);
-                float t_enter = max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, 0.0f));
-                float t_exit = min(min(tmax_v.x, tmax_v.y), min(tmax_v.z, geo_len));
-                under_len_geo += liquid_mask_length(liq_volumes[vi].mask, liq_eye_pos, seg_dir, inv_dir,
-                                                    t_enter, t_exit, mask_jitter);
-            }
+            float under_end;
+            float under_len_geo = liquid_length(seg_dir, inv_dir, 0.0f, geo_len, mask_jitter, under_end);
             under_len = seg_len * saturate(under_len_geo / max(geo_len, 1e-6f));
 
             // A liquid surface seen from above stands in front of water that nothing else draws:
@@ -958,24 +880,13 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
                 }
                 float view_per_geo = seg_len / max(geo_len, 1e-6f);
                 float geo_end = min(max(liq_far_clip, 1.0f), scene_dist) / max(view_per_geo, 1e-4f);
-                float behind_geo = 0.0f;
-                float end_geo = 0.0f;
-                for (int bi = 0; bi < vol_count; ++bi) {
-                    float3 bt0 = (liq_volumes[bi].bbox_min - liq_eye_pos) * inv_dir;
-                    float3 bt1 = (liq_volumes[bi].bbox_max - liq_eye_pos) * inv_dir;
-                    float3 btmin_v = min(bt0, bt1);
-                    float3 btmax_v = max(bt0, bt1);
-                    float bt_enter = max(max(btmin_v.x, btmin_v.y), max(btmin_v.z, geo_len));
-                    float bt_exit = min(min(btmax_v.x, btmax_v.y), min(btmax_v.z, geo_end));
-                    float bt_len = liquid_mask_length(liq_volumes[bi].mask, liq_eye_pos, seg_dir, inv_dir,
-                                                      bt_enter, bt_exit, mask_jitter);
-                    behind_geo += bt_len;
-                    end_geo = max(end_geo, bt_len > 0.0f ? bt_exit : 0.0f);
-                }
+                float end_geo;
+                float behind_geo = liquid_length(seg_dir, inv_dir, geo_len, geo_end, mask_jitter, end_geo);
                 behind_len = behind_geo * view_per_geo;
                 behind_end = end_geo * view_per_geo;
             }
         }
+#endif
         float over_len = seg_len - under_len;
 
         // Above-surface part: stock linear fog. While submerged the level fog has been replaced

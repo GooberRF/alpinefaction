@@ -463,8 +463,11 @@ namespace gr::d3d11
     {
         ID3D11ShaderResourceView* srv = srv_;
         device_context->PSSetShaderResources(mask_srv_slot, 1, &srv);
+        // For particle_vs.hlsl
+        device_context->VSSetShaderResources(mask_srv_slot, 1, &srv);
         ID3D11SamplerState* sampler = sampler_;
         device_context->PSSetSamplers(mask_sampler_slot, 1, &sampler);
+        device_context->VSSetSamplers(mask_sampler_slot, 1, &sampler);
     }
 
     void LiquidVolumeMask::build()
