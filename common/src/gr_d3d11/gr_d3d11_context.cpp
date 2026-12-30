@@ -34,6 +34,8 @@ namespace gr::d3d11
         constexpr UINT plane_reflection_sampler_slot = 11;
         // light_shadow_sampler in standard_ps.hlsl
         constexpr UINT light_shadow_sampler_slot = 10;
+        // ReflectionProbeBuffer in standard_ps.hlsl
+        constexpr UINT reflection_probe_cbuffer_slot = 13;
 
         // Must stay byte for byte with DirLightsBuffer (b8) in standard_ps.hlsl
         struct DirLightsBufferData
@@ -97,7 +99,8 @@ namespace gr::d3d11
         liquid_volume_mask_{device_},
         caustics_renderer_{device_},
         liquid_fx_renderer_{device_},
-        dir_lights_buffer_{device_}
+        dir_lights_buffer_{device_},
+        reflection_probe_renderer_{device_}
     {
         bind_cbuffers();
 
@@ -146,6 +149,9 @@ namespace gr::d3d11
 
         ID3D11Buffer* view_cbuffer = view_proj_transform_cbuffer_;
         device_context_->PSSetConstantBuffers(view_cbuffer_slot, 1, &view_cbuffer);
+
+        ID3D11Buffer* reflection_probe_cbuffer = reflection_probe_renderer_;
+        device_context_->PSSetConstantBuffers(reflection_probe_cbuffer_slot, 1, &reflection_probe_cbuffer);
     }
 
     void RenderContext::update_detail_texture(int tex_handle, int detail_material)
@@ -238,12 +244,16 @@ namespace gr::d3d11
         current_specular_tex_handle_ = tex_handle;
         const std::optional<engine::SpecularMap> specular_map = engine::specular_map(tex_handle);
         ID3D11ShaderResourceView* srv = nullptr;
-        if (specular_map) {
-            srv = specular_map->bm < 0 ? texture_manager_.get_white_texture()
-                                       : lookup_aligned_map(tex_handle, specular_map->bm);
+        if (specular_map && specular_map->bm >= 0) {
+            srv = lookup_aligned_map(tex_handle, specular_map->bm);
         }
-        current_specular_strength_ = srv ? specular_map->strength : 0.0f;
-        current_specular_gloss_ = srv ? specular_map->gloss : 0.0f;
+        const bool has_highlights = specular_map && (srv || specular_map->bm < 0);
+        if (!srv && tex_handle >= 0) {
+            // Also what a texture without highlights masks its reflection probe with
+            srv = texture_manager_.get_white_texture();
+        }
+        current_specular_strength_ = has_highlights ? specular_map->strength : 0.0f;
+        current_specular_gloss_ = has_highlights ? specular_map->gloss : 0.0f;
         if (current_specular_srv_ != srv) {
             current_specular_srv_ = srv;
             device_context_->PSSetShaderResources(specular_srv_slot, 1, &srv);
@@ -278,12 +288,15 @@ namespace gr::d3d11
     void RenderContext::set_mirror_plane(const rf::Plane* plane)
     {
         mirror_plane_ = plane ? std::optional{*plane} : std::nullopt;
+        current_mode_.reset();
         render_mode_cbuffer_.set_colorblind_allowed(!plane);
     }
 
-    void RenderContext::update_plane_reflection(int plane, int tex_handle)
+    float RenderContext::update_plane_reflection(int plane, int tex_handle)
     {
         float strength = 0.0f;
+        float fade = 0.0f;
+        float ripples = 0.0f;
         ReflectingSurface surface = ReflectingSurface::opaque;
         ID3D11ShaderResourceView* srv = nullptr;
         if (plane >= 0) {
@@ -291,19 +304,42 @@ namespace gr::d3d11
             if (it != plane_reflections_.end()) {
                 strength = it->liquid ? it->fade : engine::reflection_strength(tex_handle) * it->fade;
                 srv = strength > 0.0f ? texture_manager_.lookup_texture(it->bm) : nullptr;
+                fade = srv ? it->fade : 0.0f;
                 if (srv && it->liquid) {
                     surface = ReflectingSurface::liquid;
+                    ripples = it->ripples;
                 }
                 else if (srv && current_mode_ && current_mode_->get_alpha_blend() != rf::gr::ALPHA_BLEND_NONE) {
                     surface = ReflectingSurface::blended;
                 }
             }
         }
-        texture_scale_cbuffer_.update_reflection(srv ? strength : 0.0f, surface, device_context_);
+        texture_scale_cbuffer_.update_reflection(srv ? strength : 0.0f, surface, ripples, device_context_);
         if (current_plane_reflection_srv_ != srv) {
             current_plane_reflection_srv_ = srv;
             device_context_->PSSetShaderResources(plane_reflection_srv_slot, 1, &srv);
         }
+        return fade;
+    }
+
+    // After set_mode, whose blending decides if and how it shows
+    void RenderContext::update_probe_reflection(float amount)
+    {
+        const rf::gr::AlphaBlend blend = current_mode_ ? current_mode_->get_alpha_blend() : rf::gr::ALPHA_BLEND_NONE;
+        const bool blended = blend == rf::gr::ALPHA_BLEND_ALPHA;
+        if (current_probe_material_ && amount > 0.0f && (blended || blend == rf::gr::ALPHA_BLEND_NONE)) {
+            const engine::ProbeMaterial& material = *current_probe_material_;
+            const std::optional<engine::ReflectionProbe> probe =
+                engine::reflection_probe(probe_room_uid_, probe_object_pos_);
+            if (probe && reflection_probe_renderer_.bind(device_context_, *probe)) {
+                texture_scale_cbuffer_.update_probe(material.strength * probe->fade * amount, material.metallic,
+                                                    reflection_probe_renderer_.mip_for_gloss(material.gloss),
+                                                    blended ? ReflectingSurface::blended : ReflectingSurface::opaque,
+                                                    device_context_);
+                return;
+            }
+        }
+        texture_scale_cbuffer_.update_probe(0.0f, 0.0f, 0.0f, ReflectingSurface::opaque, device_context_);
     }
 
     // Follows the texture's own lookup, which locks the bitmap when its GPU texture has to be created
@@ -330,10 +366,12 @@ namespace gr::d3d11
     void RenderContext::update_texture_render_constants()
     {
         const auto scroll_offset = [](float speed) {
-            // A mirrored texture repeats every second tile
+            // A mirrored texture repeats every second tile, and the waves of a liquid's reflection every 32nd
+            // (liquid_wave_scroll_scale in standard_ps.hlsl)
+            constexpr double scroll_wrap = 64.0;
             return speed == 0.0f
                 ? 0.0f
-                : static_cast<float>(std::fmod(rf::frametime_total_milliseconds / 1000.0 * speed, 2.0));
+                : static_cast<float>(std::fmod(rf::frametime_total_milliseconds / 1000.0 * speed, scroll_wrap));
         };
         texture_scale_cbuffer_.update_render(scroll_offset(current_tex_render_.scroll_u),
                                              scroll_offset(current_tex_render_.scroll_v),
@@ -754,10 +792,25 @@ namespace gr::d3d11
         float draw_room_uid;
         float liquid_surface;
         float fog_near;
-        std::array<float, 2> _pad;
+        float shoreline_depth;
+        float shoreline_foam;
+        std::array<float, 3> liquid_waveform_amplitude;
+        float shoreline_reach;
+        std::array<float, 3> liquid_waveform_phase;
+        float shoreline_foam_white;
+        std::array<float, 4> shoreline_other_levels;
+        std::array<float, 2> viewport_size;
+        std::array<float, 2> padding;
+        std::array<float, 3> liquid_waveform_turns;
+        float liquid_swell_height;
+        std::array<float, 3> liquid_swell_phase;
+        float padding2;
     };
-    static_assert(sizeof(RenderModeBufferData) == 96);
+    static_assert(sizeof(RenderModeBufferData) == 192);
     static_assert(offsetof(RenderModeBufferData, fog_near) == 84);
+    static_assert(offsetof(RenderModeBufferData, shoreline_foam) == 92);
+    static_assert(offsetof(RenderModeBufferData, shoreline_other_levels) == 128);
+    static_assert(offsetof(RenderModeBufferData, liquid_waveform_turns) == 160);
     static_assert(sizeof(RenderModeBufferData) % 16 == 0);
 
     RenderModeBuffer::RenderModeBuffer(ID3D11Device* device)
@@ -793,9 +846,13 @@ namespace gr::d3d11
         float specular_strength;
         float specular_gloss;
         float height_scale;
-        float _pad2;
+        float probe_strength;
+        float probe_metallic;
+        float probe_mip;
+        float probe_surface;
+        float reflect_ripples;
     };
-    static_assert(sizeof(TextureScaleBufferData) == 112);
+    static_assert(sizeof(TextureScaleBufferData) == 128);
     static_assert(offsetof(TextureScaleBufferData, ghost_fill_y) == 8);
     static_assert(offsetof(TextureScaleBufferData, ghost_alpha_ratio) == 12);
     static_assert(offsetof(TextureScaleBufferData, detail_texels) == 16);
@@ -815,6 +872,11 @@ namespace gr::d3d11
     static_assert(offsetof(TextureScaleBufferData, specular_strength) == 96);
     static_assert(offsetof(TextureScaleBufferData, specular_gloss) == 100);
     static_assert(offsetof(TextureScaleBufferData, height_scale) == 104);
+    static_assert(offsetof(TextureScaleBufferData, probe_strength) == 108);
+    static_assert(offsetof(TextureScaleBufferData, probe_metallic) == 112);
+    static_assert(offsetof(TextureScaleBufferData, probe_mip) == 116);
+    static_assert(offsetof(TextureScaleBufferData, probe_surface) == 120);
+    static_assert(offsetof(TextureScaleBufferData, reflect_ripples) == 124);
     static_assert(sizeof(TextureScaleBufferData) % 16 == 0);
 
     TextureScaleBuffer::TextureScaleBuffer(ID3D11Device* device)
@@ -857,6 +919,11 @@ namespace gr::d3d11
         data.height_scale = current_height_scale_;
         data.reflect_strength = current_reflect_strength_;
         data.reflect_surface = static_cast<float>(current_reflect_surface_);
+        data.probe_strength = current_probe_strength_;
+        data.probe_metallic = current_probe_metallic_;
+        data.probe_mip = current_probe_mip_;
+        data.probe_surface = static_cast<float>(current_probe_surface_);
+        data.reflect_ripples = current_reflect_ripples_;
 
         D3D11_MAPPED_SUBRESOURCE mapped_subres;
         DF_GR_D3D11_CHECK_HR(
@@ -1073,6 +1140,20 @@ namespace gr::d3d11
         data.sky_room = current_sky_room_ ? 1.0f : 0.0f;
         data.draw_room_uid = static_cast<float>(current_draw_room_uid_);
         data.liquid_surface = current_liquid_surface_ ? 1.0f : 0.0f;
+        data.shoreline_depth = current_shoreline_.depth;
+        data.shoreline_foam = current_shoreline_.foam;
+        data.shoreline_reach = current_shoreline_.reach;
+        data.shoreline_foam_white = current_shoreline_.white;
+        data.shoreline_other_levels = current_shoreline_.other_levels;
+        data.viewport_size = {
+            static_cast<float>(rf::gr::screen.clip_width),
+            static_cast<float>(rf::gr::screen.clip_height),
+        };
+        data.liquid_waveform_amplitude = current_liquid_waveform_.amplitude;
+        data.liquid_waveform_phase = current_liquid_waveform_.phase;
+        data.liquid_waveform_turns = current_liquid_waveform_.turns;
+        data.liquid_swell_height = current_liquid_waveform_.swell_height;
+        data.liquid_swell_phase = current_liquid_waveform_.swell_phase;
 
         D3D11_MAPPED_SUBRESOURCE mapped_subres;
         DF_GR_D3D11_CHECK_HR(

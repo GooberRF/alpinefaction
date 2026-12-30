@@ -535,7 +535,6 @@ void level_mesh_build();
 void vphys_world_ensure_level_mesh();
 void level_mesh_rebuild_pending();
 void level_mesh_poll_remesh();
-bool level_mesh_geomod_settled();
 bool level_mesh_active();
 // Changes whenever a remesh pass rebuilds any of the level mesh.
 uint32_t level_mesh_rebuild_serial();

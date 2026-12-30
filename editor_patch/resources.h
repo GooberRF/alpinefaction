@@ -500,7 +500,7 @@
 #define IDC_ROPE_DECO_EDIT 3377
 
 // "To Brush" in the Select Objects window. Its button IDC lives here because the type filter's own
-// block (3100-3152) is full.
+// block (3100-3153) is full.
 #define IDC_TYPE_FILTER_TO_BRUSH 3378
 
 #define IDD_MESH_TO_BRUSH_OPTIONS 3380
@@ -933,7 +933,7 @@
 #define IDC_TYPE_FILTER_HIDE_ALL   3117
 #define IDC_TYPE_FILTER_TO_MESH    3118
 #define IDC_TYPE_FILTER_SORT_UID   3119
-#define IDC_TYPE_FILTER_CB_BASE    3120  // 3120..3152 for Show In List checkboxes
+#define IDC_TYPE_FILTER_CB_BASE    3120  // 3120..3153 for Show In List checkboxes
 
 #define ID_SELECT_OBJECTS          0x801D
 #define ID_HIDE_OBJECTS            0x8022
@@ -1086,6 +1086,17 @@
 #define IDC_AMBIENCE_DEPTH_SPIN 4417
 #define IDC_AMBIENCE_HEIGHT 4418
 #define IDC_AMBIENCE_HEIGHT_SPIN 4419
+
+// Alpine Reflection Probe Properties dialog
+#define IDD_ALPINE_REFLECTION_PROBE_PROPERTIES 4600
+#define IDC_REFLECTION_PROBE_SCRIPT_NAME 4601
+#define IDC_REFLECTION_PROBE_ALWAYS_SHOW_RANGE 4602
+#define IDC_REFLECTION_PROBE_WIDTH 4603
+#define IDC_REFLECTION_PROBE_WIDTH_SPIN 4604
+#define IDC_REFLECTION_PROBE_HEIGHT 4605
+#define IDC_REFLECTION_PROBE_HEIGHT_SPIN 4606
+#define IDC_REFLECTION_PROBE_DEPTH 4607
+#define IDC_REFLECTION_PROBE_DEPTH_SPIN 4608
 
 // Brush panel settings of Alpine's Shape list entries (brush_primitives.cpp)
 #define IDD_BRUSH_STAIRS 4500

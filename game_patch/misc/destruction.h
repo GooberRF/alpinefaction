@@ -68,3 +68,5 @@ void apply_breakable_materials();
 void g_solid_set_rf2_geo_limit(int limit);
 // World radius of a geomod's crater; nullopt when its shape index has no solid.
 std::optional<float> geomod_crater_radius(const rf::GeomodParams& params);
+// No crater is being carved or waits to be.
+bool geomod_settled();

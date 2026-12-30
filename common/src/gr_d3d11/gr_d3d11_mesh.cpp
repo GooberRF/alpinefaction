@@ -1123,9 +1123,10 @@ namespace gr::d3d11
             // A ghost's glow would ignore its tint
             const bool show_glow = !emissive && !g_ghost_fill.active;
             const bool show_surface = show_glow && gpu_dynamic_lighting;
+            const bool show_shine = show_surface && self_illum < 1.0f;
             render_context_.set_textures(texture, -1, !emissive, detail_material, gpu_dynamic_lighting && !emissive,
-                                         show_glow ? 1.0f : 0.0f, show_surface && self_illum < 1.0f ? 1.0f : 0.0f,
-                                         show_surface);
+                                         show_glow ? 1.0f : 0.0f, show_shine ? 1.0f : 0.0f, show_surface, -1,
+                                         show_shine);
             // Per batch, not per mesh: the rest of the hull draws from the atlas and must not scroll.
             if (uv_scroll.active) {
                 const bool is_tread = engine::vehicle_is_tread_bitmap(texture, uv_scroll.config);

@@ -11,7 +11,7 @@
 //   - Numeric fields clamped to ATX_MIN_FRAME_TIME_MS
 //   - [detail], [normal], [glow], [specular], [height]: an enabled section names a non-.atx texture, which only
 //     [specular] can leave out; numbers are clamped to their limits
-//   - [reflect]: the strength is clamped to its limits
+//   - [reflect]: numbers are clamped to their limits
 //   - [render]: unknown wrap and filter values warn and keep the default; numbers are clamped to their limits
 //   - Colors that aren't RRGGBB warn and keep the default
 //
@@ -243,6 +243,9 @@ inline std::optional<AtxSpec> parse_atx(std::string_view toml_bytes, std::string
         }
         if (auto v = (*ref)[ATX_KEY_REFLECT_STRENGTH].value<double>(); v && std::isfinite(*v)) {
             r.strength = static_cast<float>(std::clamp(*v, 0.0, double{ATX_MAX_REFLECT_STRENGTH}));
+        }
+        if (auto v = (*ref)[ATX_KEY_REFLECT_METALLIC].value<double>(); v && std::isfinite(*v)) {
+            r.metallic = static_cast<float>(std::clamp(*v, 0.0, 1.0));
         }
         spec.reflect = r;
     }

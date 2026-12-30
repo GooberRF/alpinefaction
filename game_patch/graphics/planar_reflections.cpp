@@ -33,6 +33,7 @@
 #include "gr.h"
 #include "material_map_cache.h"
 #include "planar_reflections.h"
+#include "reflection_probes.h"
 #include "scene_capture.h"
 
 // Planes farther than this from the eye don't reflect; from the start of the fade on they reflect ever less
@@ -43,14 +44,17 @@ static constexpr float coplanar_distance = 0.01f;
 static constexpr float coplanar_normal_dot = 0.9999f;
 // An eye closer to the plane than this sees nothing of it
 static constexpr float min_eye_distance = 0.01f;
+// A liquid's reflection fades out as the eye comes down to the surface from this height, as nothing reflects below it
+static constexpr float waterline_fade_height = 0.35f;
 // How much a plane that got a pass last frame is preferred, so two alike don't take turns
 static constexpr float kept_plane_preference = 1.25f;
+// Older levels can't say what reflects
 static constexpr int first_reflecting_level_version = 307;
 // Passes for liquids in a frame, on top of those for faces
 static constexpr std::size_t max_liquid_passes = 2;
 // The mirror image goes on this far below a liquid's surface, for waves at its edges to reach into.
 // liquid_reflect_max_shift in standard_ps.hlsl
-static constexpr float liquid_clip_depth = 0.15f;
+static constexpr float liquid_clip_depth = 0.3f;
 // A liquid shares the pass of another surface in its plane if the pass shows its room through at least this much of
 // what the view does
 static constexpr float shared_pass_coverage = 0.9f;
@@ -127,7 +131,7 @@ static std::optional<float> resolve_strength(int bm, bool& cacheable)
     if (!atx) {
         return ATX_DEFAULT_REFLECT_STRENGTH;
     }
-    return atx->enabled ? atx->strength : 0.0f;
+    return atx->enabled ? atx->strength.value_or(ATX_DEFAULT_REFLECT_STRENGTH) : 0.0f;
 }
 
 float planar_reflections_strength(int bm_handle)
@@ -195,6 +199,10 @@ static void extend_surface(PlaneSurface& surface, const rf::GFace& face)
 
 static bool liquid_reflects(const rf::GRoom& room)
 {
+    if (!g_alpine_game_config.liquid_reflections_legacy
+        && !level_rfl_version_at_least(first_reflecting_level_version)) {
+        return false;
+    }
     using Mode = alpine_liquid_reflection::Mode;
     const auto it = g_liquid_modes.find(room.uid);
     const Mode mode = it != g_liquid_modes.end() ? it->second : Mode::by_type;
@@ -319,6 +327,12 @@ static float distance_fade(float distance)
     return std::min((reflection_reach - distance) / (reflection_reach - reflection_fade_start), 1.0f);
 }
 
+static float waterline_fade(float eye_height)
+{
+    const float t = std::clamp(eye_height / waterline_fade_height, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 // Lists the rooms the current view shows, once. The main view searches again.
 static void search_rooms(rf::GSolid* solid, rf::GRoom* eye_room, bool& searched)
 {
@@ -383,7 +397,12 @@ static std::vector<LiquidCandidate> select_liquids(rf::GSolid* solid, rf::GRoom*
             continue;
         }
         const std::optional<PlaneSurface> surface = liquid_surface_now(liquid);
-        if (!surface || eye_pos.y - surface->bbox_max.y < min_eye_distance) {
+        if (!surface) {
+            continue;
+        }
+        // The lower of the eye and the point that tells if the view is in the liquid
+        const float eye_height = std::min(eye_pos.y, rf::gameplay_view_pos.y) - surface->bbox_max.y;
+        if (eye_height < min_eye_distance) {
             continue;
         }
         const float distance = distance_to_box(eye_pos, surface->bbox_min, surface->bbox_max);
@@ -393,8 +412,10 @@ static std::vector<LiquidCandidate> select_liquids(rf::GSolid* solid, rf::GRoom*
         search_rooms(solid, eye_room, rooms_searched);
         const float coverage = surface_coverage(*surface);
         if (coverage > 0.0f) {
+            const float waterline = waterline_fade(eye_height);
             candidates.push_back({static_cast<int>(i), *surface, coverage,
-                                  surface_score(distance, coverage, liquid.drawn), distance_fade(distance)});
+                                  surface_score(distance, coverage, liquid.drawn) * waterline,
+                                  distance_fade(distance) * waterline});
         }
     }
     std::ranges::stable_sort(candidates, std::ranges::greater{}, &LiquidCandidate::score);
@@ -507,11 +528,9 @@ static void render_reflections()
         return;
     }
 
-    int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
-    rf::gr::get_clip(&clip_x, &clip_y, &clip_w, &clip_h);
-    const float far_clip = rf::gr_far_clip_dist;
-    const int w = std::max((clip_w + 1) / 2, 1);
-    const int h = std::max((clip_h + 1) / 2, 1);
+    const SceneView main_view = scene_capture_save_view();
+    const int w = std::max((main_view.clip_w + 1) / 2, 1);
+    const int h = std::max((main_view.clip_h + 1) / 2, 1);
     if (!provide_targets(chosen.size() + std::min(liquids.size(), max_liquid_passes), w, h)) {
         return;
     }
@@ -521,7 +540,8 @@ static void render_reflections()
     std::size_t targets_used = 0;
     const auto show_in_liquid = [&](const LiquidCandidate& candidate, int bm) {
         g_liquids[candidate.liquid].drawn = true;
-        reflections.push_back({first_liquid_plane + candidate.liquid, bm, candidate.fade, true});
+        reflections.push_back({first_liquid_plane + candidate.liquid, bm, candidate.fade, true,
+                               g_alpine_game_config.liquid_ripples});
     };
     // Draws the scene mirrored in the plane, rooms from `room` on, and gives it to the liquids in the plane that it
     // serves as well. Returns the render target, -1 for none. The pass can add to g_planes, so its plane is a copy.
@@ -544,7 +564,8 @@ static void render_reflections()
         };
         rf::Plane clip_plane = plane;
         if (for_liquid || std::ranges::any_of(liquids, in_plane)) {
-            clip_plane.offset += liquid_clip_depth;
+            // The limits of liquid_wave_shift
+            clip_plane.offset += std::min(liquid_clip_depth, 0.5f * plane.distance_to_point(eye_pos));
         }
         gr::d3d11::begin_mirror_pass(clip_plane, eye_pos);
         scene_capture_draw_world(mirrored_pos, mirrored_orient, rf::gr::gameplay_fov, w, h, room, background);
@@ -566,7 +587,7 @@ static void render_reflections()
     for (const ReflectionCandidate& candidate : chosen) {
         if (const int bm = draw_pass(g_planes[candidate.plane].plane, candidate.room, false); bm >= 0) {
             g_planes[candidate.plane].drawn = true;
-            reflections.push_back({candidate.plane, bm, candidate.fade, false});
+            reflections.push_back({candidate.plane, bm, candidate.fade, false, 0.0f});
         }
     }
     for (std::size_t pass = 0; pass < max_liquid_passes && !liquids.empty(); ++pass) {
@@ -578,10 +599,7 @@ static void render_reflections()
         }
     }
 
-    gr_set_render_target(-1);
-    rf::gr::set_clip(clip_x, clip_y, clip_w, clip_h);
-    rf::gr_set_far_clip(far_clip);
-    rf::gr::setup_3d(&eye_orient, &eye_pos, rf::gr::gameplay_fov, 1, 1);
+    scene_capture_restore_view(main_view);
     gr::d3d11::set_plane_reflections(reflections);
 }
 
@@ -590,6 +608,7 @@ static CallHook<void()> gameplay_render_frame_light_frame_begin_hook{
     0x00431FA1,
     [] {
         gameplay_render_frame_light_frame_begin_hook.call_target();
+        reflection_probes_do_frame();
         render_reflections();
     },
 };
@@ -616,6 +635,31 @@ static ConsoleCommand2 liquid_reflections_cmd{
     },
     "Toggles reflections on liquid surfaces (Direct3D 11 renderer only)",
     "r_liquidreflections [0|1]",
+};
+
+static ConsoleCommand2 liquid_reflections_legacy_cmd{
+    "r_liquidreflectionslegacy",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("liquid_reflections_legacy", enabled);
+        rf::console::print("Liquid reflections in levels older than RFL v307 are {} (Direct3D 11 renderer only)",
+                           g_alpine_game_config.liquid_reflections_legacy ? "enabled" : "disabled");
+    },
+    "Toggles reflections on liquid surfaces in levels older than RFL v307 (Direct3D 11 renderer only)",
+    "r_liquidreflectionslegacy [0|1]",
+};
+
+static ConsoleCommand2 liquid_ripples_cmd{
+    "r_liquidripples",
+    [](std::optional<float> scale) {
+        if (scale) {
+            setting_console_set("liquid_ripples", std::to_string(scale.value()));
+        }
+        rf::console::print("Liquid reflection ripples: {:.2f} (Direct3D 11 renderer only)",
+                           g_alpine_game_config.liquid_ripples);
+    },
+    "Sets how strongly waves ripple the reflections on liquid surfaces, 0 = not at all, 1 = normal "
+    "(Direct3D 11 renderer only)",
+    "r_liquidripples [0-2]",
 };
 
 int planar_reflections_liquid_plane(const rf::GRoom* room)
@@ -662,4 +706,6 @@ void planar_reflections_apply_patch()
     }
     reflections_cmd.register_cmd();
     liquid_reflections_cmd.register_cmd();
+    liquid_reflections_legacy_cmd.register_cmd();
+    liquid_ripples_cmd.register_cmd();
 }

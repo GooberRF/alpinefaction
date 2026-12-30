@@ -654,6 +654,17 @@ namespace gr::d3d11::engine
         return -1;
     }
 
+    inline std::optional<ProbeMaterial> probe_material([[maybe_unused]] int bm_handle)
+    {
+        return std::nullopt;
+    }
+
+    inline std::optional<ReflectionProbe> reflection_probe(
+        [[maybe_unused]] int room_uid, [[maybe_unused]] const std::optional<rf::Vector3>& object_pos)
+    {
+        return std::nullopt;
+    }
+
     inline bool read_file(const char* filename, std::vector<std::byte>& out)
     {
         // RED's File::open only looks a file up; open_mode opens the stream

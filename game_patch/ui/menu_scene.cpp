@@ -377,7 +377,7 @@ bool draw_game_beneath()
         // as it is drawn.
         std::optional<FrametimeGuard> frozen;
         if (!rf::is_multi || demo_playback_sim_frozen()) {
-            frozen.emplace();
+            frozen.emplace(true);
         }
         render_world(view.pos, view.orient, view.fov, eye_room);
     }

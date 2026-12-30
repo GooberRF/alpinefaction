@@ -5,6 +5,7 @@
 #include "../../graphics/height_map.h"
 #include "../../graphics/normal_map.h"
 #include "../../graphics/planar_reflections.h"
+#include "../../graphics/reflection_probes.h"
 #include "../../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../../object/object.h"
 #include "../../os/os.h"
@@ -125,6 +126,7 @@ const char* const labels_underwater_fx[] = {"Off", "Caustics", "Caustics + fog",
 const char* const labels_detail_textures[] = {"Off", "ATX only", "ATX and automatic"};
 const char* const labels_light_shadows[] = {"Off", "Lights only", "Lights and effects", "All"};
 const char* const labels_normal_maps[] = {"Off", "ATX only", "ATX and automatic"};
+const char* const labels_reflection_probes[] = {"Off", "Placed only", "Placed and automatic"};
 
 bool sample_count_offered(const int value)
 {
@@ -490,6 +492,22 @@ const SettingRow rows[] = {
         .console_cmd = "r_reflections",
     },
     {
+        .id = "reflection_probes",
+        .key = "ReflectionProbes",
+        .label = "Reflection probes",
+        .tooltip = "Probes shiny materials reflect their surroundings from: only those placed in the level, or also "
+                   "automatic ones for rooms without one.",
+        .category = Cat::Graphics,
+        .subcategory = "Quality",
+        .widget = Wid::Enum,
+        .access = AccInt{&AGS::reflection_probes, &AGS::set_reflection_probes, AGS::reflection_probes_off,
+                         AGS::reflection_probes_rooms},
+        .flags = SF_D3D11_ONLY,
+        .apply = reflection_probes_reset,
+        ENUM_LABELS(labels_reflection_probes),
+        .console_cmd = "r_reflectionprobes",
+    },
+    {
         .id = "precache_rooms",
         .key = "PrecacheRooms",
         .label = "Precache rooms",
@@ -620,6 +638,58 @@ const SettingRow rows[] = {
         .flags = SF_D3D11_ONLY,
         .apply = planar_reflections_release_targets,
         .console_cmd = "r_liquidreflections",
+    },
+    {
+        .id = "liquid_reflections_legacy",
+        .key = "LiquidReflectionsLegacy",
+        .label = "Liquid reflections in older levels",
+        .tooltip = "Liquid surfaces also reflect in levels made before Alpine Faction 1.6.",
+        .category = Cat::Graphics,
+        .subcategory = "Effects",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::liquid_reflections_legacy},
+        .flags = SF_D3D11_ONLY,
+        .console_cmd = "r_liquidreflectionslegacy",
+    },
+    {
+        .id = "liquid_ripples",
+        .key = "LiquidRipples",
+        .label = "Liquid reflection ripples",
+        .tooltip = "How strongly waves ripple the reflections on liquid surfaces; 0 is a still mirror, 1 is normal.",
+        .category = Cat::Graphics,
+        .subcategory = "Effects",
+        .widget = Wid::Slider,
+        .access = AccFloat{&AGS::liquid_ripples, &AGS::set_liquid_ripples, 0.0f, AGS::max_liquid_ripples},
+        .flags = SF_D3D11_ONLY,
+        .console_cmd = "r_liquidripples",
+        .ui_min = 0.0f,
+        .ui_max = 2.0f,
+        .ui_step = 0.1f,
+        .ui_decimals = 2,
+    },
+    {
+        .id = "liquid_shoreline",
+        .key = "LiquidShoreline",
+        .label = "Liquid shorelines",
+        .tooltip = "Liquid surfaces fade out where they meet the level, with foam around the edge.",
+        .category = Cat::Graphics,
+        .subcategory = "Effects",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::liquid_shoreline},
+        .flags = SF_D3D11_ONLY,
+        .console_cmd = "r_liquidshoreline",
+    },
+    {
+        .id = "liquid_choppy_legacy",
+        .key = "LiquidChoppyLegacy",
+        .label = "Choppy liquids in older levels",
+        .tooltip = "Liquids set to Choppy also get rougher waves in levels made before Alpine Faction 1.6.",
+        .category = Cat::Graphics,
+        .subcategory = "Effects",
+        .widget = Wid::Toggle,
+        .access = AccBool{&AGS::liquid_choppy_legacy},
+        .flags = SF_D3D11_ONLY,
+        .console_cmd = "r_liquidchoppylegacy",
     },
     {
         .id = "particle_sim_cull",

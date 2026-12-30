@@ -355,7 +355,7 @@ namespace gr::d3d11
             render_context.set_textures(b.textures[0], lightmap_bm, b.detail, detail_material, solid_surface,
                                         b.detail ? 1.0f : 0.0f, solid_surface ? 1.0f : 0.0f, solid_surface,
                                         what == FaceRenderType::liquid ? render_context.liquid_reflection_plane()
-                                                                       : b.reflection_plane);
+                                                                       : b.reflection_plane, solid_surface);
             render_context.draw_indexed(b.num_indices, b.start_index, b.base_vertex);
         }
         render_context.set_suppress_texture_uv_scale(false);
@@ -1664,7 +1664,10 @@ namespace gr::d3d11
 
     void SolidRenderer::render_room_faces(rf::GSolid* solid, rf::GRoom* room, FaceRenderType render_type)
     {
-        render_context_.set_draw_room_uid(room->is_detail ? -1 : room->uid);
+        const int room_uid = room->is_detail ? -1 : room->uid;
+        render_context_.set_draw_room_uid(room_uid);
+        // Also for the detail rooms render_solid draws after it
+        render_context_.set_probe_room(room_uid);
         auto cache = get_or_create_normal_room_cache(solid, room);
         cache->render(render_type, device_, render_context_);
     }

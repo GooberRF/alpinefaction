@@ -64,7 +64,11 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `r_gamma` | `[value]` | Sets gamma (0.7-2.2, the stock slider range). Default: 1.0. |
 | `r_lightmaps` | | Toggles rendering only lightmaps (no textures) on level geometry. In multiplayer, only applies if the server allows it. Default: off. |
 | `r_lightshadows` | `[0\|1\|2\|3]` | Sets which dynamic lights cast shadows: `0` none, `1` the headlamp, vehicle headlights and level lights with `Runtime Shadows`, `2` also gunfire, explosions and fires, `3` also glows of powerup holders, flag carriers, objectives and ropes. D3D11 only. Default: 2. |
+| `r_liquidchoppylegacy` | `[0\|1]` | Toggles the rougher waves of liquids whose waveform is `Choppy` in levels older than RFL v307, where it otherwise looks like `Calm`. D3D11 only. Default: off. |
 | `r_liquidreflections` | `[0\|1]` | Toggles reflections on liquid surfaces. Costs up to two more views of the scene. D3D11 only. Default: on. |
+| `r_liquidreflectionslegacy` | `[0\|1]` | Toggles reflections on liquid surfaces in levels older than RFL v307. Has no effect while `r_liquidreflections` is off. D3D11 only. Default: on. |
+| `r_liquidripples` | `[0.0-2.0]` | Sets how strongly waves ripple the reflections on liquid surfaces: 0 = a still mirror, 1 = normal, 2 = roughest. Doesn't change the surface itself. D3D11 only. Default: 1.0. |
+| `r_liquidshoreline` | `[0\|1]` | Toggles soft edges of liquid surfaces and the foam around them. D3D11 only. Default: on. |
 | `r_lodscale` | `[scale]` | Sets the LOD distance scale (0.1-1000). Default: 10. |
 | `r_meshlighting` | `[0-2]` | Mesh lighting: `0` ambient only, `1` vertex (legacy), `2` pixel (D3D11). A level's `_info.tbl` can force vertex lighting. Default: 2. |
 | `r_monitorscale` | `[scale]` | Sets the resolution scale of security monitors and mirrors (1-8). Reload the level to apply. Default: 2. |
@@ -84,6 +88,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `r_picmip` | `[divisor]` | Sets the global texture resolution divisor (1-256, 1 = full resolution). D3D11 only. Default: 1. |
 | `r_pixellightoverbright` | `[0.0-3.0]` | Sets the overbright range for pixel lighting. A level's `_info.tbl` can override it. D3D11 only. Default: 0.5. |
 | `r_precache_rooms` | | Toggles room precaching (longer level loads, fewer hitches during play). D3D11 only. Default: on. |
+| `r_reflectionprobes` | `[0-2]` | Sets which reflection probes textures with a `[specular]` or `[reflect]` section reflect the room around them from: `0` none, `1` only the `Reflection Probe` objects placed in the level, `2` also an automatic one for each room without one. D3D11 only. Default: 2. |
 | `r_reflections` | `[0-16]` | Sets how many planes of faces with the `Mirrored` flag reflect at once, `0` = none. Liquids have `r_liquidreflections`. Each plane costs up to another view of the scene. D3D11 only. Default: 4. |
 | `r_scopeglass` | `[0-2]` | Scope lens distortion, chromatic aberration and vignetting: `0` off, `1` light, `2` heavy. D3D11 only. Default: 0. |
 | `r_shadowcorpses` | | Toggles corpse shadows. Default: on. |

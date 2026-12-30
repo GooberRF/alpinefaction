@@ -100,10 +100,29 @@ void gr_flush_frame_buffers();
 struct FrametimeGuard
 {
     const float saved = rf::frametime;
-    FrametimeGuard() { rf::frametime = 0.0f; }
-    ~FrametimeGuard() { rf::frametime = saved; }
+    const float saved_withheld = withheld;
+    // `paused`: the world stands still, so there is no time to withhold
+    explicit FrametimeGuard(bool paused = false)
+    {
+        withheld = paused ? 0.0f : frame_time();
+        rf::frametime = 0.0f;
+    }
+    ~FrametimeGuard()
+    {
+        rf::frametime = saved;
+        withheld = saved_withheld;
+    }
     FrametimeGuard(const FrametimeGuard&) = delete;
     FrametimeGuard& operator=(const FrametimeGuard&) = delete;
+
+    // rf::frametime as it is without a guard, for what advances in the first world render of a frame, extra or not
+    static float frame_time()
+    {
+        return rf::frametime + withheld;
+    }
+
+private:
+    static inline float withheld = 0.0f;
 };
 
 inline constexpr rf::gr::Mode overdraw_colorized_3d_bitmap{

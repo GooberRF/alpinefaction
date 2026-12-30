@@ -46,6 +46,7 @@
 #include "height_map.h"
 #include "normal_map.h"
 #include "planar_reflections.h"
+#include "reflection_probes.h"
 #include "../misc/alpine_options.h"
 #include "../hud/multi_spectate.h"
 #include "../multi/demo/demo.h"
@@ -826,6 +827,28 @@ ConsoleCommand2 underwater_fx_cmd{
     "r_underwater <0-3>",
 };
 
+static ConsoleCommand2 liquid_shoreline_cmd{
+    "r_liquidshoreline",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("liquid_shoreline", enabled);
+        rf::console::print("Soft liquid edges and foam are {} (Direct3D 11 renderer only)",
+                           g_alpine_game_config.liquid_shoreline ? "enabled" : "disabled");
+    },
+    "Toggles soft edges of liquid surfaces and the foam around them (Direct3D 11 renderer only)",
+    "r_liquidshoreline [0|1]",
+};
+
+static ConsoleCommand2 liquid_choppy_legacy_cmd{
+    "r_liquidchoppylegacy",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("liquid_choppy_legacy", enabled);
+        rf::console::print("Choppy liquids in levels older than RFL v307 are {} (Direct3D 11 renderer only)",
+                           g_alpine_game_config.liquid_choppy_legacy ? "enabled" : "disabled");
+    },
+    "Toggles rougher waves on liquids set to Choppy in levels older than RFL v307 (Direct3D 11 renderer only)",
+    "r_liquidchoppylegacy [0|1]",
+};
+
 ConsoleCommand2 ignore_tbl_caustics_cmd{
     "cl_ignore_tbl_caustics",
     []() {
@@ -1154,12 +1177,15 @@ void gr_apply_patch()
     detail_texture_register_commands();
     normal_map_register_commands();
     height_map_register_commands();
+    reflection_probes_register_commands();
     colorblind_cmd.register_cmd();
     precache_rooms_cmd.register_cmd();
     light_shadows_cmd.register_cmd();
     disable_rendering_cmd.register_cmd();
     pow2_tex_cmd.register_cmd();
     underwater_fx_cmd.register_cmd();
+    liquid_shoreline_cmd.register_cmd();
+    liquid_choppy_legacy_cmd.register_cmd();
     ignore_tbl_caustics_cmd.register_cmd();
     ignore_tbl_underwater_fog_cmd.register_cmd();
     scope_glass_cmd.register_cmd();

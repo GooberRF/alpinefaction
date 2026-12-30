@@ -182,6 +182,31 @@ namespace gr::d3d11::engine
     // The plane the room's liquid surface mirrors the scene in, -1 for none
     int liquid_reflection_plane(const rf::GRoom* room);
 
+    // How a texture shows a reflection probe
+    struct ProbeMaterial
+    {
+        float strength; // 0..1, seen straight on
+        float metallic; // 0..1, how much the texture's color tints it
+        float gloss;    // Blinn-Phong exponent, the lower the more blurred
+    };
+    std::optional<ProbeMaterial> probe_material(int bm_handle);
+
+    // A cube map of the scene around pos, shown as if it all were on the box. Both are given along the box's axes.
+    struct ReflectionProbe
+    {
+        int cube; // of ReflectionProbeRenderer
+        rf::Matrix3 axes;
+        rf::Vector3 pos;
+        rf::Vector3 box_min;
+        rf::Vector3 box_max;
+        float fade; // 0..1
+
+        bool operator==(const ReflectionProbe&) const = default;
+    };
+    // What the level itself shows in a room, or with object_pos an object that is there. nullopt for nothing. Asking is
+    // what gets a probe captured, so only draws that show it may.
+    std::optional<ReflectionProbe> reflection_probe(int room_uid, const std::optional<rf::Vector3>& object_pos);
+
     // Reads a whole packfile or loose file; false when it cannot be opened
     bool read_file(const char* filename, std::vector<std::byte>& out);
     [[noreturn]] void fatal_error(const std::string& text, const std::source_location& loc);

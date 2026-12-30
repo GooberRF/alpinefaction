@@ -47,6 +47,7 @@ namespace gr::d3d11
         gamma,
         scenefx,
         depth_resolve,
+        depth_resolve_farthest,
         terrain,
         terrain_no_gas,
         terrain_mirror,
@@ -144,6 +145,8 @@ namespace gr::d3d11
                 return "scenefx_ps.bin";
             case PixelShaderId::depth_resolve:
                 return "depth_resolve_ps.bin";
+            case PixelShaderId::depth_resolve_farthest:
+                return "depth_resolve_farthest_ps.bin";
             case PixelShaderId::terrain:
                 return "terrain_ps.bin";
             case PixelShaderId::terrain_no_gas:

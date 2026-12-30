@@ -12,6 +12,7 @@
 #include "../vehicle_physics.h"
 #include "../vehicle.h"
 #include "../../../misc/alpine_terrain.h"
+#include "../../../misc/destruction.h"
 #include "../../../os/os.h"
 #include "../../../rf/clutter.h"
 #include "../../../rf/entity.h"
@@ -1175,13 +1176,6 @@ void level_mesh_rebuild_pending()
     }
 }
 
-// Both halves: the busy flag (0x006371EC) spans the carve, the pending list the frame before it.
-bool level_mesh_geomod_settled()
-{
-    const rf::GeomodEvent& queue = rf::g_geomod_pending_list;
-    return !rf::g_geomod_processing && queue.next == &queue;
-}
-
 // Runs strictly BEFORE the engine's geomod_per_frame (0x004b2da9), so frame-N craters are pending.
 void level_mesh_poll_remesh()
 {
@@ -1193,7 +1187,7 @@ void level_mesh_poll_remesh()
     if (g_remesh_pending_since_ms == 0) {
         g_remesh_pending_since_ms = now_ms;
     }
-    if (!level_mesh_geomod_settled()) {
+    if (!geomod_settled()) {
         // Never force while processing == 1 - that is the boolean mid-mutation; queued marks are lost.
         if (rf::g_geomod_processing || now_ms - g_remesh_pending_since_ms < vphys_remesh_max_ms) {
             return;

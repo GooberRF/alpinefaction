@@ -292,6 +292,7 @@ add_packfile(alpinefaction.vpp
     images/Icon_AFCorona.tga
     images/Icon_AFBag.tga
     images/Icon_AFWeather.tga
+    images/Icon_AFProbe.tga
     images/Icon_AFProjection.tga
     images/Icon_AFRope.tga
     images/Icon_AFTerrain.tga
@@ -491,6 +492,7 @@ add_packfile(alpinefaction.vpp
     gamma_ps:${CMAKE_BINARY_DIR}/shaders/gamma_ps.bin
     scenefx_ps:${CMAKE_BINARY_DIR}/shaders/scenefx_ps.bin
     depth_resolve_ps:${CMAKE_BINARY_DIR}/shaders/depth_resolve_ps.bin
+    depth_resolve_farthest_ps:${CMAKE_BINARY_DIR}/shaders/depth_resolve_farthest_ps.bin
 )
 
 # Copy licensing-info.txt

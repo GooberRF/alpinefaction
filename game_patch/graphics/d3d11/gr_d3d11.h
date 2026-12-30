@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 #include <d3d11.h>
 #include <common/ComPtr.h>
@@ -123,6 +124,20 @@ namespace gr::d3d11
             return mirror_pass_main_eye_.has_value();
         }
 
+        // Everything drawn from here to end_probe_capture is a view a reflection probe is to hold
+        void begin_probe_capture();
+        void end_probe_capture();
+        // Makes a finished render target a face of a cube map. False if there can't be one.
+        bool store_probe_face(int cube, int face, int bm_handle);
+        // Call once all faces are stored
+        void finish_probe_cube(int cube);
+        void release_probe_cubes();
+
+        bool in_probe_capture() const
+        {
+            return in_probe_capture_;
+        }
+
         void render_sky_room(rf::GRoom *room, rf::Vector3& out_sky_transform_pos, rf::Matrix3& out_sky_transform_orient);
         void render_room_liquid_surface(rf::GSolid* solid, rf::GRoom* room);
         void render_room_decoration_edges(rf::GSolid* solid, rf::GRoom* room);
@@ -183,6 +198,12 @@ namespace gr::d3d11
             object_room_uid_ = room_uid;
         }
 
+        // Where the object whose draw is running is, null outside of one. Returns the one before.
+        const rf::Vector3* set_object_pos(const rf::Vector3* pos)
+        {
+            return std::exchange(object_pos_, pos);
+        }
+
         // The tint hook at 0x004328FD runs after the post pass in the same frame
         bool liquid_tint_drawn_this_frame() const
         {
@@ -206,6 +227,7 @@ namespace gr::d3d11
         void flush_outlines_before_2d();
         bool ensure_postfx_source();
         void copy_scene_to_postfx_source();
+        void set_mesh_probe_room(const rf::MeshRenderParams& params, const rf::Vector3& mesh_pos);
 
         HWND hwnd_;
         DynamicLinkLibrary d3d11_lib_;
@@ -245,13 +267,16 @@ namespace gr::d3d11
         int liquid_tint_drawn_frame_ = -1;
         int damage_vignette_decay_frame_ = -1;
         int object_room_uid_ = -1;
+        const rf::Vector3* object_pos_ = nullptr;
         int liquid_update_frame_ = -1;
         int scene_depth_frame_ = -1;
+        unsigned scene_depth_draws_ = 0;
         bool scene_depth_wanted_ = false;
         rf::Player* deferred_reticle_player_ = nullptr;
         int render_target_bm_handle_ = -1;
         std::optional<rf::Vector3> mirror_pass_main_eye_;
-        bool gas_regions_mirrored_ = false;
+        bool in_probe_capture_ = false;
+        bool gas_regions_of_other_eye_ = false;
         bool skip_gamma_pass_ = false;
         bool low_frame_latency_ = false;
         bool allow_tearing_ = false;

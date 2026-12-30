@@ -88,8 +88,9 @@ namespace gr::d3d11
         void reset(ID3D11Device* device, ID3D11DeviceContext* device_context, ID3D11Texture2D* depth_texture);
         // Allocates the full-size copy on first use; levels without liquid never pay for it
         bool ensure(ID3D11Device* device, ID3D11DeviceContext* device_context, ShaderManager& shader_manager);
+        // Copies the farthest sample of a multisampled depth buffer, or sample 0.
         // True when the multisampled resolve pass ran and left its own state on the pipeline
-        bool capture(ID3D11DeviceContext* device_context);
+        bool capture(ID3D11DeviceContext* device_context, bool farthest);
 
         // 0 none, 1 Texture2D, matching LiquidBufferData::depth_mode
         float mode() const
@@ -112,6 +113,7 @@ namespace gr::d3d11
         ComPtr<ID3D11ShaderResourceView> depth_srv_;
         ComPtr<ID3D11VertexShader> resolve_vs_;
         ComPtr<ID3D11PixelShader> resolve_ps_;
+        ComPtr<ID3D11PixelShader> resolve_farthest_ps_;
         ComPtr<ID3D11DepthStencilState> resolve_depth_state_;
         ComPtr<ID3D11RasterizerState> resolve_rasterizer_state_;
         D3D11_TEXTURE2D_DESC depth_desc_{};

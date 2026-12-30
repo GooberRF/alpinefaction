@@ -56,6 +56,7 @@ This file is intended to help Codex, Claude, and other assistants (and other aut
 - For any changes players, server hosts, or level designers will notice, add an entry to
   `docs/CHANGELOG.md` under the unreleased version (see `CONTRIBUTING.md`).
 - When adding, removing, or changing console commands, command line switches, or dedicated server config options, update the matching file in `docs/reference/`.
+- When changing the level editor, the level format, or material/ATX features, update the matching file in `docs/reference/editing/`.
 - Do not prepare large or cross-cutting PRs unless the user confirms the change was discussed
   with the maintainers first (see `CONTRIBUTING.md`).
 - PR descriptions: a few sentences on what changed, why, and how it was tested. No

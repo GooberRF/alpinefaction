@@ -11,6 +11,7 @@
 #include <common/alpine_ambience_region.h>
 #include <common/alpine_dir_light.h>
 #include <common/alpine_liquid_reflection.h>
+#include <common/alpine_reflection_probe.h>
 #include <common/alpine_waypoint_helper.h>
 #include <common/alpine_camera_far_clip.h>
 #include <common/mover_path.h>
@@ -39,6 +40,7 @@ constexpr int alpine_waypoint_helper_chunk_id = static_cast<int>(alpine_waypoint
 constexpr int alpine_mover_path_chunk_id = static_cast<int>(mover_path::chunk_id); // 0x0AFBAE0E
 constexpr int alpine_ambience_region_chunk_id = static_cast<int>(alpine_ambience_region::chunk_id); // 0x0AFBAE10
 constexpr int alpine_liquid_reflection_chunk_id = static_cast<int>(alpine_liquid_reflection::chunk_id); // 0x0AFBAE11
+constexpr int alpine_reflection_probe_chunk_id = static_cast<int>(alpine_reflection_probe::chunk_id); // 0x0AFBAE12
 constexpr int stock_lightmaps_chunk_id = 0x1200;
 
 // Length limit (with the terminator) for bitmap names read from untrusted alpine level chunks.

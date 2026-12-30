@@ -812,6 +812,39 @@ namespace gr::d3d11
         }
     }
 
+    void begin_probe_capture()
+    {
+        if (renderer) {
+            renderer->begin_probe_capture();
+        }
+    }
+
+    void end_probe_capture()
+    {
+        if (renderer) {
+            renderer->end_probe_capture();
+        }
+    }
+
+    bool store_probe_face(int cube, int face, int bm_handle)
+    {
+        return renderer && renderer->store_probe_face(cube, face, bm_handle);
+    }
+
+    void finish_probe_cube(int cube)
+    {
+        if (renderer) {
+            renderer->finish_probe_cube(cube);
+        }
+    }
+
+    void release_probe_cubes()
+    {
+        if (renderer) {
+            renderer->release_probe_cubes();
+        }
+    }
+
     void clear_mesh_lights()
     {
         if (renderer) {
@@ -1123,12 +1156,25 @@ namespace gr::d3d11
             || render_fn == render_mover_brush_alpha;
     }
 
+    // Reflection probes hold what belongs to the level itself: movers, clutter and see-through faces
+    static bool shown_in_probes(rf::GRoomRenderItemFn render_fn, void* user)
+    {
+        if (render_fn == rf::obj_render_item) {
+            const rf::Object* const obj = rf::obj_from_handle(static_cast<int>(reinterpret_cast<intptr_t>(user)));
+            return obj && (obj->type == rf::OT_CLUTTER || obj->type == rf::OT_MOVER_BRUSH);
+        }
+        return render_fn == rf::room_render_alpha_detail || render_fn == render_mover_brush_alpha;
+    }
+
     // Draws one item of the room's render list. Particles no emitter owns stay batched from one item to
     // the next (batched_particle), so any other item has to find them in the framebuffer first.
     static FunHook<void __fastcall(rf::GRoomRenderItem*, int, void*, rf::GSolid*)> g_room_render_item_render_hook{
         0x004D3460,
         [](rf::GRoomRenderItem* item, int edx, void* user, rf::GSolid* solid) FASTCALL_LAMBDA {
             if (renderer && renderer->in_mirror_pass() && !shown_in_mirrors(item->render_fn)) {
+                return;
+            }
+            if (renderer && renderer->in_probe_capture() && !shown_in_probes(item->render_fn, user)) {
                 return;
             }
             if (renderer && item->render_fn != reinterpret_cast<rf::GRoomRenderItemFn>(&rf::particle_render_item)) {
@@ -1262,6 +1308,25 @@ namespace gr::d3d11
         },
     };
 
+    // Geomod rocks and glass shards are temporary, and aren't among the room's render items.
+    static FunHook<void(rf::GRoom*)> geomod_debris_render_room_hook{
+        0x0048FE00,
+        [](rf::GRoom* const room) {
+            if (!renderer || !renderer->in_probe_capture()) {
+                geomod_debris_render_room_hook.call_target(room);
+            }
+        },
+    };
+
+    static FunHook<void(rf::GRoom*)> glass_shard_render_room_hook{
+        0x00491E80,
+        [](rf::GRoom* const room) {
+            if (!renderer || !renderer->in_probe_capture()) {
+                glass_shard_render_room_hook.call_target(room);
+            }
+        },
+    };
+
     void set_pow2_tex_active(bool active)
     {
         if (renderer) {
@@ -1310,7 +1375,11 @@ namespace gr::d3d11
         0x00488B20,
         [](rf::Object* const obj) {
             ScopedMeshObjectMaterial material{obj->material};
+            const rf::Vector3* const outer_pos = renderer ? renderer->set_object_pos(&obj->pos) : nullptr;
             obj_render_hook.call_target(obj);
+            if (renderer) {
+                renderer->set_object_pos(outer_pos);
+            }
         },
     };
 
@@ -1468,6 +1537,8 @@ void gr_d3d11_apply_patch()
     g_render_room_objects_hook.install();
     g_room_render_item_render_hook.install();
     obj_render_all_hook.install();
+    geomod_debris_render_room_hook.install();
+    glass_shard_render_room_hook.install();
     g_render_room_objects_render_liquid_injection.install();
     g_render_room_objects_decoration_edges_injection.install();
     gr_d3d_setup_3d_injection.install();

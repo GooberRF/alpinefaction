@@ -45,6 +45,7 @@
 #include "alpine_terrain_decorations.h"
 #include "../sound/sound_foley.h"
 #include "../graphics/af_lightmap.h"
+#include "../graphics/reflection_probes.h"
 #include "../hud/minimap.h"
 
 // Set by geomod_init hook; checked by boolean engine injections.
@@ -1629,10 +1630,13 @@ static void invalidate_parent_room_caches(const rf::GRoom* detail_room)
         return;
     }
     for (auto& r : solid->all_rooms) {
-        if (!r || r->is_detail || !r->geo_cache) continue;
+        if (!r || r->is_detail) continue;
         for (auto* dr : r->detail_rooms) {
             if (dr == detail_room) {
-                r->geo_cache->state = 2; // mark dirty — rebuilt on next render
+                if (r->geo_cache) {
+                    r->geo_cache->state = 2; // mark dirty — rebuilt on next render
+                }
+                reflection_probes_room_changed(r);
                 break;
             }
         }
@@ -3653,6 +3657,13 @@ std::optional<float> geomod_crater_radius(const rf::GeomodParams& params)
     return params.scale * shape->bounding_sphere_radius;
 }
 
+// Both halves: the busy flag (0x006371EC) spans the carve, the pending list the frame before it.
+bool geomod_settled()
+{
+    const rf::GeomodEvent& queue = rf::g_geomod_pending_list;
+    return !rf::g_geomod_processing && queue.next == &queue;
+}
+
 // Hook geomod_init (FUN_00466b00) to activate RF2-style boolean targeting.
 // By this point, geomod_create_hook has already verified geoable rooms exist,
 // so overlapping should always be non-empty when RF2-style is active.
@@ -3678,6 +3689,7 @@ FunHook<void(rf::GeomodParams*)> geomod_init_hook{
         if (const auto radius = geomod_crater_radius(*params)) {
             weather_notify_geomod(params->pos, *radius);
             minimap_notify_geomod(params->pos, *radius);
+            reflection_probes_notify_geomod(params->pos, *radius);
         }
 
         // Clear the modification flag at the start of each geomod.
@@ -4236,14 +4248,16 @@ static void invalidate_detail_room_render_cache_d3d11(rf::GSolid* solid, rf::GRo
     // boolean never marks them because their own faces weren't modified.
     for (int i = 0; i < solid->all_rooms.size(); i++) {
         rf::GRoom* room = solid->all_rooms[i];
-        if (!room || room->is_detail || !room->geo_cache)
+        if (!room || room->is_detail)
             continue;
         for (rf::GRoom* detail_room : room->detail_rooms) {
             if (detail_room == target) {
                 // A separate terrain chunk is not part of its parent's cache.
-                if (!alpine_terrain_is_separate_chunk(room, target)) {
+                if (room->geo_cache && !alpine_terrain_is_separate_chunk(room, target)) {
                     room->geo_cache->state = 2;
                 }
+                // The target can lie outside the crater
+                reflection_probes_room_changed(room);
                 break;
             }
         }

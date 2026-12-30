@@ -15,6 +15,7 @@
 #include "../rf/gr/gr.h"
 #include "../rf/math/matrix.h"
 #include "../rf/math/vector.h"
+#include "../rf/misc.h"
 #include "../rf/multi.h"
 #include "../rf/object.h"
 #include "../rf/particle_emitter.h"
@@ -155,6 +156,21 @@ FunHook<void(rf::Player*)> monitor_render_all_hook{
         }
     },
 };
+}
+
+SceneView scene_capture_save_view()
+{
+    SceneView view{rf::gr::eye_pos, rf::gr::eye_matrix, rf::gr_far_clip_dist};
+    rf::gr::get_clip(&view.clip_x, &view.clip_y, &view.clip_w, &view.clip_h);
+    return view;
+}
+
+void scene_capture_restore_view(const SceneView& view)
+{
+    gr_set_render_target(-1);
+    rf::gr::set_clip(view.clip_x, view.clip_y, view.clip_w, view.clip_h);
+    rf::gr_set_far_clip(view.far_clip);
+    rf::gr::setup_3d(&view.eye_orient, &view.eye_pos, rf::gr::gameplay_fov, 1, 1);
 }
 
 void scene_capture_draw_world(const rf::Vector3& pos, const rf::Matrix3& orient, float fov, int w, int h,

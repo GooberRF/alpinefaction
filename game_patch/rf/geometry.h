@@ -131,6 +131,14 @@ namespace rf
         LIQUID_ACID = 3,
     };
 
+    // GRoom::liquid_waveform. RED writes -2 for its Undefined, which the game treats like none.
+    enum LiquidWaveform
+    {
+        LIQUID_WAVEFORM_NONE = -1,
+        LIQUID_WAVEFORM_CALM = 0,
+        LIQUID_WAVEFORM_CHOPPY = 1,
+    };
+
     enum class GBooleanOperation
     {
         BOP_ALL = 0x0,
@@ -376,6 +384,7 @@ namespace rf
     static_assert(sizeof(GRoom) == 0x1CC);
     static_assert(offsetof(GRoom, clip_wnd) == 0x16C);
     static_assert(offsetof(GRoom, contains_liquid) == 0x184);
+    static_assert(offsetof(GRoom, liquid_waveform) == 0x1B0);
 
     struct GFaceAttributes
     {
@@ -684,6 +693,9 @@ namespace rf
         float slide_pos_yt;
     };
     static_assert(sizeof(GProceduralTexture) == 0x38);
+
+    // GRoom::liquid_surface_proctex_id is an index into it
+    static auto& g_procedural_textures = addr_as_ref<GProceduralTexture[16]>(0x01371290);
 
     struct GPortalObject
     {

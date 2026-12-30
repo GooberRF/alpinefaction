@@ -43,9 +43,17 @@ Version 1.6.0 (TBD): Not yet released
 - Add `[specular]` section to ATX textures to make them shiny (Direct3D 11 renderer only)
 - Add `[height]` section to ATX textures to give them depth, with a `Parallax` option and `r_parallax` console command to turn it off (Direct3D 11 renderer only)
 - Make level faces with the `Mirrored` option in level editor `Face Properties` reflect their surroundings, with a `Reflections` option and `r_reflections` console command to set how many surfaces do at once (RFL v307+, Direct3D 11 renderer only)
-- Add `[reflect]` section to ATX textures to set how strongly mirrored faces with that texture reflect (Direct3D 11 renderer only)
+- Add `[reflect]` section to ATX textures to set how strongly they reflect (Direct3D 11 renderer only)
+- Make textures with a `[specular]` or `[reflect]` section reflect the room around them, with a `Reflection probes` option and `r_reflectionprobes` console command to limit it to placed probes or turn it off (Direct3D 11 renderer only)
+- Add `Reflection Probe` object that sets the point and box a room's reflections are made from (Direct3D 11 renderer only)
 - Make water and acid surfaces reflect their surroundings, with a `Liquid reflections` option and `r_liquidreflections` console command to turn it off (Direct3D 11 renderer only)
 - Add `Reflection` setting to `Liquid Room` room effects in level editor to set whether the liquid's surface reflects (Direct3D 11 renderer only)
+- Fade liquid surfaces out where they meet the level or objects and add foam around them, with a `Liquid shorelines` option and `r_liquidshoreline` console command to turn it off (Direct3D 11 renderer only)
+- Make the waveform motion of liquid surfaces smooth (Direct3D 11 renderer only)
+- Make the `Choppy` waveform of `Liquid Room` room effects look rougher than `Calm` (RFL v307+, Direct3D 11 renderer only)
+- Add `Choppy liquids in older levels` option and `r_liquidchoppylegacy` console command to also use the rougher `Choppy` waveform in levels older than RFL v307 (Direct3D 11 renderer only)
+- Add `Liquid reflections in older levels` option and `r_liquidreflectionslegacy` console command to turn liquid reflections off in levels older than RFL v307 (Direct3D 11 renderer only)
+- Add `Liquid reflection ripples` option and `r_liquidripples` console command to set how strongly waves ripple liquid reflections (Direct3D 11 renderer only)
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -73,6 +81,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `Reload Textures` in the level editor not showing a different first frame set in an ATX texture
 - Fix a level editor crash or freeze when a `tga` texture is resized or deleted while it is loaded
 - Fix `Reload Textures` in the level editor never picking up an added texture after an earlier reload without it
+- Fix liquid surfaces standing still while a security monitor or `Projection Camera` shows them
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

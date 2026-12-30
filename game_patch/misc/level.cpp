@@ -35,6 +35,7 @@
 #include "../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../graphics/weather.h"
 #include "../graphics/planar_reflections.h"
+#include "../graphics/reflection_probes.h"
 #include "../graphics/scene_capture.h"
 #include "../multi/multi.h"
 #include "../ui/menu_scene.h"
@@ -304,6 +305,12 @@ CodeInjection level_load_chunk_patch{
         if (chunk_id == alpine_liquid_reflection_chunk_id) {
             xlog::debug("[Level] Loading alpine liquid reflection chunk: len={}", chunk_len);
             planar_reflections_load_liquid_chunk(file, chunk_len);
+            regs.eip = 0x004608EF;
+        }
+
+        if (chunk_id == alpine_reflection_probe_chunk_id) {
+            xlog::debug("[Level] Loading alpine reflection probe chunk: len={}", chunk_len);
+            reflection_probes_load_chunk(file, chunk_len);
             regs.eip = 0x004608EF;
         }
 

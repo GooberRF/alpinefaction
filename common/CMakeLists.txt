@@ -12,6 +12,7 @@ set(SRCS
     include/common/alpine_gas_region.h
     include/common/alpine_liquid_reflection.h
     include/common/alpine_powerup_items.h
+    include/common/alpine_reflection_probe.h
     include/common/alpine_waypoint_helper.h
     include/common/ComPtr.h
     include/common/afd_format.h
@@ -120,6 +121,7 @@ set(GR_D3D11_CORE_SRCS
     include/common/gr_d3d11/gr_d3d11_liquid_mask.h
     include/common/gr_d3d11/gr_d3d11_mesh.h
     include/common/gr_d3d11/gr_d3d11_particle.h
+    include/common/gr_d3d11/gr_d3d11_reflection_probe.h
     include/common/gr_d3d11/gr_d3d11_shader.h
     include/common/gr_d3d11/gr_d3d11_shadow_caster.h
     include/common/gr_d3d11/gr_d3d11_solid.h
@@ -144,6 +146,7 @@ set(GR_D3D11_CORE_SRCS
     src/gr_d3d11/gr_d3d11_liquid_mask.cpp
     src/gr_d3d11/gr_d3d11_mesh.cpp
     src/gr_d3d11/gr_d3d11_particle.cpp
+    src/gr_d3d11/gr_d3d11_reflection_probe.cpp
     src/gr_d3d11/gr_d3d11_shader.cpp
     src/gr_d3d11/gr_d3d11_shadow_caster.cpp
     src/gr_d3d11/gr_d3d11_solid.cpp

@@ -142,8 +142,8 @@ Direct3D 11 renderer only. Makes the surface shiny: lights leave highlights on i
 | --- | --- | --- |
 | `texture` | file name | The specular map, a grayscale image: white parts shine fully and black parts not at all. Only its red channel is used. Not another ATX. Leave the key out to make the whole texture shine evenly. An empty name turns the section off. |
 | `strength` | `0` to `8` | How bright the highlights are. Default: 1. |
-| `gloss` | `1` to `128` | How small and sharp the highlights are. Low values suit dull surfaces, high values polished ones. Default: 20. |
-| `enabled` | `true`, `false` | `false` turns the highlights off. Default: `true`. |
+| `gloss` | `1` to `128` | How small and sharp the highlights are, and how sharp the [reflection of the room](#reflect) is. Low values suit dull surfaces, high values polished ones. Default: 20. |
+| `enabled` | `true`, `false` | `false` turns the highlights off, and the reflection of the room too unless there is a `[reflect]` section. Default: `true`. |
 
 Notes:
 
@@ -156,6 +156,7 @@ Notes:
 - It works on level geometry, movers, meshes, terrain craters and terrain decorations, but not on terrain layers, terrain overlays, see-through detail brushes, liquids or decals. Mesh parts drawn at full brightness don't shine.
 - Meshes in levels that use vertex lighting don't show highlights.
 - Players can't turn it off.
+- A shiny texture also reflects the room around it, faintly. The [`[reflect]` section](#reflect) makes that stronger or turns it off.
 
 ## `[height]`
 
@@ -181,20 +182,26 @@ Notes:
 
 ## `[reflect]`
 
-Direct3D 11 renderer only. Sets how strongly level faces with this texture reflect. Only faces with `Mirrored` ticked in the level editor's `Face Properties` reflect at all; see [Reflections](LIGHTING.md#reflections).
+Direct3D 11 renderer only. Sets how strongly surfaces with this texture reflect. There are two kinds of reflection, and this section applies to both:
+
+- A mirror image, on level faces with `Mirrored` ticked in the level editor's `Face Properties`. See [Reflections](LIGHTING.md#reflections).
+- The room around it, on every other surface. See [Rooms in shiny surfaces](LIGHTING.md#rooms-in-shiny-surfaces).
 
 | Key | Values | Description |
 | --- | --- | --- |
-| `strength` | `0` to `1` | How much of the reflection covers the texture when seen straight on. `1` is a perfect mirror. Default: 0.35. |
-| `enabled` | `true`, `false` | `false` keeps faces with this texture from reflecting. Default: `true`. |
+| `strength` | `0` to `1` | How much of the reflection covers the texture when seen straight on. `1` makes a mirror image a perfect mirror. Default: 0.35. For the room around a texture with a `[specular]` section, the default is 0.2 times the `strength` in there, but at most 0.2. |
+| `metallic` | `0` to `1` | How much the texture's color tints the reflection of the room. `0` suits glass, plastic and polished stone, `1` bare metal such as gold or copper. No effect on mirror images. Default: 0. |
+| `enabled` | `true`, `false` | `false` keeps surfaces with this texture from reflecting. Default: `true`. |
 
 Notes:
 
-- Without this section, mirrored faces with the texture reflect at the default strength.
+- Without this section, mirrored faces with the texture reflect at the default strength. The room only reflects in textures with this section or a `[specular]` section.
+- The `gloss` in `[specular]` sets how sharp the reflection of the room is, and its `texture` where it shows. It is always somewhat blurred, and without `[specular]` as sharp as with `gloss = 20`. Mirror images are always sharp and cover the whole face.
 - Reflections get up to twice as strong at flat angles.
-- With a normal map, its bumps distort the reflection slightly.
+- With a normal map, its bumps distort the reflection.
 - See-through parts of a blended texture reflect too, so glass can.
-- It has no effect on meshes, movers, terrain, liquids or decals.
+- Meshes in levels that use vertex lighting don't reflect.
+- It has no effect on terrain, terrain decorations, liquids or decals.
 
 ## Map sizes
 

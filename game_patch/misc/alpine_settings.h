@@ -888,6 +888,24 @@ struct AlpineGameSettings
         reflections = std::clamp(value, min_reflections, max_reflections);
     }
     bool liquid_reflections = true; // d3d11 only
+    bool liquid_reflections_legacy = true; // d3d11 only
+    static constexpr float max_liquid_ripples = 2.0f;
+    float liquid_ripples = 1.0f; // in liquid reflections (d3d11 only)
+    void set_liquid_ripples(float value)
+    {
+        liquid_ripples = std::clamp(value, 0.0f, max_liquid_ripples);
+    }
+    bool liquid_shoreline = true;   // d3d11 only
+    bool liquid_choppy_legacy = false; // d3d11 only
+
+    static constexpr int reflection_probes_off = 0;
+    static constexpr int reflection_probes_placed = 1; // the level's own
+    static constexpr int reflection_probes_rooms = 2;  // also one for each room without
+    int reflection_probes = reflection_probes_rooms;   // d3d11 only
+    void set_reflection_probes(int value)
+    {
+        reflection_probes = std::clamp(value, reflection_probes_off, reflection_probes_rooms);
+    }
 
     // outline rendering (d3d11 multiplayer)
     bool try_outlines = false;

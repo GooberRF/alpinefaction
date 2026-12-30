@@ -7,13 +7,17 @@
 #include "../../rf/gr/gr.h"
 #include "../../rf/v3d.h"
 #include "../../rf/gameseq.h"
+#include "../../rf/geometry.h"
 #include "../../rf/level.h"
 #include "../../rf/particle_emitter.h"
 #include "../../rf/os/frametime.h"
 #include "../../rf/os/os.h"
+#include "../../rf/os/timer.h"
 #include "../../bmpman/bmpman.h"
 #include "../../main/main.h"
+#include "../../misc/misc.h"
 #include "../../misc/alpine_settings.h"
+#include "../../object/object.h"
 #include "../../os/os.h"
 #include "../gr.h"
 #include "gr_d3d11.h"
@@ -1070,8 +1074,9 @@ namespace gr::d3d11
         }
         render_context_->update_view_proj_transform(proj);
         // Gas is described once per frame from the main eye
-        if (in_mirror_pass() || gas_regions_mirrored_) {
-            gas_regions_mirrored_ = in_mirror_pass();
+        const bool other_eye = in_mirror_pass() || in_probe_capture();
+        if (other_eye || gas_regions_of_other_eye_) {
+            gas_regions_of_other_eye_ = other_eye;
             if (render_context_->has_gas_regions()) {
                 render_context_->update_gas_regions();
             }
@@ -1097,8 +1102,10 @@ namespace gr::d3d11
         dyn_geo_renderer_->flush();
 
         // Generate entity shadow map before rendering the scene
-        entity_shadow_renderer_->generate_shadow_map(context_, *render_context_,
-                                                     mirror_pass_main_eye_.value_or(rf::gr::eye_pos));
+        if (!in_probe_capture()) {
+            entity_shadow_renderer_->generate_shadow_map(context_, *render_context_,
+                                                         mirror_pass_main_eye_.value_or(rf::gr::eye_pos));
+        }
 
         // Other views use the light shadows of the last main one
         if (render_target_bm_handle_ == -1 && solid == rf::level.geometry) {
@@ -1117,7 +1124,12 @@ namespace gr::d3d11
         render_context_->set_cull_mode(D3D11_CULL_BACK);
 
         // Bind shadow resources for the scene pixel shader
-        entity_shadow_renderer_->bind_shadow_resources(context_);
+        if (in_probe_capture()) {
+            entity_shadow_renderer_->disable_shadow_rendering(context_);
+        }
+        else {
+            entity_shadow_renderer_->bind_shadow_resources(context_);
+        }
 
         solid_renderer_->render_solid(solid, rooms, num_rooms);
         // With the opaque world, before objects and alpha detail draw over it
@@ -1146,6 +1158,7 @@ namespace gr::d3d11
     {
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
+        render_context_->set_probe_room(object_room_uid_);
         solid_renderer_->render_movable_solid(solid, pos, orient, include_alpha);
     }
 
@@ -1163,6 +1176,7 @@ namespace gr::d3d11
         outline_renderer_->flush(*mesh_renderer_);
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
+        render_context_->set_probe_room(object_room_uid_);
         solid_renderer_->render_movable_solid_alpha(solid, pos, orient);
     }
 
@@ -1171,6 +1185,7 @@ namespace gr::d3d11
         outline_renderer_->flush(*mesh_renderer_);
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
+        render_context_->set_probe_room(object_room_uid_);
         solid_renderer_->render_alpha_detail(room, solid);
     }
 
@@ -1248,6 +1263,36 @@ namespace gr::d3d11
         render_context_->set_plane_reflections(reflections);
     }
 
+    void Renderer::begin_probe_capture()
+    {
+        in_probe_capture_ = true;
+        render_context_->set_probe_capture(true);
+    }
+
+    void Renderer::end_probe_capture()
+    {
+        particle_renderer_->flush_batch();
+        dyn_geo_renderer_->flush();
+        in_probe_capture_ = false;
+        render_context_->set_probe_capture(false);
+    }
+
+    bool Renderer::store_probe_face(int cube, int face, int bm_handle)
+    {
+        ID3D11ShaderResourceView* const image = texture_manager_->lookup_texture(bm_handle);
+        return image && render_context_->reflection_probes().store_face(context_, cube, face, image);
+    }
+
+    void Renderer::finish_probe_cube(int cube)
+    {
+        render_context_->reflection_probes().finish_cube(context_, cube);
+    }
+
+    void Renderer::release_probe_cubes()
+    {
+        render_context_->reflection_probes().release_cubes(context_);
+    }
+
     void Renderer::render_sky_room(rf::GRoom *room, rf::Vector3& out_sky_transform_pos, rf::Matrix3& out_sky_transform_orient)
     {
         particle_renderer_->flush_batch();
@@ -1258,6 +1303,110 @@ namespace gr::d3d11
             set_far_clip(false);
         }
         solid_renderer_->render_sky_room(room, out_sky_transform_pos, out_sky_transform_orient);
+    }
+
+    // What the surface looks like there is up to the shoreline_ constants in standard_ps.hlsl
+    static Shoreline liquid_shoreline(const rf::GRoom* room)
+    {
+        // In meters. A small part of the liquid's own depth where that is less, so that a thin sheet still shows.
+        constexpr float max_fade_depth = 0.25f;
+        constexpr float max_lava_fade_depth = 0.05f;
+        constexpr float max_fade_share = 0.2f;
+        // A room that starts to flood isn't covered in foam
+        constexpr float no_foam_depth = 0.05f;
+        constexpr float full_foam_depth = 0.3f;
+        constexpr float foam_reach = 0.45f;
+        constexpr float water_foam_white = 1.0f;
+        constexpr float thick_foam_white = 0.5f; // on lava and acid
+        constexpr float level_with = 0.001f;
+
+        const float surface_y = liquid_depth_update_surface_y(room);
+        const float liquid_depth = surface_y - room->bbox_min.y;
+        if (!g_alpine_game_config.liquid_shoreline || rf::gr::eye_pos.y <= surface_y || liquid_depth <= 0.0f) {
+            return {};
+        }
+        Shoreline shoreline{
+            .depth = std::min(room->liquid_type == rf::LIQUID_LAVA ? max_lava_fade_depth : max_fade_depth,
+                              max_fade_share * liquid_depth),
+            .reach = foam_reach,
+            .foam = std::clamp((liquid_depth - no_foam_depth) / (full_foam_depth - no_foam_depth), 0.0f, 1.0f),
+            .white = room->liquid_type == rf::LIQUID_WATER ? water_foam_white : thick_foam_white,
+        };
+        std::size_t num_levels = 0;
+        for (const rf::GPortal* portal : room->portals) {
+            const rf::GRoom* other = portal->room1 == room ? portal->room2 : portal->room1;
+            if (!other || !other->contains_liquid) {
+                continue;
+            }
+            const float other_y = liquid_depth_update_surface_y(other);
+            const float level = other_y - surface_y;
+            if (other_y <= other->bbox_min.y || std::abs(level) <= level_with
+                || portal->bbox_max.y <= std::min(surface_y, other_y)) {
+                continue;
+            }
+            shoreline.has_other_level = true;
+            // Otherwise what holds the higher one back is a shore of this one
+            if (portal->bbox_min.y < surface_y && num_levels < shoreline.other_levels.size()
+                && std::ranges::find(shoreline.other_levels, level) == shoreline.other_levels.end()) {
+                shoreline.other_levels[num_levels++] = level;
+            }
+        }
+        return shoreline;
+    }
+
+    // The engine moves every waveform alike. Older levels were made with that.
+    static bool has_choppy_look(const rf::GRoom* room)
+    {
+        constexpr int first_choppy_level_version = 307;
+        return room->liquid_waveform == rf::LIQUID_WAVEFORM_CHOPPY
+            && (g_alpine_game_config.liquid_choppy_legacy || level_rfl_version_at_least(first_choppy_level_version));
+    }
+
+    static LiquidWaveform liquid_waveform(const rf::GRoom* room)
+    {
+        constexpr float steps_per_turn = 256.0f;
+        // Larger and faster than the engine's. Whole multiples of its speeds, as the slide positions wrap. In texels.
+        // What shapes the swell is up to the liquid_swell_ constants in standard_ps.hlsl.
+        constexpr std::array<float, 3> choppy_amplitude{6.0f, 8.0f, 3.0f};
+        constexpr std::array<float, 3> choppy_turns{2.0f, 6.0f, 6.0f};
+        constexpr std::array<float, 3> choppy_speed{1.0f, 2.0f, 2.0f};
+        constexpr float choppy_swell_height = 0.04f;
+        // How long each wave takes to pass. Must divide the time at which the game clock wraps.
+        constexpr std::array<int, 3> choppy_swell_ms{2400, 1875, 1440};
+        static_assert(rf::timer::game_time_wrap_ms % choppy_swell_ms[0] == 0
+            && rf::timer::game_time_wrap_ms % choppy_swell_ms[1] == 0
+            && rf::timer::game_time_wrap_ms % choppy_swell_ms[2] == 0);
+
+        const int id = room->liquid_surface_proctex_id;
+        if (id < 0 || id >= static_cast<int>(std::size(rf::g_procedural_textures))) {
+            return {};
+        }
+        const rf::GProceduralTexture& tex = rf::g_procedural_textures[id];
+        if (tex.width <= 0 || tex.height <= 0) {
+            return {};
+        }
+        // The numbers are the engine's, see 0x004E6780
+        LiquidWaveform waveform{
+            .animated_bm = tex.user_bm_handle,
+            .still_bm = tex.base_bm_handle,
+            .amplitude = {2.0f / tex.width, 5.0f / tex.height, 1.3f / tex.height},
+            .turns = {6.0f, 10.0f, 10.0f},
+            .phase = {tex.slide_pos_xt / steps_per_turn, tex.slide_pos_yc / steps_per_turn,
+                      tex.slide_pos_yt / steps_per_turn},
+        };
+        if (has_choppy_look(room)) {
+            waveform.amplitude = {choppy_amplitude[0] / tex.width, choppy_amplitude[1] / tex.height,
+                                  choppy_amplitude[2] / tex.height};
+            waveform.turns = choppy_turns;
+            waveform.swell_height = choppy_swell_height;
+            for (int i = 0; i < 3; ++i) {
+                waveform.phase[i] *= choppy_speed[i];
+                // The same everywhere, so that the swell goes on from room to room
+                waveform.swell_phase[i] = static_cast<float>(rf::timer::game_time_ms % choppy_swell_ms[i])
+                    / static_cast<float>(choppy_swell_ms[i]);
+            }
+        }
+        return waveform;
     }
 
     void Renderer::render_room_liquid_surface(rf::GSolid* solid, rf::GRoom* room)
@@ -1274,13 +1423,23 @@ namespace gr::d3d11
         // contaminating outline colors.
         outline_renderer_->flush(*mesh_renderer_);
         dyn_geo_renderer_->flush();
-        // Snapshot the depth buffer once, before the first surface of the frame reads it: the
-        // world, its objects and the outlines are all in by now, and taking it here keeps a
-        // surface from bounding its own column on a surface drawn earlier this frame.
-        if (scene_depth_wanted_ && render_target_bm_handle_ == -1
-            && scene_depth_frame_ != rf::frame_count) {
+        // Snapshot the depth buffer before the first surface of the frame reads it: the world and
+        // the outlines are all in by now, and taking it once keeps a surface from bounding its own
+        // column on a surface drawn earlier this frame. A shoreline is also around what stands in
+        // the liquid, and a room's objects are drawn just ahead of the room's own surface, after
+        // those of the rooms behind. So it takes a new one where anything but surfaces was drawn
+        // since the last. Where liquids of different heights meet it always does: whether the other
+        // one's surface is in it mustn't depend on what else is in view.
+        const Shoreline shoreline = render_target_bm_handle_ == -1 ? liquid_shoreline(room) : Shoreline{};
+        const bool has_shoreline = shoreline.depth > 0.0f && scene_depth_.ensure(device_, context_, *shader_manager_);
+        const bool first_of_frame = scene_depth_frame_ != rf::frame_count;
+        const unsigned num_draws = render_context_->num_depth_draws();
+        if (has_shoreline ? first_of_frame || shoreline.has_other_level || scene_depth_draws_ != num_draws
+                          : scene_depth_wanted_ && render_target_bm_handle_ == -1 && first_of_frame) {
             scene_depth_frame_ = rf::frame_count;
-            if (scene_depth_.capture(context_)) {
+            scene_depth_draws_ = num_draws;
+            // The farthest sample: at the edges of the surfaces already drawn it is still what is below them
+            if (scene_depth_.capture(context_, g_alpine_game_config.liquid_shoreline)) {
                 // The multisampled resolve drew with its own pipeline state. Only reachable with
                 // the back buffer as the target, so the default view is the one to come back to.
                 render_context_->invalidate_cached_state();
@@ -1292,8 +1451,17 @@ namespace gr::d3d11
         // Disable shadows for liquid surfaces — shadows pass through water/lava
         // and land on the solid geometry below
         entity_shadow_renderer_->disable_shadow_rendering(context_);
+        if (has_shoreline) {
+            render_context_->set_shoreline(shoreline);
+        }
+        render_context_->set_liquid_waveform(liquid_waveform(room));
         solid_renderer_->render_room_liquid_surface(solid, room);
-        entity_shadow_renderer_->bind_shadow_resources(context_);
+        render_context_->set_liquid_waveform({});
+        render_context_->set_shoreline({});
+        scene_depth_draws_ += render_context_->num_depth_draws() - num_draws;
+        if (!in_probe_capture()) {
+            entity_shadow_renderer_->bind_shadow_resources(context_);
+        }
     }
 
     void Renderer::trigger_damage_vignette(unsigned dir_mask)
@@ -1556,11 +1724,23 @@ namespace gr::d3d11
         return af_lightmap_renderer_->live();
     }
 
+    void Renderer::set_mesh_probe_room(const rf::MeshRenderParams& params, const rf::Vector3& mesh_pos)
+    {
+        // First person meshes are not drawn as part of a room
+        if (params.flags & rf::MRF_FIRST_PERSON) {
+            const rf::GRoom* const room = engine::camera_room();
+            render_context_->set_probe_room(room ? room->uid : -1, rf::gr::eye_pos);
+            return;
+        }
+        render_context_->set_probe_room(object_room_uid_, object_pos_ ? *object_pos_ : mesh_pos);
+    }
+
     void Renderer::render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache)
     {
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
         render_context_->set_draw_room_uid(object_room_uid_);
+        set_mesh_probe_room(params, pos);
         mesh_renderer_->render_v3d_vif(lod_mesh, lod_index, pos, orient, params, point_lights, skip_ambient_cache);
 
         // Skip outline queuing when rendering to a texture (e.g. rail gun scanner).
@@ -1607,6 +1787,7 @@ namespace gr::d3d11
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
         render_context_->set_draw_room_uid(object_room_uid_);
+        set_mesh_probe_room(params, pos);
         mesh_renderer_->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params, point_lights, skip_ambient_cache);
 
         // Skip outline queuing when rendering to a texture (e.g. rail gun scanner).

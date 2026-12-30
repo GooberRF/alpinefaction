@@ -132,7 +132,7 @@ namespace gr::d3d11
         return sampler_state;
     }
 
-    ComPtr<ID3D11BlendState> StateManager::create_blend_state(const rf::gr::AlphaBlend ab) {
+    ComPtr<ID3D11BlendState> StateManager::create_blend_state(const rf::gr::AlphaBlend ab, const bool zero_alpha) {
         CD3D11_BLEND_DESC desc{D3D11_DEFAULT};
 
         // Do not write alpha.
@@ -146,6 +146,11 @@ namespace gr::d3d11
         switch (ab) {
             case rf::gr::ALPHA_BLEND_NONE: {
                 desc.RenderTarget[0].BlendEnable = FALSE;
+                if (zero_alpha) {
+                    desc.RenderTarget[0].BlendEnable = TRUE;
+                    desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+                    desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+                }
                 break;
             }
             case rf::gr::ALPHA_BLEND_ADDITIVE: {

@@ -55,15 +55,16 @@ namespace gr::d3d11
             return p.first->second;
         }
 
-        ID3D11BlendState* lookup_blend_state(rf::gr::AlphaBlend ab)
+        // zero_alpha, without blending only: writes 0 for alpha whatever the shader's is
+        ID3D11BlendState* lookup_blend_state(rf::gr::AlphaBlend ab, bool zero_alpha = false)
         {
-            int key = static_cast<int>(ab);
+            int key = static_cast<int>(ab) | (zero_alpha ? 1 << 8 : 0);
             auto it = blend_state_cache_.find(key);
             if (it != blend_state_cache_.end()) {
                 return it->second;
             }
 
-            auto p = blend_state_cache_.emplace(key, create_blend_state(ab));
+            auto p = blend_state_cache_.emplace(key, create_blend_state(ab, zero_alpha));
             return p.first->second;
         }
 
@@ -103,7 +104,7 @@ namespace gr::d3d11
                                                               float slope_scaled_depth_bias);
         ComPtr<ID3D11SamplerState> create_sampler_state(rf::gr::TextureSource ts, bool picmip_active,
                                                         const AtxSpec::Render& render);
-        ComPtr<ID3D11BlendState> create_blend_state(rf::gr::AlphaBlend ab);
+        ComPtr<ID3D11BlendState> create_blend_state(rf::gr::AlphaBlend ab, bool zero_alpha);
         ComPtr<ID3D11DepthStencilState> create_depth_stencil_state(rf::gr::ZbufferType zbt);
 
         ComPtr<ID3D11Device> device_;

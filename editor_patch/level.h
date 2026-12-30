@@ -37,6 +37,7 @@ void DestroyDedTerrain(DedTerrain* terrain);
 void DestroyDedDirectionalLight(DedDirectionalLight* light);
 void DestroyDedWaypointHelper(DedWaypointHelper* helper);
 void DestroyDedAmbienceRegion(DedAmbienceRegion* region);
+void DestroyDedReflectionProbe(DedReflectionProbe* probe);
 
 constexpr int alpine_props_chunk_id = 0x0AFBA5ED;
 constexpr int alpine_mesh_chunk_id = 0x0AFBAE01;
@@ -56,6 +57,7 @@ constexpr int alpine_mover_path_chunk_id = static_cast<int>(mover_path::chunk_id
 constexpr int alpine_liquid_emission_chunk_id = 0x0AFBAE0F; // editor only: Liquid Room light emission
 constexpr int alpine_ambience_region_chunk_id = static_cast<int>(alpine_ambience_region::chunk_id); // 0x0AFBAE10
 constexpr int alpine_liquid_reflection_chunk_id = static_cast<int>(alpine_liquid_reflection::chunk_id); // 0x0AFBAE11
+constexpr int alpine_reflection_probe_chunk_id = static_cast<int>(alpine_reflection_probe::chunk_id); // 0x0AFBAE12
 
 // Other editors save RFL chunks of their own that Alpine Faction can neither read nor parse.
 // AlpineEditor retains them verbatim on load and re-emits them on save, so the originating
@@ -1106,6 +1108,8 @@ struct AlpineLevelProperties
 
     std::vector<DedAmbienceRegion*> ambience_region_objects;
 
+    std::vector<DedReflectionProbe*> reflection_probe_objects;
+
     // Retained foreign-editor RFL sections
     std::vector<RetainedRflChunk> retained_chunks;
 
@@ -1297,6 +1301,11 @@ struct AlpineLevelProperties
             DestroyDedAmbienceRegion(a);
         }
         ambience_region_objects.clear();
+
+        for (auto* p : reflection_probe_objects) {
+            DestroyDedReflectionProbe(p);
+        }
+        reflection_probe_objects.clear();
 
         retained_chunks.clear();
     }

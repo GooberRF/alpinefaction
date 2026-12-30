@@ -44,6 +44,7 @@
 #include "../../height_map.h"
 #include "../../normal_map.h"
 #include "../../planar_reflections.h"
+#include "../../reflection_probes.h"
 #include "../../specular_map.h"
 #include "../../gr.h"
 
@@ -459,6 +460,24 @@ namespace gr::d3d11::engine
     inline int liquid_reflection_plane(const rf::GRoom* room)
     {
         return planar_reflections_liquid_plane(room);
+    }
+
+    inline std::optional<ProbeMaterial> probe_material(int bm_handle)
+    {
+        const std::optional<::ProbeMaterial> found = reflection_probes_material(bm_handle);
+        if (!found) {
+            return std::nullopt;
+        }
+        return ProbeMaterial{found->strength, found->metallic, found->gloss};
+    }
+
+    inline std::optional<ReflectionProbe> reflection_probe(int room_uid, const std::optional<rf::Vector3>& object_pos)
+    {
+        const std::optional<ProbeView> found = reflection_probes_request(room_uid, object_pos);
+        if (!found) {
+            return std::nullopt;
+        }
+        return ReflectionProbe{found->cube, found->axes, found->pos, found->box_min, found->box_max, found->fade};
     }
 
     inline bool read_file(const char* filename, std::vector<std::byte>& out)

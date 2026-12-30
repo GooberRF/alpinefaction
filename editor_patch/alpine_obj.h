@@ -183,6 +183,23 @@ inline float alpine_dlg_get_float_field_exact(HWND hdlg, int idc, float shown)
     return std::strcmp(text, fmt) == 0 ? shown : std::strtof(text, nullptr);
 }
 
+// As above. Empty for text that is not a finite number and for a blank field, which leave the stored value as it is.
+inline std::optional<float> alpine_dlg_get_finite_float_field(HWND hdlg, int idc, float shown)
+{
+    char text[32] = {};
+    GetDlgItemTextA(hdlg, idc, text, sizeof(text));
+    char* end = nullptr;
+    std::strtof(text, &end);
+    if (end == text) {
+        return std::nullopt;
+    }
+    const float value = alpine_dlg_get_float_field_exact(hdlg, idc, shown);
+    if (!std::isfinite(value)) {
+        return std::nullopt;
+    }
+    return value;
+}
+
 inline float alpine_dlg_get_float_field(HWND hdlg, int idc)
 {
     char buf[32] = {};

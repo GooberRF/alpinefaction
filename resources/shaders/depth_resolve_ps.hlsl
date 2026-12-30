@@ -1,5 +1,5 @@
-// Sample 0 of the MSAA depth buffer, written into the single-sample copy the liquid surface pass
-// reads. ps_4_1 only: an unsized Texture2DMS is illegal in ps_4_0.
+// Sample 0 of the MSAA depth buffer, or with FARTHEST the farthest sample (reversed-Z), written into the single-sample
+// copy the liquid surface pass reads. ps_4_1 only: an unsized Texture2DMS is illegal in ps_4_0.
 
 struct PsInput
 {
@@ -11,5 +11,13 @@ Texture2DMS<float> depth_ms : register(t0);
 
 float main(PsInput input) : SV_Depth
 {
-    return depth_ms.Load(int2(input.pos.xy), 0);
+    float depth = depth_ms.Load(int2(input.pos.xy), 0);
+#ifdef FARTHEST
+    uint width, height, samples;
+    depth_ms.GetDimensions(width, height, samples);
+    [loop] for (uint i = 1; i < samples; ++i) {
+        depth = min(depth, depth_ms.Load(int2(input.pos.xy), i));
+    }
+#endif
+    return depth;
 }

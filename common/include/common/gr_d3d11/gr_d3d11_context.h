@@ -17,6 +17,7 @@
 #include "gr_d3d11_mesh.h"
 #include "gr_d3d11_caustics.h"
 #include "gr_d3d11_liquid.h"
+#include "gr_d3d11_reflection_probe.h"
 
 namespace gr::d3d11
 {
@@ -75,9 +76,10 @@ namespace gr::d3d11
         int bm; // render target with the scene as seen from the eye's mirror image
         float fade; // 0..1
         bool liquid;
+        float ripples; // of a liquid's waves in the image, 1 = as they are
     };
 
-    // What shows a mirror image, in the values of the shader
+    // What shows a mirror image or a reflection probe, in the values of the shader
     enum class ReflectingSurface
     {
         opaque = 0,
@@ -145,6 +147,38 @@ namespace gr::d3d11
         std::uint32_t current_generation_ = 0;
     };
 
+    // How the surface of a liquid fades out and foams where it meets the scene, all 0 for not at all
+    struct Shoreline
+    {
+        float depth = 0.0f; // of liquid it fades in over
+        float reach = 0.0f; // of the foam along the surface
+        float foam = 0.0f;  // how strong it is
+        float white = 0.0f; // the rest of it is a lighter tone of the liquid's color
+        // Surfaces of other liquids this one joins, above this one
+        std::array<float, 4> other_levels{no_level, no_level, no_level, no_level};
+        bool has_other_level = false; // next to a liquid of another height, joined or not
+
+        static constexpr float no_level = 1e9f;
+
+        bool operator==(const Shoreline&) const = default;
+    };
+
+    // What the waveform of a liquid does to its texture. The engine redraws the texture for it, but moves it by whole
+    // texels.
+    struct LiquidWaveform
+    {
+        int animated_bm = -1; // the texture the engine redraws
+        int still_bm = -1;    // what it redraws it from
+        std::array<float, 3> amplitude{};
+        std::array<float, 3> turns{};
+        std::array<float, 3> phase{};
+        // A choppy liquid's, across the world
+        float swell_height = 0.0f;
+        std::array<float, 3> swell_phase{};
+
+        bool operator==(const LiquidWaveform&) const = default;
+    };
+
     class RenderModeBuffer
     {
     public:
@@ -204,6 +238,11 @@ namespace gr::d3d11
             }
         }
 
+        bool sky_room() const
+        {
+            return current_sky_room_;
+        }
+
         // Room the current draw belongs to, or -1 when it has none. Same reasoning as
         // set_sky_room: a property of the draw sequence, uploaded on its own.
         void set_draw_room_uid(int room_uid, ID3D11DeviceContext* device_context)
@@ -219,6 +258,23 @@ namespace gr::d3d11
         {
             if (current_liquid_surface_ != liquid_surface) {
                 current_liquid_surface_ = liquid_surface;
+                update_buffer(device_context);
+            }
+        }
+
+        // The liquid surface pass again: where it gets shallow
+        void set_shoreline(const Shoreline& shoreline, ID3D11DeviceContext* device_context)
+        {
+            if (current_shoreline_ != shoreline) {
+                current_shoreline_ = shoreline;
+                update_buffer(device_context);
+            }
+        }
+
+        void set_liquid_waveform(const LiquidWaveform& waveform, ID3D11DeviceContext* device_context)
+        {
+            if (current_liquid_waveform_ != waveform) {
+                current_liquid_waveform_ = waveform;
                 update_buffer(device_context);
             }
         }
@@ -245,6 +301,8 @@ namespace gr::d3d11
         bool current_sky_room_ = false;
         int current_draw_room_uid_ = -1;
         bool current_liquid_surface_ = false;
+        Shoreline current_shoreline_;
+        LiquidWaveform current_liquid_waveform_;
     };
 
     class PerFrameBuffer
@@ -338,11 +396,28 @@ namespace gr::d3d11
         }
 
         // strength 0 = no reflection
-        void update_reflection(float strength, ReflectingSurface surface, ID3D11DeviceContext* device_context)
+        void update_reflection(float strength, ReflectingSurface surface, float ripples,
+                               ID3D11DeviceContext* device_context)
         {
-            if (current_reflect_strength_ != strength || current_reflect_surface_ != surface) {
+            if (current_reflect_strength_ != strength || current_reflect_surface_ != surface
+                || current_reflect_ripples_ != ripples) {
                 current_reflect_strength_ = strength;
                 current_reflect_surface_ = surface;
+                current_reflect_ripples_ = ripples;
+                update_buffer(device_context);
+            }
+        }
+
+        // strength 0 = no reflection
+        void update_probe(float strength, float metallic, float mip, ReflectingSurface surface,
+                          ID3D11DeviceContext* device_context)
+        {
+            if (current_probe_strength_ != strength || current_probe_metallic_ != metallic
+                || current_probe_mip_ != mip || current_probe_surface_ != surface) {
+                current_probe_strength_ = strength;
+                current_probe_metallic_ = metallic;
+                current_probe_mip_ = mip;
+                current_probe_surface_ = surface;
                 update_buffer(device_context);
             }
         }
@@ -396,6 +471,11 @@ namespace gr::d3d11
         float current_height_scale_ = 0.0f;
         float current_reflect_strength_ = 0.0f;
         ReflectingSurface current_reflect_surface_ = ReflectingSurface::opaque;
+        float current_reflect_ripples_ = 0.0f;
+        float current_probe_strength_ = 0.0f;
+        float current_probe_metallic_ = 0.0f;
+        float current_probe_mip_ = 0.0f;
+        ReflectingSurface current_probe_surface_ = ReflectingSurface::opaque;
     };
 
     class GasRegionBuffer
@@ -445,18 +525,23 @@ namespace gr::d3d11
         // detail: also bind tex_handle0's detail texture; detail_material: engine::detail_material for this draw;
         // normal_map: also bind tex_handle0's normal map; glow: how strongly its glow map shows, 0 = not;
         // specular: how strongly its highlights show, 0 = not; height_map: also bind its height map;
-        // reflection_plane: the plane whose mirror image the draw shows, if this view has it
+        // reflection_plane: the plane whose mirror image the draw shows, if this view has it;
+        // probe: also show the reflection probe set_probe_room is about
         void set_textures(int tex_handle0, int tex_handle1 = -1, bool detail = false, int detail_material = 0,
                           bool normal_map = false, float glow = 0.0f, float specular = 0.0f, bool height_map = false,
-                          int reflection_plane = -1)
+                          int reflection_plane = -1, bool probe = false)
         {
             if (current_tex_handles_[0] != tex_handle0 || current_tex_handles_[1] != tex_handle1) {
                 current_tex_handles_[0] = tex_handle0;
                 current_tex_handles_[1] = tex_handle1;
+                const bool has_waveform = tex_handle0 >= 0 && tex_handle0 == liquid_waveform_.animated_bm;
+                const int shown_handle0 = has_waveform ? liquid_waveform_.still_bm : tex_handle0;
+                render_mode_cbuffer_.set_liquid_waveform(has_waveform ? liquid_waveform_ : LiquidWaveform{},
+                                                         device_context_);
 
                 if (pow2_tex_active_) {
                     // Combined lookup: get SRV and UV scale in a single cache access
-                    auto [srv, u_scale, v_scale] = texture_manager_.lookup_texture_with_scale(tex_handle0);
+                    auto [srv, u_scale, v_scale] = texture_manager_.lookup_texture_with_scale(shown_handle0);
                     ID3D11ShaderResourceView* shader_resources[] = {
                         // Same split get_diffuse_texture_view makes below: an unbound handle is
                         // an untextured draw (TEXTURE_SOURCE_NONE) and wants white, while a real
@@ -472,7 +557,7 @@ namespace gr::d3d11
                 }
                 else {
                     ID3D11ShaderResourceView* shader_resources[] = {
-                        get_diffuse_texture_view(tex_handle0),
+                        get_diffuse_texture_view(shown_handle0),
                         get_lightmap_texture_view(tex_handle1),
                     };
                     device_context_->PSSetShaderResources(0, std::size(shader_resources), shader_resources);
@@ -483,9 +568,11 @@ namespace gr::d3d11
             bind_detail_texture(detail ? tex_handle0 : -1, detail ? detail_material : 0);
             bind_normal_map(normal_map ? tex_handle0 : -1, normal_map ? detail_material : 0, tex_handle1 != -1);
             bind_glow_map(glow > 0.0f ? tex_handle0 : -1, glow);
-            bind_specular_map(specular > 0.0f ? tex_handle0 : -1, specular);
+            bind_probe_material(probe && !probe_capture_ ? tex_handle0 : -1);
+            bind_specular_map(specular > 0.0f || current_probe_material_ ? tex_handle0 : -1, specular);
             bind_height_map(height_map ? tex_handle0 : -1);
-            update_plane_reflection(reflection_plane, tex_handle0);
+            const float mirrored = update_plane_reflection(reflection_plane, tex_handle0);
+            update_probe_reflection(1.0f - mirrored);
         }
 
         // -1 unbinds
@@ -520,8 +607,18 @@ namespace gr::d3d11
             if (current_specular_tex_handle_ != tex_handle) {
                 update_specular_map(tex_handle);
             }
-            texture_scale_cbuffer_.update_specular(current_specular_strength_ * scale, current_specular_gloss_,
-                                                   device_context_);
+            texture_scale_cbuffer_.update_specular(probe_capture_ ? 0.0f : current_specular_strength_ * scale,
+                                                   current_specular_gloss_, device_context_);
+        }
+
+        // -1 for none
+        void bind_probe_material(int tex_handle)
+        {
+            if (current_probe_tex_handle_ != tex_handle) {
+                current_probe_tex_handle_ = tex_handle;
+                current_probe_material_ =
+                    tex_handle >= 0 ? engine::probe_material(tex_handle) : std::optional<engine::ProbeMaterial>{};
+            }
         }
 
         // -1 unbinds
@@ -545,6 +642,26 @@ namespace gr::d3d11
             return mirror_plane_.has_value();
         }
 
+        // The room whose reflection probe draws show from here on, -1 for none. An object can be in the box of another.
+        void set_probe_room(int room_uid, const std::optional<rf::Vector3>& object_pos = std::nullopt)
+        {
+            probe_room_uid_ = room_uid;
+            probe_object_pos_ = object_pos;
+        }
+
+        // While set, what a reflection probe holds is drawn: nothing that depends on where it is seen from, and without
+        // the color-blind filter, which is left to the view that shows it
+        void set_probe_capture(bool capture)
+        {
+            probe_capture_ = capture;
+            render_mode_cbuffer_.set_colorblind_allowed(!capture);
+        }
+
+        ReflectionProbeRenderer& reflection_probes()
+        {
+            return reflection_probe_renderer_;
+        }
+
         // Null when p2t padded it: wrapping would repeat the padding
         ID3D11ShaderResourceView* detail_texture_view(int bm)
         {
@@ -566,9 +683,11 @@ namespace gr::d3d11
             current_glow_srv_.reset();
             current_specular_tex_handle_ = -2;
             current_specular_srv_.reset();
+            current_probe_tex_handle_ = -2;
             current_height_tex_handle_ = -2;
             current_height_srv_.reset();
             current_plane_reflection_srv_.reset();
+            reflection_probe_renderer_.invalidate();
         }
 
         // Ghost-mesh fill constants, ratio 0 = inactive. Never outlives a single mesh draw.
@@ -649,14 +768,21 @@ namespace gr::d3d11
                     update_sampler_states();
                 }
                 if (!current_mode_ || current_mode_.value().get_alpha_blend() != mode.get_alpha_blend()) {
+                    // A mirror image's alpha is 0 where something drew unblended, and 1 as cleared where nothing did
+                    // but the sky or blended draws
+                    const bool zero_alpha = mirror_plane_ && !render_mode_cbuffer_.sky_room()
+                        && mode.get_alpha_blend() == rf::gr::ALPHA_BLEND_NONE;
                     ID3D11BlendState* blend_state =
-                        state_manager_.lookup_blend_state(mode.get_alpha_blend());
+                        state_manager_.lookup_blend_state(mode.get_alpha_blend(), zero_alpha);
                     set_blend_state(blend_state);
                 }
                 if (!current_mode_ || current_mode_.value().get_zbuffer_type() != mode.get_zbuffer_type()) {
                     ID3D11DepthStencilState* depth_stencil_state =
                         state_manager_.lookup_depth_stencil_state(mode.get_zbuffer_type());
                     set_depth_stencil_state(depth_stencil_state);
+                    writes_depth_ = mode.get_zbuffer_type() == rf::gr::ZBUFFER_TYPE_WRITE
+                        || mode.get_zbuffer_type() == rf::gr::ZBUFFER_TYPE_FULL
+                        || mode.get_zbuffer_type() == rf::gr::ZBUFFER_TYPE_FULL_ALPHA_TEST;
                 }
                 current_mode_.emplace(mode);
             }
@@ -691,6 +817,7 @@ namespace gr::d3d11
             if (current_depth_stencil_state_ != depth_stencil_state || current_stencil_ref_ != stencil_ref) {
                 current_depth_stencil_state_ = depth_stencil_state;
                 current_stencil_ref_ = stencil_ref;
+                writes_depth_ = true; // it may, set_mode knows better
                 device_context_->OMSetDepthStencilState(depth_stencil_state, stencil_ref);
             }
         }
@@ -841,6 +968,9 @@ namespace gr::d3d11
                 return;
             }
             render_mode_cbuffer_.set_sky_room(sky_room, device_context_);
+            if (mirror_plane_) {
+                current_mode_.reset();
+            }
         }
 
         // Lets the caustics test match a fragment to its own room instead of trusting a room
@@ -860,6 +990,25 @@ namespace gr::d3d11
                 return;
             }
             render_mode_cbuffer_.set_liquid_surface(liquid_surface, device_context_);
+        }
+
+        // For the liquid surface being drawn. Needs a copy of the scene depth, see SceneDepthCapture.
+        void set_shoreline(const Shoreline& shoreline)
+        {
+            render_mode_cbuffer_.set_shoreline(shoreline, device_context_);
+        }
+
+        // For the liquid surface being drawn: the shader moves the still texture, in place of the animated one
+        void set_liquid_waveform(const LiquidWaveform& waveform)
+        {
+            if (liquid_waveform_ == waveform) {
+                return;
+            }
+            const auto [srv, u_scale, v_scale] = texture_manager_.lookup_texture_with_scale(waveform.still_bm);
+            // Past the edge of a texture p2t padded is padding
+            liquid_waveform_ = srv && u_scale == 1.0f && v_scale == 1.0f ? waveform : LiquidWaveform{};
+            render_mode_cbuffer_.set_liquid_waveform({}, device_context_);
+            current_tex_handles_ = {-2, -2};
         }
 
         // The reflection plane of the liquid surface being drawn, -1 for none
@@ -1010,14 +1159,22 @@ namespace gr::d3d11
 
         void draw_indexed(int index_count, int index_start_location, int base_vertex_location)
         {
+            num_depth_draws_ += writes_depth_;
             device_context_->DrawIndexed(index_count, index_start_location, base_vertex_location);
         }
 
         void draw_indexed_instanced(int index_count, int instance_count, int index_start_location,
                                     int base_vertex_location, int instance_start_location)
         {
+            num_depth_draws_ += writes_depth_;
             device_context_->DrawIndexedInstanced(index_count, instance_count, index_start_location,
                                                   base_vertex_location, instance_start_location);
+        }
+
+        // Goes up with every draw that writes depth, to tell whether there were any since
+        unsigned num_depth_draws() const
+        {
+            return num_depth_draws_;
         }
 
         const Projection& projection() const
@@ -1067,7 +1224,9 @@ namespace gr::d3d11
         void update_glow_constants(float scale);
         void update_specular_map(int tex_handle);
         void update_height_map(int tex_handle);
-        void update_plane_reflection(int plane, int tex_handle);
+        // Returns how much of the plane's reflection shows, 0..1
+        float update_plane_reflection(int plane, int tex_handle);
+        void update_probe_reflection(float amount);
         void load_texture_render_params(int tex_handle);
         void update_texture_render_constants();
 
@@ -1116,6 +1275,7 @@ namespace gr::d3d11
         CausticsRenderer caustics_renderer_;
         LiquidFxRenderer liquid_fx_renderer_;
         DirLightsBuffer dir_lights_buffer_;
+        ReflectionProbeRenderer reflection_probe_renderer_;
         rf::Vector3 mesh_bounds_center_{};
         float mesh_bounds_radius_ = 0.0f;
         bool has_mesh_bounds_ = false;
@@ -1149,12 +1309,20 @@ namespace gr::d3d11
         float current_specular_strength_ = 0.0f;
         float current_specular_gloss_ = 0.0f;
         std::optional<ID3D11ShaderResourceView*> current_specular_srv_;
+        int current_probe_tex_handle_ = -2;
+        std::optional<engine::ProbeMaterial> current_probe_material_;
+        int probe_room_uid_ = -1;
+        std::optional<rf::Vector3> probe_object_pos_;
+        bool probe_capture_ = false;
         int current_height_tex_handle_ = -2;
         std::optional<ID3D11ShaderResourceView*> current_height_srv_;
         std::vector<PlaneReflection> plane_reflections_;
         std::optional<ID3D11ShaderResourceView*> current_plane_reflection_srv_;
         std::optional<rf::Plane> mirror_plane_;
         int liquid_reflection_plane_ = -1;
+        LiquidWaveform liquid_waveform_;
+        unsigned num_depth_draws_ = 0;
+        bool writes_depth_ = true;
         D3D11_CULL_MODE current_cull_mode_ = D3D11_CULL_NONE;
         std::optional<rf::gr::Mode> current_mode_;
         bool picmip_active_ = false;

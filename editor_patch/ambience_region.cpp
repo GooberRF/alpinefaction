@@ -1,9 +1,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <optional>
@@ -70,23 +68,6 @@ void add_to_level(CDedLevel& level, DedAmbienceRegion* region)
 
 // ─── Properties Dialog ──────────────────────────────────────────────────────
 
-// Text that is not a finite number leaves the stored value as it is, as a blank field does.
-std::optional<float> field_value(HWND hdlg, int idc, float shown)
-{
-    char text[32] = {};
-    GetDlgItemTextA(hdlg, idc, text, sizeof(text));
-    char* end = nullptr;
-    std::strtof(text, &end);
-    if (end == text) {
-        return std::nullopt;
-    }
-    const float value = alpine_dlg_get_float_field_exact(hdlg, idc, shown);
-    if (!std::isfinite(value)) {
-        return std::nullopt;
-    }
-    return value;
-}
-
 // Empty when the combo has no selection (a newer level's shape), which each region then keeps.
 std::optional<uint8_t> selected_shape(HWND hdlg)
 {
@@ -99,7 +80,7 @@ void capture_dims_preview(HWND hdlg)
 {
     const DedAmbienceRegion* first = g_selected_regions[0];
     auto dim = [hdlg](int idc, float shown) -> std::optional<float> {
-        const std::optional<float> value = field_value(hdlg, idc, shown);
+        const std::optional<float> value = alpine_dlg_get_finite_float_field(hdlg, idc, shown);
         return value ? std::optional<float>{aar::sanitize_dim(*value, shown)} : std::nullopt;
     };
     g_dims_preview.shape = selected_shape(hdlg);
@@ -218,13 +199,14 @@ INT_PTR CALLBACK AmbienceRegionDialogProc(HWND hdlg, UINT msg, WPARAM wp, LPARAM
             char script_name[256] = {};
             GetDlgItemTextA(hdlg, IDC_AMBIENCE_SCRIPT_NAME, script_name, sizeof(script_name));
             const DedAmbienceRegion* first = g_selected_regions[0];
-            const auto width = field_value(hdlg, IDC_AMBIENCE_WIDTH, first->width);
-            const auto height = field_value(hdlg, IDC_AMBIENCE_HEIGHT, first->height);
-            const auto depth = field_value(hdlg, IDC_AMBIENCE_DEPTH, first->depth);
-            const auto radius = field_value(hdlg, IDC_AMBIENCE_RADIUS, first->radius);
-            const auto volume = field_value(hdlg, IDC_AMBIENCE_VOLUME, first->volume);
-            const auto fade_distance = field_value(hdlg, IDC_AMBIENCE_FADE_DISTANCE, first->fade_distance);
-            const auto fade_time = field_value(hdlg, IDC_AMBIENCE_FADE_TIME, first->fade_time);
+            const auto width = alpine_dlg_get_finite_float_field(hdlg, IDC_AMBIENCE_WIDTH, first->width);
+            const auto height = alpine_dlg_get_finite_float_field(hdlg, IDC_AMBIENCE_HEIGHT, first->height);
+            const auto depth = alpine_dlg_get_finite_float_field(hdlg, IDC_AMBIENCE_DEPTH, first->depth);
+            const auto radius = alpine_dlg_get_finite_float_field(hdlg, IDC_AMBIENCE_RADIUS, first->radius);
+            const auto volume = alpine_dlg_get_finite_float_field(hdlg, IDC_AMBIENCE_VOLUME, first->volume);
+            const auto fade_distance =
+                alpine_dlg_get_finite_float_field(hdlg, IDC_AMBIENCE_FADE_DISTANCE, first->fade_distance);
+            const auto fade_time = alpine_dlg_get_finite_float_field(hdlg, IDC_AMBIENCE_FADE_TIME, first->fade_time);
             const bool always_show_range = IsDlgButtonChecked(hdlg, IDC_AMBIENCE_ALWAYS_SHOW_RANGE) == BST_CHECKED;
             const bool initially_enabled = IsDlgButtonChecked(hdlg, IDC_AMBIENCE_INITIALLY_ENABLED) == BST_CHECKED;
 

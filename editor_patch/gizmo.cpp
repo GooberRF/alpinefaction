@@ -13,6 +13,7 @@
 #include <vector>
 #include <patch_common/CallHook.h>
 #include <common/alpine_mesh_scale.h>
+#include <common/alpine_reflection_probe.h>
 #include <common/utils/math-utils.h>
 #include <xlog/xlog.h>
 #include "alpine_obj.h"
@@ -1120,6 +1121,12 @@ Volume volume_of(DedObject& obj)
             auto& ambience = static_cast<DedAmbienceRegion&>(obj);
             v.set(ambience, ambience.shape == static_cast<uint8_t>(alpine_ambience_region::Shape::sphere),
                   ambience.shape == static_cast<uint8_t>(alpine_ambience_region::Shape::box));
+            break;
+        }
+        case DedObjectType::DED_REFLECTION_PROBE: {
+            auto& probe = static_cast<DedReflectionProbe&>(obj);
+            v.kind = Volume::Kind::box;
+            v.size = {&probe.width, &probe.height, &probe.depth};
             break;
         }
         case DedObjectType::DED_DIRECTIONAL_LIGHT: {
@@ -2471,6 +2478,9 @@ Extras scaled_extras(const Drag& d, DedObject& obj, const Extras& start)
         const Matrix3& own = v.own_axes_set ? v.own_axes : v.world_axes ? identity_orient : obj.orient;
         for (int j = 0; j < 3; j++) {
             e.size[j] = start.size[j] * scale_along(d, normalized(frame_axis(own, j)));
+            if (obj.type == DedObjectType::DED_REFLECTION_PROBE) {
+                e.size[j] = alpine_reflection_probe::sanitize_dim(e.size[j], start.size[j]);
+            }
         }
     }
     return e;

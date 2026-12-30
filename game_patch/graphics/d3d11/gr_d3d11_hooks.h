@@ -51,6 +51,12 @@ namespace gr::d3d11 {
     void begin_mirror_pass(const rf::Plane& plane, const rf::Vector3& main_eye_pos);
     void end_mirror_pass();
     void set_plane_reflections(std::span<const PlaneReflection> reflections);
+    // Renderer's functions of the same names; nothing happens without one
+    void begin_probe_capture();
+    void end_probe_capture();
+    bool store_probe_face(int cube, int face, int bm_handle);
+    void finish_probe_cube(int cube);
+    void release_probe_cubes();
     int render_target_generation();
     void update_window_mode();
     void bitmap_float(int bitmap_handle, float x, float y, float w, float h,

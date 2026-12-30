@@ -36,6 +36,19 @@ cbuffer RenderModeBuffer : register(b0)
     float draw_room_uid;        // room this draw belongs to, -1 when it has none
     float liquid_surface;       // this draw is the liquid surface pass
     float fog_near;             // view depth the fog starts at, 0 below RFL 306
+    float shoreline_depth;      // depth of liquid its surface fades in over, 0 = it doesn't
+    float shoreline_foam;       // how strong the foam around it is
+    float3 liquid_waveform_amplitude; // in repeats of tex0, 0 = this draw has no waveform
+    float shoreline_reach;      // of the foam, along the surface
+    float3 liquid_waveform_phase; // in turns
+    float shoreline_foam_white; // the rest of the foam is a lighter tone of the liquid's color
+    float4 shoreline_other_levels; // surfaces of the liquids this one joins, above this one
+    float2 viewport_size;       // in pixels
+    float2 _render_mode_pad;
+    float3 liquid_waveform_turns; // in a repeat of tex0
+    float liquid_swell_height;  // of the swell of a choppy liquid, in meters, 0 = it has none
+    float3 liquid_swell_phase;  // in turns
+    float _render_mode_pad2;
 };
 
 struct PointLight {
@@ -96,7 +109,11 @@ cbuffer TextureScaleBuffer : register(b2)
     float specular_strength;  // of the highlights lights leave on tex0, 0 = none
     float specular_gloss;     // their Blinn-Phong exponent
     float height_scale;       // depth of height_tex's black in repeats of tex0, 0 = no height map
-    float _ts_pad2;
+    float probe_strength;     // of probe_tex seen straight on, 0 = none
+    float probe_metallic;     // how much tex0 colors it
+    float probe_mip;          // as blurred as the surface is rough
+    float probe_surface;      // what shows it: 0 opaque, 1 alpha blended
+    float reflect_ripples;    // how far the waves of a liquid move its mirror image, 1 = as they are
 };
 
 #define MAX_SHADOW_CASTERS 16
@@ -250,6 +267,18 @@ cbuffer ViewProjTransformBuffer : register(b12)
     float4 screen_to_mirror;  // xy + screen position * zw: where plane_reflection_tex shows a pixel's mirror image
 };
 
+// What probe_tex shows is taken to be on the inside of the box
+cbuffer ReflectionProbeBuffer : register(b13)
+{
+    float3 probe_pos;               // where it was captured, along the axes of the box
+    float probe_texels_per_radian;
+    float3 probe_box_min;           // along its axes too
+    float _rp_pad0;
+    float3 probe_box_max;
+    float _rp_pad1;
+    float4 probe_axes[3];           // the box's right, up and forward in the world
+};
+
 Texture2D tex0;
 Texture2D tex1;
 Texture2D shadow_map : register(t2);
@@ -272,11 +301,13 @@ Texture2D        normal_tex  : register(t41);
 Texture2D        glow_tex    : register(t51);
 // tex0's height map (b2 height_scale), red: white is the face itself, black the deepest below it
 Texture2D        height_tex  : register(t52);
-// How strongly tex0 shines (b2 specular_*), red
+// How strongly tex0 shines (b2 specular_*) and shows probe_tex, red
 Texture2D        specular_tex : register(t53);
 // The scene seen from the eye's mirror image behind the plane of the face, so flipped left to right (b2 reflect_*)
 Texture2D        plane_reflection_tex  : register(t54);
 SamplerState     plane_reflection_samp : register(s11);
+// The surroundings of the surface as a reflection probe captured them (b2 probe_*, b13)
+TextureCube      probe_tex : register(t55);
 
 // What samples height_tex and specular_tex: as the texture they lie on, which on terrain is the crater's
 #ifdef TERRAIN
@@ -1129,24 +1160,87 @@ static const float liquid_reflect_grazing = 0.85f;
 static const float liquid_reflect_power = 3.0f;
 // Waves shift the image as if what it shows were this far from the surface, by no more than the image goes on below it
 // and not past the horizon
-static const float liquid_reflect_distance = 0.5f;
-static const float liquid_reflect_max_shift = 0.15f; // liquid_clip_depth in planar_reflections.cpp
+static const float liquid_reflect_distance = 1.5f;
+static const float liquid_reflect_max_shift = 0.3f; // liquid_clip_depth in planar_reflections.cpp
 // The slope of the waves: brightness of the liquid's texture over this part of a repeat
 static const float liquid_wave_reach = 1.0f / 32.0f;
 static const float liquid_wave_slope = 1.0f;
+// The waves are drawn larger where fewer pixels than this show a repeat of the texture
+static const float liquid_wave_pixels = 512.0f;
+// The scroll is scaled with the waves down to this scale and no further, or its wrap would show as a jump
+static const float liquid_wave_scroll_scale = 1.0f / 32.0f; // scroll_wrap in gr_d3d11_context.cpp
 
-// The surface normal with the waves of the liquid's texture, which its waveform and scroll rate move. Fades out where
-// pixels get larger than what the slope is taken over.
+// The swell of a choppy liquid, three waves across the world. The rest of it is in liquid_waveform in gr_d3d11.cpp.
+// How high each is as part of liquid_swell_height, and its turns in a meter
+static const float3 liquid_swell_share = {0.5f, 0.3f, 0.2f};
+static const float3 liquid_swell_turns_x = {0.2517f, -0.0724f, -0.5461f};
+static const float3 liquid_swell_turns_z = {0.1174f, 0.4103f, -0.3824f};
+// How much steeper reflections show it than it is
+static const float liquid_swell_slope = 2.5f;
+// How much more its sides facing away from the eye reflect, and how much lighter and denser the liquid is on the sides
+// facing one way, for a slope of 1
+static const float liquid_swell_sheen = 5.0f;
+static const float liquid_swell_shade = 6.0f;
+static const float2 liquid_swell_light = {0.6f, 0.8f};
+// How far it moves the level the shoreline goes by, as part of its height for each meter of shoreline_depth
+static const float liquid_swell_lap = 4.0f;
+
+// Where a liquid's waveform takes the lookup of its texture. The engine moves it by whole texels, which a reflection
+// makes visible as jerks.
+float2 liquid_waveform(float2 uv)
+{
+    const float turn = 6.2831853f;
+    float3 s = liquid_waveform_amplitude * sin((liquid_waveform_turns * uv.yyx + liquid_waveform_phase) * turn);
+    return uv + float2(s.x, s.y + s.z);
+}
+
+// How high the swell is at a place, in z, and its slope along the world's x and z axes. dpx and dpy are how the place
+// changes from pixel to pixel: waves of only a few pixels would flicker.
+float3 liquid_swell(float3 pos, float3 dpx, float3 dpy)
+{
+    const float turn = 6.2831853f;
+    float3 s, c;
+    sincos((liquid_swell_turns_x * pos.x + liquid_swell_turns_z * pos.z - liquid_swell_phase) * turn, s, c);
+    float3 footprint = abs(liquid_swell_turns_x * dpx.x + liquid_swell_turns_z * dpx.z)
+                     + abs(liquid_swell_turns_x * dpy.x + liquid_swell_turns_z * dpy.z);
+    float3 height = liquid_swell_height * liquid_swell_share * (1.0f - smoothstep(0.1f, 0.4f, footprint));
+    return float3(dot(height * c, liquid_swell_turns_x) * turn, dot(height * c, liquid_swell_turns_z) * turn,
+                  dot(height, s));
+}
+
+float2 liquid_wave_tilt(float2 uv, float2 duvx, float2 duvy, float scale)
+{
+    uv = uv * scale + tex0_uv_offset * tex0_uv_scale * max(liquid_wave_scroll_scale - scale, 0.0f);
+    duvx *= scale;
+    duvy *= scale;
+    // liquid_waveform at the four of them: a sine a bit further on is the sine and cosine here times constants
+    const float turn = 6.2831853f;
+    float3 step = liquid_waveform_turns * turn * liquid_wave_reach;
+    float3 s, c;
+    sincos((liquid_waveform_turns * uv.yyx + liquid_waveform_phase) * turn, s, c);
+    float3 before = liquid_waveform_amplitude * (s * cos(step) - c * sin(step));
+    float3 after = liquid_waveform_amplitude * (s * cos(step) + c * sin(step));
+    s *= liquid_waveform_amplitude;
+    float left = tex0_height(uv + float2(s.x - liquid_wave_reach, s.y + before.z), duvx, duvy);
+    float right = tex0_height(uv + float2(s.x + liquid_wave_reach, s.y + after.z), duvx, duvy);
+    float up = tex0_height(uv + float2(before.x, before.y + s.z - liquid_wave_reach), duvx, duvy);
+    float down = tex0_height(uv + float2(after.x, after.y + s.z + liquid_wave_reach), duvx, duvy);
+    return float2(left - right, down - up);
+}
+
+// The surface normal with the waves of the liquid's texture, which move with it. With distance they pass into ones of
+// twice the size again and again, so that they always span some pixels and don't shimmer.
 float3 liquid_wave_normal(float3 norm, float2 uv, float2 duvx, float2 duvy, float3 dpx, float3 dpy)
 {
-    float footprint = sqrt(max(dot(duvx, duvx), dot(duvy, duvy))) / liquid_wave_reach;
-    float2 reach = float2(liquid_wave_reach, 0.0f);
-    float3 t;
-    t.x = tex0_height(uv - reach.xy, duvx, duvy) - tex0_height(uv + reach.xy, duvx, duvy);
-    t.y = tex0_height(uv + reach.yx, duvx, duvy) - tex0_height(uv - reach.yx, duvx, duvy);
-    t.xy *= liquid_wave_slope * saturate(2.0f - footprint);
-    t.z = 1.0f;
-    return tilt_normal(norm, t, dpx, dpy, duvx, duvy);
+    float footprint = sqrt(max(dot(duvx, duvx), dot(duvy, duvy))) * liquid_wave_pixels;
+    float doublings = log2(max(footprint, 1.0f));
+    float near_scale = exp2(-floor(doublings));
+    float2 tilt = liquid_wave_tilt(uv, duvx, duvy, near_scale);
+    float larger = frac(doublings);
+    [branch] if (larger > 0.0f) {
+        tilt = lerp(tilt, liquid_wave_tilt(uv, duvx, duvy, 0.5f * near_scale), larger);
+    }
+    return tilt_normal(norm, float3(tilt * liquid_wave_slope, 1.0f), dpx, dpy, duvx, duvy);
 }
 
 // Where the waves of a liquid take the lookup of its mirror image
@@ -1154,23 +1248,232 @@ float2 liquid_wave_shift(VsOutput input, float3 norm, float3 wave_norm)
 {
     float3 to_pixel = normalize(input.world_pos_and_depth.xyz - eye_pos);
     float3 turn = reflect(to_pixel, wave_norm) - reflect(to_pixel, norm);
-    float3 shift = (turn - 2.0f * dot(turn, norm) * norm) * liquid_reflect_distance;
+    float3 shift = (turn - 2.0f * dot(turn, norm) * norm) * liquid_reflect_distance * reflect_ripples;
     float limit = min(liquid_reflect_max_shift, 0.5f * dot(eye_pos - input.world_pos_and_depth.xyz, norm));
-    shift *= limit / max(length(shift), limit);
+    shift *= limit / max(length(float2(length(shift), limit)), 1e-4f);
     float2 view_shift = mul(float4(shift, 0.0f), view_mat).xy;
     return view_shift * float2(proj_mat[0][0], proj_mat[1][1]) / (2.0f * max(input.world_pos_and_depth.w, 0.5f));
 }
 
+// The rest of what shapes the foam is in liquid_shoreline in gr_d3d11.cpp.
+// The foam's patches are this many times as fine as the liquid's texture
+static const float shoreline_foam_scale = 2.0f;
+static const float shoreline_foam_contrast = 1.2f;
+// The most it hides of what is under it
+static const float shoreline_foam_opacity = 0.7f;
+// It fades out in the last part of shoreline_depth
+static const float shoreline_foam_fade = 0.35f;
+// Far away, where it is only a line of fewer pixels than the first, it gets fainter, down to the second
+static const float shoreline_foam_pixels = 6.0f;
+static const float shoreline_foam_far = 0.55f;
+// Its color: this much of the liquid's own and of white in the liquid's light, less where its texture is dark
+static const float shoreline_foam_tint = 0.5f;
+static const float shoreline_foam_whiteness = 0.8f;
+// In meters: how far the scene has to be in front of the surface to count as solid, and how far along it that can be.
+// What is twice as far doesn't count at all.
+static const float shoreline_solid_tolerance = 0.01f;
+static const float shoreline_solid_softness = 0.16f;
+static const float shoreline_solid_distance = 0.5f;
+// In meters: something counts in full if its lowest part in sight is less than the first above the surface, and not at
+// all from the second on. Both are higher by a share of what is in sight above that, all but the first bit: a wall that
+// comes out of the liquid shows its side then, and what hovers over it mostly its top.
+static const float shoreline_solid_low = 0.2f;
+static const float shoreline_solid_high = 0.4f;
+static const float shoreline_solid_side = 0.1f;
+static const float shoreline_solid_side_share = 0.5f;
+// Where it is looked for, as parts of shoreline_reach: three rings, turned so that a wall along a level's axes, as most
+// are, meets the points one by one. Where nothing is at the first ones, the others aren't tried.
+static const uint shoreline_num_taps = 24;
+static const uint shoreline_first_taps = 16;
+static const float2 shoreline_taps[shoreline_num_taps] = {
+    {0.9808f, 0.1951f}, {0.5556f, 0.8315f}, {-0.1951f, 0.9808f}, {-0.8315f, 0.5556f},
+    {-0.9808f, -0.1951f}, {-0.5556f, -0.8315f}, {0.1951f, -0.9808f}, {0.8315f, -0.5556f},
+    {0.1301f, 0.6539f}, {-0.6539f, 0.1301f}, {-0.1301f, -0.6539f}, {0.6539f, -0.1301f},
+    {0.5543f, 0.3704f}, {-0.3704f, 0.5543f}, {-0.5543f, -0.3704f}, {0.3704f, -0.5543f},
+    {0.3269f, 0.0650f}, {0.1852f, 0.2772f}, {-0.0650f, 0.3269f}, {-0.2772f, 0.1852f},
+    {-0.3269f, -0.0650f}, {-0.1852f, -0.2772f}, {0.0650f, -0.3269f}, {0.2772f, -0.1852f},
+};
+
+// Whether something this far above the surface is another liquid's surface. That is no shore, and only there if the
+// other liquid is drawn first. pixel_rise is how much one pixel is at that place.
+bool is_other_liquid(float height, float pixel_rise)
+{
+    return any(abs(height - shoreline_other_levels) < 0.003f + pixel_rise);
+}
+
+// How deep the liquid is, straight down as far as the slope of what is behind the pixel tells. Without that, a wall
+// that drops into deep liquid would be a shore as well. Another liquid's surface is level, unlike a bank that is as
+// high somewhere. lap is how much higher the liquid is than its surface is drawn.
+float shoreline_water_depth(VsOutput input, float pixel_rise, float lap)
+{
+    float device_depth = scene_depth.Load(int3(int2(input.pos.xy), 0));
+    float scene_dist = proj_mat[3][2] / max(device_depth - proj_mat[2][2], 1e-6f);
+    float3 from_eye = input.world_pos_and_depth.xyz - eye_pos;
+    float3 to_scene = from_eye * (scene_dist / input.world_pos_and_depth.w - 1.0f);
+    float3 scene_pos = input.world_pos_and_depth.xyz + to_scene;
+    float3 scene_norm = cross(ddx(scene_pos), ddy(scene_pos));
+    scene_norm *= dot(scene_norm, from_eye) > 0.0f ? -1.0f : 1.0f;
+    float drop = max(-dot(scene_norm.xz, to_scene.xz), 0.0f);
+    float depth = drop / max(scene_norm.y, 1e-3f * length(scene_norm) + 1e-20f) - to_scene.y;
+    bool is_level = scene_norm.y > 0.999f * length(scene_norm);
+    // Reversed-Z: a pixel nothing was drawn to reads 0, which isn't a shore at the far plane
+    bool is_shore = device_depth > 0.0f && !(is_level && is_other_liquid(to_scene.y, pixel_rise));
+    // No higher than the liquid is deep, or it would end in a line where its surface does
+    return is_shore ? max(depth + min(lap, depth), 0.0f) : 1e9f;
+}
+
+// How much of the surface around the pixel something solid covers: 1 beside a straight wall, to 0 at shoreline_reach.
+// w_slope is how 1 / view depth changes over the pixel. lap is as above.
+float shoreline_solid_nearby(VsOutput input, float2 w_slope, float pixel_rise, float lap)
+{
+    float2 depth_size;
+    scene_depth.GetDimensions(depth_size.x, depth_size.y);
+    float2 to_pixels = 0.5f * viewport_size * float2(proj_mat[0][0], -proj_mat[1][1]);
+    float3 from_eye = input.world_pos_and_depth.xyz - eye_pos;
+    float3 view_pos = mul(float4(input.world_pos_and_depth.xyz, 1.0f), view_mat).xyz;
+    float covered = 0.0f;
+    bool found = false;
+    float lowest = 1e9f;
+    float highest = 0.0f;
+    [loop] for (uint i = 0; i < shoreline_num_taps; ++i) {
+        [branch] if (i == shoreline_first_taps && !found) {
+            break;
+        }
+        float2 offset = shoreline_reach * shoreline_taps[i];
+        float3 tap = view_pos + offset.x * view_mat[0].xyz + offset.y * view_mat[2].xyz;
+        float2 pixel = floor(input.pos.xy + (tap.xy / tap.z - view_pos.xy / view_pos.z) * to_pixels);
+        // Level geometry mostly goes on past the edge of the screen. The foam would end there step by step.
+        pixel = clamp(pixel, 0.0f, depth_size - 1.0f);
+        // The surface as deep as it is in the middle of that pixel, or a flat view would mistake it for something else
+        float surface_w = 1.0f / input.world_pos_and_depth.w + dot(pixel + 0.5f - input.pos.xy, w_slope);
+        [branch] if (tap.z > 0.1f && surface_w > 0.0f) {
+            float device_depth = scene_depth.Load(int3(int2(pixel), 0));
+            float beyond = proj_mat[3][2] / max(device_depth - proj_mat[2][2], 1e-6f) * surface_w - 1.0f;
+            float3 to_tap = from_eye + float3(offset.x, 0.0f, offset.y);
+            float height = to_tap.y * beyond;
+            // Only the lap would make a joined liquid's surface at the same level something solid
+            bool was_solid = -beyond * length(to_tap) > shoreline_solid_tolerance;
+            bool is_liquid = is_other_liquid(height, pixel_rise)
+                || (lap < 0.0f && !was_solid && abs(height) < 0.003f + pixel_rise);
+            // An eye right above the surface would see the lap as very far along it
+            float lapped = lap / max(-to_tap.y, 0.5f);
+            beyond += lapped;
+            height += to_tap.y * lapped;
+            float in_front = -beyond * length(to_tap) - shoreline_solid_tolerance;
+            [branch] if (device_depth > 0.0f && in_front > 0.0f && !is_liquid) {
+                found = true;
+                float weight = saturate(in_front / shoreline_solid_softness)
+                             * saturate(2.0f - length(offset + to_tap.xz * beyond) / shoreline_solid_distance);
+                covered += weight;
+                // What hardly counts hardly changes these either
+                lowest = min(lowest, height + saturate(1.0f - 4.0f * weight) * shoreline_solid_high);
+                highest = max(highest, height * weight);
+            }
+        }
+    }
+    float side = max(highest - lowest - shoreline_solid_side, 0.0f) * shoreline_solid_side_share;
+    // Beside a straight wall half of the points are in it, some only just
+    return saturate(2.3f * covered / shoreline_num_taps)
+        * saturate((shoreline_solid_high + side - lowest) / (shoreline_solid_high - shoreline_solid_low));
+}
+
+// How much foam there is, and how bright the liquid's texture is around it. The light parts of the texture break the
+// foam up, so it moves with them.
+float2 shoreline_foam_cover(float shore, float2 uv, float2 duvx, float2 duvy)
+{
+    uv *= shoreline_foam_scale;
+    duvx *= shoreline_foam_scale;
+    duvy *= shoreline_foam_scale;
+    // Half a repeat on the waveform is the same, and a quarter one way and three the other its opposite: all of
+    // liquid_waveform_turns are 2 more than a multiple of 4
+    float2 wave = liquid_waveform(uv) - uv;
+    // Against another part of the texture, for as many light patches as dark ones in any texture
+    float light = tex0_height(uv + wave, duvx, duvy);
+    float other = tex0_height(uv + wave + 0.5f, duvx, duvy);
+    float grain = (light - other) / max(light + other, 0.01f) * shoreline_foam_contrast;
+    // Far patches would only flicker: it gets even instead
+    float footprint = sqrt(max(dot(duvx, duvx), dot(duvy, duvy)));
+    float patchy = 1.0f - smoothstep(0.03f, 0.1f, footprint);
+    // Soft at both ends, or the patches would have outlines
+    float cover = smoothstep(-0.3f, 1.1f, 1.1f * shore - 0.3f + lerp(0.25f, grain, patchy));
+    cover *= smoothstep(0.0f, 0.6f, shore);
+    // Never quite gone right at the edge
+    cover = max(cover, 0.4f * smoothstep(0.6f, 1.0f, shore));
+    float around = light + other + tex0_height(uv - wave + float2(0.25f, 0.75f), duvx, duvy)
+                 + tex0_height(uv - wave + float2(0.75f, 0.25f), duvx, duvy);
+    return float2(cover * shoreline_foam_opacity * lerp(0.7f, 1.0f, shoreline_foam_white) * shoreline_foam,
+                  0.25f * around);
+}
+
+float grazing_boost(float grazing)
+{
+    return 1.0f + grazing * grazing * grazing * grazing;
+}
+
+float4 reflection_over(float4 target, float3 reflection, float strength, bool blended)
+{
+    if (!blended) {
+        target.rgb = lerp(target.rgb, reflection, strength);
+        return target;
+    }
+    float alpha = strength + (1.0f - strength) * target.a;
+    target.rgb = (reflection * strength + target.rgb * target.a * (1.0f - strength)) / max(alpha, 1e-4f);
+    target.a = alpha;
+    return target;
+}
+
+float3 to_probe_axes(float3 v)
+{
+    return float3(dot(v, probe_axes[0].xyz), dot(v, probe_axes[1].xyz), dot(v, probe_axes[2].xyz));
+}
+
+// What the reflection probe shows, over the lit color and under the fog. `mask` is specular_tex.
+float4 add_probe_reflection(float4 target, VsOutput input, float3 bump_norm, float3 tex0_rgb, float mask)
+{
+    float3 norm = normalize(input.norm);
+    float3 pixel_pos = input.world_pos_and_depth.xyz;
+    float3 from_eye = normalize(pixel_pos - eye_pos);
+    // A two-sided face can show its back
+    float grazing = 1.0f - saturate(abs(dot(from_eye, norm)));
+    float strength = saturate(probe_strength * mask * grazing_boost(grazing));
+    // The grain that automatic normals make of a texture would only look like noise
+    float3 dir = reflect(from_eye, normal_source < 1.5f ? normalize(bump_norm) : norm);
+    // A bump can turn it into the surface: bounce it back out
+    float3 facing = dot(from_eye, norm) > 0.0f ? -norm : norm;
+    dir -= 2.0f * min(dot(dir, facing), 0.0f) * facing;
+    // At least as blurred as it takes for a pixel not to skip texels
+    float3 turn_x = ddx(dir);
+    float3 turn_y = ddy(dir);
+    float footprint = sqrt(max(dot(turn_x, turn_x), dot(turn_y, turn_y))) * probe_texels_per_radian;
+    float mip = max(probe_mip, log2(max(footprint, 1e-4f)));
+    // From the capture point to where the reflected ray leaves the box. Outside it, the box is taken to be larger, so
+    // that the surface is always inside and nothing jumps where the ray turns along one of the sides.
+    float3 pos = to_probe_axes(pixel_pos);
+    float3 ray = to_probe_axes(dir);
+    float margin = 2.0f * distance(pos, clamp(pos, probe_box_min, probe_box_max));
+    float3 slope = (ray < 0.0f ? -1.0f : 1.0f) * max(abs(ray), 1e-6f);
+    float3 leave = ((slope > 0.0f ? probe_box_max + margin : probe_box_min - margin) - pos) / slope;
+    float3 to_box = pos + ray * min(min(leave.x, leave.y), leave.z) - probe_pos;
+    float3 lookup = to_box.x * probe_axes[0].xyz + to_box.y * probe_axes[1].xyz + to_box.z * probe_axes[2].xyz;
+    float3 reflection = probe_tex.SampleLevel(plane_reflection_samp, lookup, mip).rgb;
+    reflection *= lerp(1.0f, tex0_rgb, probe_metallic);
+    bool blended = probe_surface > 0.5f;
+    // A fading mesh takes its reflection with it
+    return reflection_over(target, reflection, blended ? strength * current_color.a : strength, blended);
+}
+
 // The mirror image over the finished color, stronger at a grazing angle. The reflected scene has its own fog, and its
 // own gas from the plane on.
-float4 add_plane_reflection(float4 target, VsOutput input, float3 bump_norm, float3 gas_color, float gas_transmittance)
+float4 add_plane_reflection(float4 target, VsOutput input, float3 bump_norm, float3 gas_color, float gas_transmittance,
+                            float bare)
 {
     float3 norm = normalize(input.norm);
     bool liquid = reflect_surface > 1.5f;
     float grazing = 1.0f - saturate(dot(normalize(eye_pos - input.world_pos_and_depth.xyz), norm));
     float strength = liquid
-        ? reflect_strength * lerp(liquid_reflect_facing, liquid_reflect_grazing, pow(grazing, liquid_reflect_power))
-        : saturate(reflect_strength * (1.0f + grazing * grazing * grazing * grazing));
+        ? saturate(reflect_strength * bare
+                   * lerp(liquid_reflect_facing, liquid_reflect_grazing, pow(grazing, liquid_reflect_power)))
+        : saturate(reflect_strength * grazing_boost(grazing));
     // The grain that automatic normals make of a texture would only look like noise
     float2 tilt = normal_source < 1.5f ? mul(float4(normalize(bump_norm) - norm, 0.0f), view_mat).xy : 0.0f;
     float2 shift = liquid ? liquid_wave_shift(input, norm, normalize(bump_norm)) : tilt * 0.05f;
@@ -1180,26 +1483,28 @@ float4 add_plane_reflection(float4 target, VsOutput input, float3 bump_norm, flo
     float2 away = view_pos.xy * view_norm.z / view_pos.z - view_norm.xy;
     away *= 2.0f / max(length(away), 0.1f);
     float2 mirror_pos = input.pos.xy + float2(away.x, -away.y);
-    float2 uv = screen_to_mirror.xy + mirror_pos * screen_to_mirror.zw - shift;
-    float3 reflection = plane_reflection_tex.SampleLevel(plane_reflection_samp, uv, 0.0f).rgb;
-    reflection = reflection * gas_transmittance + gas_color;
-    if (reflect_surface < 0.5f) {
-        target.rgb = lerp(target.rgb, reflection, strength);
-        return target;
+    float2 uv = screen_to_mirror.xy + mirror_pos * screen_to_mirror.zw;
+    float4 image = plane_reflection_tex.SampleLevel(plane_reflection_samp, uv - shift, 0.0f);
+    // A wave can reach under a shallow shore, where the image shows nothing or the sky instead of the shore
+    float under = dot(shift / screen_to_mirror.zw, float2(away.x, -away.y));
+    [branch] if (liquid && image.a > 0.01f && under > 0.0f) {
+        float4 still = plane_reflection_tex.SampleLevel(plane_reflection_samp, uv, 0.0f);
+        image = lerp(image, still, saturate(under) * saturate(2.0f * (image.a - still.a)));
     }
-    float alpha = strength + (1.0f - strength) * target.a;
-    target.rgb = (reflection * strength + target.rgb * target.a * (1.0f - strength)) / max(alpha, 1e-4f);
-    target.a = alpha;
-    return target;
+    float3 reflection = image.rgb;
+    reflection = reflection * gas_transmittance + gas_color;
+    return reflection_over(target, reflection, strength, reflect_surface > 0.5f);
 }
 #endif
 
 // Everything after the light is known: self-illumination, emissive override, caustics, entity
-// shadows, liquid and fog, gas, the plane's reflection and colorblind. `norm` shades; input.norm only tells
-// pre-transformed vertices apart. `highlight` is light over the texture's color. `glow` is the least the lit and
-// shadowed color can be, and `emissive` adds to it under the fog. `bump_norm` tilts the reflection.
+// shadows, the probe's reflection, liquid and fog, gas, the plane's reflection and colorblind. `norm` shades;
+// input.norm only tells pre-transformed vertices apart. `highlight` is light over the texture's color. `glow` is the
+// least the lit and shadowed color can be, and `emissive` adds to it under the fog. `bump_norm` tilts the reflections,
+// `probe_mask` is how much of the probe's shows, and `bare` is how much of a liquid neither foam nor a shallow shore
+// takes away.
 float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 light_color, float3 highlight,
-                       float3 norm, float3 bump_norm, float3 glow, float3 emissive)
+                       float3 norm, float3 bump_norm, float3 glow, float3 emissive, float probe_mask, float bare)
 {
     // Self-illumination sets a minimum brightness floor (matches stock engine behavior).
     if (self_illumination > 0.0f) {
@@ -1359,6 +1664,12 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
             }
         }
     }
+
+#if !defined(TERRAIN) && !defined(INSTANCE_LIGHT)
+    [branch] if (probe_strength > 0.0f && disable_textures < 0.5f) {
+        target = add_probe_reflection(target, input, bump_norm, tex0_rgb, probe_mask * bare);
+    }
+#endif
 
     target.rgb = saturate(max(target.rgb, glow) + emissive);
 
@@ -1621,7 +1932,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
 
 #if !defined(TERRAIN) && !defined(INSTANCE_LIGHT)
     [branch] if (reflect_strength > 0.0f && disable_textures < 0.5f) {
-        target = add_plane_reflection(target, input, bump_norm, gas_accumulated, gas_transmittance);
+        target = add_plane_reflection(target, input, bump_norm, gas_accumulated, gas_transmittance, bare);
     }
 #endif
 
@@ -1644,10 +1955,21 @@ float4 main(VsOutput input) : SV_TARGET
 #endif
 
     float2 scaled_uv0 = (input.uv0 + tex0_uv_offset) * tex0_uv_scale;
-    float4 tex0_color = disable_textures > 0.5f ? float4(1.0, 1.0, 1.0, 1.0)
-                                                : tex0.Sample(samp0, scaled_uv0) * float4(tex0_tint, 1.0f);
     float2 scaled_uv0_dx = ddx(scaled_uv0);
     float2 scaled_uv0_dy = ddy(scaled_uv0);
+    float4 tex0_color = float4(1.0f, 1.0f, 1.0f, 1.0f);
+    bool has_waveform = false;
+#ifndef INSTANCE_LIGHT
+    float2 still_uv0 = scaled_uv0;
+    has_waveform = liquid_waveform_amplitude.x > 0.0f && disable_textures < 0.5f;
+    [branch] if (has_waveform) {
+        scaled_uv0 = liquid_waveform(still_uv0);
+        tex0_color = tex0.SampleGrad(samp0, scaled_uv0, scaled_uv0_dx, scaled_uv0_dy) * float4(tex0_tint, 1.0f);
+    }
+#endif
+    if (!has_waveform && disable_textures <= 0.5f) {
+        tex0_color = tex0.Sample(samp0, scaled_uv0) * float4(tex0_tint, 1.0f);
+    }
     float3 world_dx = ddx(input.world_pos_and_depth.xyz);
     float3 world_dy = ddy(input.world_pos_and_depth.xyz);
 #ifndef INSTANCE_LIGHT
@@ -1665,6 +1987,17 @@ float4 main(VsOutput input) : SV_TARGET
                                       scaled_uv0_dy * tex0_size);
     }
     float4 target = input.color * tex0_color * current_color;
+
+    float bare = 1.0f;
+#ifndef INSTANCE_LIGHT
+    float3 swell = float3(0.0f, 0.0f, 0.0f);
+    [branch] if (liquid_swell_height > 0.0f && disable_textures < 0.5f) {
+        swell = liquid_swell(input.world_pos_and_depth.xyz, world_dx, world_dy);
+        target = saturate(target * (1.0f - liquid_swell_shade * dot(swell.xy, liquid_swell_light)));
+        float2 to_eye = normalize(eye_pos - input.world_pos_and_depth.xyz).xz;
+        bare = max(1.0f + liquid_swell_sheen * dot(swell.xy, to_eye), 0.0f);
+    }
+#endif
 
     if (ghost_alpha_ratio > 0.0f) {
         target.a *= input.world_pos_and_depth.y < ghost_fill_y ? 1.0f : ghost_alpha_ratio;
@@ -1755,11 +2088,44 @@ float4 main(VsOutput input) : SV_TARGET
     }
 #ifndef INSTANCE_LIGHT
     [branch] if (reflect_strength > 0.0f && reflect_surface > 1.5f) {
-        bump_norm = liquid_wave_normal(input.norm, scaled_uv0, scaled_uv0_dx, scaled_uv0_dy, world_dx, world_dy);
+        bump_norm = liquid_wave_normal(input.norm, still_uv0, scaled_uv0_dx, scaled_uv0_dy, world_dx, world_dy);
+        bump_norm = normalize(bump_norm - liquid_swell_slope * float3(swell.x, 0.0f, swell.y)) * length(bump_norm);
     }
 #endif
-    return finish_fragment(input, target, tex0_color.rgb, light_color, highlight, input.norm, bump_norm, glow,
-                           emissive);
+    float probe_mask = 1.0f;
+    [branch] if (probe_strength > 0.0f) {
+        probe_mask = specular_tex.SampleGrad(tex0_map_samp, scaled_uv0, scaled_uv0_dx, scaled_uv0_dy).r;
+    }
+#ifndef INSTANCE_LIGHT
+    float2 w_slope = float2(ddx(1.0f / input.world_pos_and_depth.w), ddy(1.0f / input.world_pos_and_depth.w));
+    [branch] if (shoreline_depth > 0.0f) {
+        float pixel_rise = (eye_pos.y - input.world_pos_and_depth.y) * input.world_pos_and_depth.w * length(w_slope);
+        float lap = swell.z * liquid_swell_lap * shoreline_depth;
+        float water_depth = shoreline_water_depth(input, pixel_rise, lap);
+        float fade = smoothstep(0.0f, shoreline_depth, water_depth);
+        target.a *= fade;
+        bare *= fade;
+        [branch] if (shoreline_foam > 0.0f && disable_textures < 0.5f) {
+            float shore = max(saturate(1.0f - water_depth / shoreline_depth),
+                              shoreline_solid_nearby(input, w_slope, pixel_rise, lap));
+            [branch] if (shore > 0.0f) {
+                float2 foam = shoreline_foam_cover(shore, still_uv0, scaled_uv0_dx, scaled_uv0_dy);
+                // As bright as the liquid makes it, so that it doesn't glow in the dark
+                float white = sqrt(foam.y) * brightness(input.color.rgb * current_color.rgb * tex0_tint);
+                float3 foam_color = shoreline_foam_tint * target.rgb + shoreline_foam_whiteness * white;
+                foam_color = saturate(lerp(1.6f * target.rgb, foam_color, shoreline_foam_white));
+                float pixel_size = sqrt(max(dot(world_dx.xz, world_dx.xz), dot(world_dy.xz, world_dy.xz)));
+                foam.x *= smoothstep(0.0f, shoreline_foam_fade * shoreline_depth, water_depth)
+                        * lerp(shoreline_foam_far, 1.0f,
+                               smoothstep(0.0f, shoreline_foam_pixels * pixel_size, shoreline_reach));
+                target = reflection_over(target, foam_color, foam.x, true);
+                bare *= 1.0f - foam.x;
+            }
+        }
+    }
+#endif
+    return finish_fragment(input, target, tex0_color.rgb, light_color, highlight, input.norm, bump_norm, glow, emissive,
+                           probe_mask, bare);
 }
 
 #else
@@ -2263,7 +2629,7 @@ float4 main(VsOutput input) : SV_TARGET
                                        lightmap_relief, ambient_light, shine, highlight);
     }
     return finish_fragment(input, target, albedo, light_color, highlight, n, bump_n, float3(0.0f, 0.0f, 0.0f),
-                           emissive);
+                           emissive, 0.0f, 1.0f);
 }
 
 #endif

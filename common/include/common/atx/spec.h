@@ -62,6 +62,7 @@ inline constexpr std::string_view ATX_KEY_HEIGHT_ENABLED = "enabled";
 
 // [reflect] keys
 inline constexpr std::string_view ATX_KEY_REFLECT_STRENGTH = "strength";
+inline constexpr std::string_view ATX_KEY_REFLECT_METALLIC = "metallic";
 inline constexpr std::string_view ATX_KEY_REFLECT_ENABLED  = "enabled";
 
 // [render] keys
@@ -191,7 +192,8 @@ struct AtxSpec
     struct Reflect
     {
         bool enabled = true;
-        float strength = ATX_DEFAULT_REFLECT_STRENGTH; // 0..1, seen straight on
+        std::optional<float> strength; // 0..1, seen straight on
+        float metallic = 0.0f;         // 0..1, how much the texture's color tints a reflection probe
     };
 
     // Direct3D 11 renderer only

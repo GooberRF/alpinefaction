@@ -95,6 +95,7 @@ namespace gr::d3d11
         depth_srv_.release();
         resolve_vs_.release();
         resolve_ps_.release();
+        resolve_farthest_ps_.release();
         resolve_depth_state_.release();
         resolve_rasterizer_state_.release();
     }
@@ -118,7 +119,8 @@ namespace gr::d3d11
         resolve_vs_ = shader_manager.load_vertex_shader_only(
             get_vertex_shader_filename(VertexShaderId::gamma));
         resolve_ps_ = shader_manager.get_pixel_shader(PixelShaderId::depth_resolve);
-        if (!resolve_vs_ || !resolve_ps_) {
+        resolve_farthest_ps_ = shader_manager.get_pixel_shader(PixelShaderId::depth_resolve_farthest);
+        if (!resolve_vs_ || !resolve_ps_ || !resolve_farthest_ps_) {
             return false;
         }
 
@@ -171,7 +173,7 @@ namespace gr::d3d11
         return true;
     }
 
-    bool SceneDepthCapture::capture(ID3D11DeviceContext* device_context)
+    bool SceneDepthCapture::capture(ID3D11DeviceContext* device_context, bool farthest)
     {
         if (!copy_srv_) {
             return false;
@@ -199,7 +201,7 @@ namespace gr::d3d11
         device_context->IASetInputLayout(nullptr);
         device_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         device_context->VSSetShader(resolve_vs_, nullptr, 0);
-        device_context->PSSetShader(resolve_ps_, nullptr, 0);
+        device_context->PSSetShader(farthest ? resolve_farthest_ps_ : resolve_ps_, nullptr, 0);
         ID3D11ShaderResourceView* depth_srv = depth_srv_;
         device_context->PSSetShaderResources(0, 1, &depth_srv);
 
