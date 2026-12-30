@@ -1100,7 +1100,11 @@ float4 main(VsOutput input) : SV_TARGET
     // screen can be under many layers of such texels.
     clip(min(target.a - max(alpha_test, 0.5f / 255.0f), tex0_color.a - tex0_alpha_test));
 #else
-    clip(min(target.a - alpha_test, tex0_color.a - tex0_alpha_test));
+    // Level decals cover their whole face, most of it with nothing, so return rather than only clip
+    [branch] if (min(target.a - alpha_test, tex0_color.a - tex0_alpha_test) < 0.0f) {
+        discard;
+        return target;
+    }
 #endif
 
     float3 light_color;

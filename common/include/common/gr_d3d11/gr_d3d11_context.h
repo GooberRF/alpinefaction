@@ -139,9 +139,15 @@ namespace gr::d3d11
             int colorblind_mode = engine::colorblind_mode();
             float dynamic_light_ndotl = engine::dynamic_light_ndotl();
             float pixel_light_overbright = g_level_pixel_light_overbright;
-            float alpha_test_threshold = g_alpha_test_threshold;
-            if (force_update_ || current_alpha_test_ != alpha_test || current_fog_allowed_ != fog_allowed || current_color_ != color || current_colorblind_mode_ != colorblind_mode || current_lightmap_only_ != lightmap_only || current_dynamic_lighting_ != dynamic_lighting || current_self_illumination_ != self_illumination || current_apply_light_scale_ != apply_light_scale || current_fixed_light_scale_ != fixed_light_scale || current_emissive_override_ != emissive_override || current_dynamic_light_ndotl_ != dynamic_light_ndotl || current_pixel_light_overbright_ != pixel_light_overbright || current_alpha_test_threshold_ != alpha_test_threshold) {
-                current_alpha_test_ = alpha_test;
+            float alpha_test_threshold = 0.0f;
+            if (alpha_test) {
+                alpha_test_threshold = g_alpha_test_threshold;
+            }
+            else if (mode.get_alpha_blend() == rf::gr::ALPHA_BLEND_ALPHA && mode.get_zbuffer_type() == rf::gr::ZBUFFER_TYPE_READ) {
+                // Half a step of the scene's format: less changes nothing, so the shader can skip it
+                alpha_test_threshold = 0.5f / 255.0f;
+            }
+            if (force_update_ || current_fog_allowed_ != fog_allowed || current_color_ != color || current_colorblind_mode_ != colorblind_mode || current_lightmap_only_ != lightmap_only || current_dynamic_lighting_ != dynamic_lighting || current_self_illumination_ != self_illumination || current_apply_light_scale_ != apply_light_scale || current_fixed_light_scale_ != fixed_light_scale || current_emissive_override_ != emissive_override || current_dynamic_light_ndotl_ != dynamic_light_ndotl || current_pixel_light_overbright_ != pixel_light_overbright || current_alpha_test_threshold_ != alpha_test_threshold) {
                 current_fog_allowed_ = fog_allowed;
                 current_color_ = color;
                 current_colorblind_mode_ = colorblind_mode;
@@ -204,7 +210,6 @@ namespace gr::d3d11
         void update_buffer(ID3D11DeviceContext* device_context);
 
         ComPtr<ID3D11Buffer> buffer_;
-        bool current_alpha_test_ = false;
         bool current_fog_allowed_ = false;
         bool force_update_ = true;
         rf::Color current_color_{255, 255, 255};
