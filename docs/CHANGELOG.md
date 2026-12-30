@@ -34,7 +34,7 @@ Version 1.6.0 (TBD): Not yet released
 [@is-this-c](https://github.com/is-this-c)
 - Speed up drawing smoke and other particles close to the camera, most of all in levels with water when `r_underwater` is 2 or higher (Direct3D 11 renderer only)
 - Speed up drawing levels with water when `r_underwater` is 2 or higher, most of all where water rooms overlap other rooms (Direct3D 11 renderer only)
-- Fix water fog covering what is above the surface when looking out of murky water at `r_underwater` 2 or higher (Direct3D 11 renderer only)
+- Fix water fog and tint covering what is above the surface when looking out of water at `r_underwater` 2 or higher (Direct3D 11 renderer only)
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)

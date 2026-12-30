@@ -187,6 +187,8 @@ namespace gr::d3d11
         void init_scene_texture();
         void init_depth_stencil_buffer(const uint32_t sample_count);
         void flush_outlines_before_2d();
+        void capture_scene_depth();
+        void capture_liquid_tint_depth();
         bool ensure_postfx_source();
         void copy_scene_to_postfx_source();
 
@@ -230,6 +232,8 @@ namespace gr::d3d11
         int liquid_update_frame_ = -1;
         int scene_depth_frame_ = -1;
         bool scene_depth_wanted_ = false;
+        int solid_drawn_frame_ = -1;
+        int liquid_tint_depth_frame_ = -1;
         rf::Player* deferred_reticle_player_ = nullptr;
         int render_target_bm_handle_ = -1;
         bool skip_gamma_pass_ = false;

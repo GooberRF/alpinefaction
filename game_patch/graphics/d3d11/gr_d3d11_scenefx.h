@@ -24,10 +24,12 @@ namespace gr::d3d11
         std::array<float, 4> viewport_rect;
         std::array<float, 4> scope_glass;  // distortion, rim distortion, dispersion, vignette strength
         std::array<float, 4> scope_rim;    // rim start, rim end, vignette start, fringe
+        float depth_sz; float depth_tz; float has_depth; float liquid_sigma;
     };
     static_assert(offsetof(SceneFxBufferData, scope_glass) == 176);
     static_assert(offsetof(SceneFxBufferData, scope_rim) == 192);
-    static_assert(sizeof(SceneFxBufferData) == 208);
+    static_assert(offsetof(SceneFxBufferData, depth_sz) == 208);
+    static_assert(sizeof(SceneFxBufferData) == 224);
     static_assert(sizeof(SceneFxBufferData) % 16 == 0);
 
     // Screen-edge damage feedback, decayed per frame by the renderer.

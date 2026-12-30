@@ -11,8 +11,7 @@ namespace gr::d3d11
 {
     namespace
     {
-        // -> liq_params.xyzw: extinction per unit, per-channel absorb hi/lo, in-scatter depth falloff
-        constexpr float liquid_sigma_k = 3.0f;
+        // -> liq_params.yzw: per-channel absorb hi/lo, in-scatter depth falloff
         constexpr float liquid_absorb_hi = 1.6f;
         constexpr float liquid_absorb_lo = 0.7f;
         constexpr float liquid_depth_darken = 0.04f;

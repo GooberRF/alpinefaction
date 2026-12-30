@@ -1024,6 +1024,29 @@ namespace gr::d3d11
     static CodeInjection sniper_scope_overlay_glass_injection{0x004AC472, scope_glass_pass};
     static CodeInjection precision_scope_overlay_glass_injection{0x004AC86A, scope_glass_pass};
 
+    // The scene is drawn from 0.14 behind the camera position (0x00431C75), which these two tests go by: the one that
+    // turns the liquid's fog on and the one before the tint. Between the two points b0 held the liquid's fog while b6
+    // had the eye in the dry, and all of the level was fogged with it.
+    static rf::Vector3 g_scene_eye_pos;
+
+    static CallHook<bool __fastcall(rf::GRoom*, int, const rf::Vector3*)> gameplay_render_frame_liquid_fog_test_hook{
+        0x00431D2B,
+        [](rf::GRoom* room, int edx, const rf::Vector3* pos) FASTCALL_LAMBDA {
+            // The scene's gr_setup_3d has just run
+            g_scene_eye_pos = underwater_fx_level() >= 2 ? rf::gr::eye_pos : *pos;
+            return gameplay_render_frame_liquid_fog_test_hook.call_target(room, edx, &g_scene_eye_pos);
+        },
+    };
+
+    static CallHook<bool __fastcall(rf::GRoom*, int, const rf::Vector3*)> gameplay_render_frame_liquid_tint_test_hook{
+        0x00432890,
+        [](rf::GRoom* room, int edx, const rf::Vector3* pos) FASTCALL_LAMBDA {
+            // By now the fpgun's gr_setup_3d has replaced gr::eye_pos
+            return gameplay_render_frame_liquid_tint_test_hook.call_target(
+                room, edx, underwater_fx_level() >= 2 ? &g_scene_eye_pos : pos);
+        },
+    };
+
     // Stock clamps the far clip to liquid_visibility while submerged, hidden by its fog being
     // fully opaque there; the exponential fog is not, and leaves what is out of the liquid clear,
     // so the clip would show.
@@ -1432,6 +1455,8 @@ void gr_d3d11_apply_patch()
     hud_weapons_render_reticle_hook.install();
     gameplay_render_frame_fog_off_hook.install();
     gameplay_render_frame_liquid_tint_hook.install();
+    gameplay_render_frame_liquid_fog_test_hook.install();
+    gameplay_render_frame_liquid_tint_test_hook.install();
     gameplay_render_frame_liquid_far_clip_hook.install();
     gameplay_render_frame_liquid_fog_hook.install();
     gameplay_render_frame_liquid_bg_color_hook.install();

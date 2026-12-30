@@ -18,6 +18,9 @@ namespace gr::d3d11
     // collects from the whole level, so long water bodies routinely span more than eight rooms.
     constexpr int max_liquid_volumes = 16;
 
+    // Extinction per unit is this over the liquid's visibility
+    constexpr float liquid_sigma_k = 3.0f;
+
     // How far a submerged camera sees. As far as a dry one: what is out of the liquid can be in view through any amount
     // of it, down to none. Never below stock's value. Zero/negative/NaN pass through to the engine's own handling.
     inline float liquid_far_clip(float liquid_visibility)
