@@ -235,7 +235,7 @@ SamplerComparisonState shadow_sampler : register(s2);
 SamplerState shadow_depth_sampler : register(s3);
 Texture2DArray caustic_tex : register(t3);
 SamplerState   caustic_samp : register(s4);
-Texture3D<float> liquid_mask_tex  : register(t35);
+Texture3D<float2> liquid_mask_tex : register(t35);
 SamplerState     liquid_mask_samp : register(s9);
 // Copy of the scene depth buffer, for the liquid surface pass only.
 Texture2D<float> scene_depth : register(t6);
@@ -416,14 +416,16 @@ float caustic_sample_plane(float2 p, float2 drift, float s0, float s1, float sf,
     return (ca + cb) * 0.5f;
 }
 
-float liquid_mask_at(LiquidMaskRegion m, float3 p)
+// x: how much of the liquid room is at p, y: cells around p's over which that stays the same
+float2 liquid_mask_at(LiquidMaskRegion m, float3 p)
 {
     float3 tc = (p - m.origin) * m.inv_cell;
     if (any(tc < 0.0f) || any(tc > m.dims)) {
-        return 1.0f;
+        return float2(1.0f, 0.0f);
     }
     tc = clamp(tc, 0.5f, m.dims - 0.5f);
-    return liquid_mask_tex.SampleLevel(liquid_mask_samp, (tc + m.atlas_offset) * m.atlas_scale, 0.0f);
+    return liquid_mask_tex.SampleLevel(liquid_mask_samp, (tc + m.atlas_offset) * m.atlas_scale, 0.0f)
+        * float2(1.0f, 255.0f);
 }
 
 // How much of the ray between t0 and t1 lies in the room rather than only in its box
@@ -440,13 +442,23 @@ float liquid_mask_length(LiquidMaskRegion m, float3 origin, float3 dir, float3 i
         float b = min(min(hi.x, hi.y), min(hi.z, t1));
         float span = b - a;
         [branch] if (span > 0.0f) {
-            int steps = (int)clamp(ceil(span * m.inv_cell), 1.0f, 16.0f);
-            float sum = 0.0f;
-            for (int i = 0; i < steps; ++i) {
+            float3 abs_dir = abs(dir);
+            float cells_per_unit = max(abs_dir.x, max(abs_dir.y, abs_dir.z)) * m.inv_cell;
+            float t = a;
+            float inside_len = 0.0f;
+            // Even steps over what is left of the span, except that one goes on for as far as the mask stays the same
+            [loop] for (float steps = clamp(ceil(span * m.inv_cell), 1.0f, 16.0f); steps > 0.5f && t < b; steps -= 1.0f) {
+                float even_step = (b - t) / steps;
+                float t_sample = t + even_step * jitter;
+                float2 s = liquid_mask_at(m, origin + dir * t_sample);
+                // Less the cells filtering reaches, both of the mask at the far end and of the count itself
+                float t_same = t_sample + (s.y - 2.5f) / cells_per_unit;
+                float t_next = min(max(t + even_step, t_same), b);
                 // Half-inside cells border another room and carry no fog
-                sum += saturate(liquid_mask_at(m, origin + dir * (a + span * (i + jitter) / steps)) * 2.0f - 1.0f);
+                inside_len += saturate(s.x * 2.0f - 1.0f) * (t_next - t);
+                t = t_next;
             }
-            len -= span * (1.0f - sum / steps);
+            len -= span - inside_len;
         }
     }
     return len;
@@ -706,7 +718,7 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
             } else {
                 in_volume = all(wp >= v.bbox_min - 0.05f) && all(wp <= v.bbox_max + 0.05f);
                 [branch] if (in_volume && v.mask.enabled > 0.5f) {
-                    in_volume = liquid_mask_at(v.mask, wp + mask_dir * (0.5f / v.mask.inv_cell)) > 0.25f;
+                    in_volume = liquid_mask_at(v.mask, wp + mask_dir * (0.5f / v.mask.inv_cell)).x > 0.25f;
                 }
             }
             bool inside = in_volume && wp.y < v.surface_y - caustic_surface_cutoff;
@@ -851,6 +863,18 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
     // Without any liquid on the way the block below comes to the same as the plain fog after it, and up close there are
     // many layers of particles to pay it for
     through_liquid = through_liquid && (input.liquid_volumes != 0u || liq_eye_under > 0.5f);
+#else
+    // The same goes for whatever has no liquid between it and the eye. A pre-transformed vertex has no position to tell
+    // by, a liquid surface also needs what is behind it, and a sky fragment without liquid in front only has the fog.
+    [branch] if (through_liquid && !is_pretransformed && liquid_surface < 0.5f && liq_eye_under < 0.5f) {
+        float3 seg_min = min(input.world_pos_and_depth.xyz, liq_eye_pos);
+        float3 seg_max = max(input.world_pos_and_depth.xyz, liq_eye_pos);
+        through_liquid = false;
+        for (int li = 0; li < min((int)liq_num_volumes, MAX_LIQUID_VOLUMES) && sky_room < 0.5f; ++li) {
+            through_liquid = through_liquid
+                || (all(seg_min <= liq_volumes[li].bbox_max) && all(seg_max >= liq_volumes[li].bbox_min));
+        }
+    }
 #endif
 
     [branch] if (through_liquid && (!is_pretransformed || can_reconstruct)) {

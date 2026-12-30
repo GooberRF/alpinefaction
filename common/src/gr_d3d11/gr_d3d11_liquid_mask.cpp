@@ -208,6 +208,53 @@ namespace gr::d3d11
             return i > 0.0f ? static_cast<int>(std::min(i, float(n))) : 0;
         }
 
+        // For each cell, how many cells away in any direction the nearest one is that differs in carrying fog, up to
+        // 255. Only cells fully inside carry any.
+        void measure_same_cells(const std::vector<uint8_t>& values, const std::array<int, 3>& dims,
+                                std::vector<uint8_t>& same_cells)
+        {
+            const auto [nx, ny, nz] = dims;
+            const int row = nx;
+            const int slice = nx * ny;
+            same_cells.assign(values.size(), 255);
+            // One pass from each end, over the half of the neighbours it has already been to
+            for (const int dir : {1, -1}) {
+                for (int k = 0; k < nz; ++k) {
+                    const int z = dir > 0 ? k : nz - 1 - k;
+                    for (int j = 0; j < ny; ++j) {
+                        const int y = dir > 0 ? j : ny - 1 - j;
+                        for (int i = 0; i < nx; ++i) {
+                            const int x = dir > 0 ? i : nx - 1 - i;
+                            const int cell = z * slice + y * row + x;
+                            const bool fogged = values[cell] == 255;
+                            int nearest = same_cells[cell];
+                            auto visit = [&](int dx, int dy, int dz) {
+                                const int nbx = x + dx * dir;
+                                const int nby = y + dy * dir;
+                                if (nbx < 0 || nbx >= nx || nby < 0 || nby >= ny) {
+                                    return;
+                                }
+                                const int nb = cell + (dz * slice + dy * row + dx) * dir;
+                                nearest = std::min(nearest, (values[nb] == 255) == fogged ? same_cells[nb] + 1 : 1);
+                            };
+                            if (k > 0) {
+                                for (int dy = -1; dy <= 1; ++dy) {
+                                    for (int dx = -1; dx <= 1; ++dx) {
+                                        visit(dx, dy, -1);
+                                    }
+                                }
+                            }
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                visit(dx, -1, 0);
+                            }
+                            visit(-1, 0, 0);
+                            same_cells[cell] = static_cast<uint8_t>(nearest);
+                        }
+                    }
+                }
+            }
+        }
+
         // Gives the cells whose centers lie in the room the state, or outside from state_top up. The room's faces,
         // its portals among them, enclose it, so a row of cells along x is in the room past an odd number of them.
         // False when its faces take too many steps or crossings to resolve, or the build has run out of steps.
@@ -487,11 +534,15 @@ namespace gr::d3d11
             shared_cell *= cell_growth;
         }
 
-        const size_t row_pitch = size_t(atlas_dims[0]);
+        // A texel is the mask and the count of same cells
+        constexpr size_t texel_size = 2;
+        const size_t row_pitch = size_t(atlas_dims[0]) * texel_size;
         const size_t slice_pitch = row_pitch * size_t(atlas_dims[1]);
         std::vector<uint8_t> atlas(slice_pitch * size_t(atlas_dims[2]), 255);
         std::vector<CellState> states;
         std::vector<CellState> resolved;
+        std::vector<uint8_t> values;
+        std::vector<uint8_t> same_cells;
         float max_cell = 0.0f;
         size_t build_steps = 0;
         for (Plan& plan : plans) {
@@ -572,7 +623,7 @@ namespace gr::d3d11
             // Cells next to another room are marked half inside: the fog ignores them, so filtering never
             // carries it into that room, while caustics still reach the wall. Against a room of the same liquid, its
             // first cells are half inside instead, so one room's fog fades out where the other's fades in.
-            const auto [ox, oy, oz] = plan.atlas_offset;
+            values.resize(resolved.size());
             for (int z = 0; z < nz; ++z) {
                 for (int y = 0; y < ny; ++y) {
                     for (int x = 0; x < nx; ++x) {
@@ -584,7 +635,20 @@ namespace gr::d3d11
                         else if (state == CellState::same_liquid) {
                             value = count_neighbours(resolved, x, y, z, CellState::inside) ? 128 : 0;
                         }
-                        atlas[size_t(oz + z) * slice_pitch + size_t(oy + y) * row_pitch + size_t(ox + x)] = value;
+                        values[index(x, y, z)] = value;
+                    }
+                }
+            }
+            measure_same_cells(values, plan.dims, same_cells);
+
+            const auto [ox, oy, oz] = plan.atlas_offset;
+            for (int z = 0; z < nz; ++z) {
+                for (int y = 0; y < ny; ++y) {
+                    uint8_t* texel = &atlas[size_t(oz + z) * slice_pitch + size_t(oy + y) * row_pitch
+                                            + size_t(ox) * texel_size];
+                    for (int x = 0; x < nx; ++x) {
+                        *texel++ = values[index(x, y, z)];
+                        *texel++ = same_cells[index(x, y, z)];
                     }
                 }
             }
@@ -600,7 +664,7 @@ namespace gr::d3d11
         desc.Height = atlas_dims[1];
         desc.Depth = atlas_dims[2];
         desc.MipLevels = 1;
-        desc.Format = DXGI_FORMAT_R8_UNORM;
+        desc.Format = DXGI_FORMAT_R8G8_UNORM;
         desc.Usage = D3D11_USAGE_IMMUTABLE;
         desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         D3D11_SUBRESOURCE_DATA init_data{atlas.data(), static_cast<UINT>(row_pitch), static_cast<UINT>(slice_pitch)};

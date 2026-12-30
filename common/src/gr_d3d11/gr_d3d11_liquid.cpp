@@ -39,6 +39,27 @@ namespace gr::d3d11
             return std::sqrt(dx * dx + dy * dy + dz * dz);
         }
 
+        // Boxes this near the eye always count as in view: the first-person weapon has a field of view of its own
+        constexpr float liquid_near_dist = 2.0f;
+
+        // False only when the whole box is behind the eye or past one side of the view
+        bool aabb_in_view(const rf::Vector3& bbox_min, const rf::Vector3& bbox_max, const rf::Vector3& eye_pos,
+                          const rf::Matrix3& eye_orient, const Projection& projection)
+        {
+            const rf::Vector3 side = eye_orient.rvec * projection.scale_x();
+            const rf::Vector3 up = eye_orient.uvec * projection.scale_y();
+            const rf::Vector3& forward = eye_orient.fvec;
+            const rf::Vector3 inward_normals[] = {forward, forward + side, forward - side, forward + up, forward - up};
+            return std::ranges::all_of(inward_normals, [&](const rf::Vector3& n) {
+                const rf::Vector3 farthest{
+                    n.x > 0.0f ? bbox_max.x : bbox_min.x,
+                    n.y > 0.0f ? bbox_max.y : bbox_min.y,
+                    n.z > 0.0f ? bbox_max.z : bbox_min.z,
+                };
+                return n.dot_prod(farthest - eye_pos) >= 0.0f;
+            });
+        }
+
         struct LiquidCandidate
         {
             rf::GRoom* room;
@@ -452,11 +473,20 @@ namespace gr::d3d11
 
         // Every nearby liquid room of the reference room's type, nearest first with the reference
         // room pinned to slot 0. The shader sums the ray's time through all of them, so the fogged
-        // length no longer stops at the walls of a single room.
+        // length no longer stops at the walls of a single room. Every pixel pays for each of them,
+        // so rooms out of view are left out.
         LiquidCandidate candidates[max_liquid_volumes];
         int num_volumes = 0;
+        auto in_view = [&](const rf::GRoom* room, float dist) {
+            return dist < liquid_near_dist
+                || aabb_in_view(room->bbox_min, room->bbox_max, eye_pos, eye_orient, out_projection);
+        };
         if (liquid_room) {
-            candidates[num_volumes++] = {liquid_room, 0.0f};
+            const int num_pinned =
+                in_view(liquid_room, aabb_distance(liquid_room->bbox_min, liquid_room->bbox_max, eye_pos)) ? 1 : 0;
+            if (num_pinned) {
+                candidates[num_volumes++] = {liquid_room, 0.0f};
+            }
             auto& all_rooms = engine::level_solid()->all_rooms;
             for (int i = 0; i < all_rooms.size(); ++i) {
                 rf::GRoom* room = all_rooms[i];
@@ -465,7 +495,7 @@ namespace gr::d3d11
                     continue;
                 }
                 float dist = aabb_distance(room->bbox_min, room->bbox_max, eye_pos);
-                if (dist > data.far_clip) {
+                if (dist > data.far_clip || !in_view(room, dist)) {
                     continue;
                 }
                 if (num_volumes == max_liquid_volumes
@@ -473,7 +503,7 @@ namespace gr::d3d11
                     continue;
                 }
                 int slot = std::min(num_volumes, max_liquid_volumes - 1);
-                while (slot > 1 && candidates[slot - 1].dist > dist) {
+                while (slot > num_pinned && candidates[slot - 1].dist > dist) {
                     candidates[slot] = candidates[slot - 1];
                     --slot;
                 }
