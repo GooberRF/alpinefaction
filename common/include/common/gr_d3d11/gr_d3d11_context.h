@@ -497,7 +497,8 @@ namespace gr::d3d11
                 }
                 if (!current_mode_ || current_mode_.value().get_zbuffer_type() != mode.get_zbuffer_type()) {
                     ID3D11DepthStencilState* depth_stencil_state =
-                        state_manager_.lookup_depth_stencil_state(mode.get_zbuffer_type());
+                        state_manager_.lookup_depth_stencil_state(
+                            depth_writes_ ? mode.get_zbuffer_type() : rf::gr::ZBUFFER_TYPE_READ);
                     set_depth_stencil_state(depth_stencil_state);
                 }
                 current_mode_.emplace(mode);
@@ -510,6 +511,15 @@ namespace gr::d3d11
         {
             set_blend_state(state_manager_.get_alpha_to_coverage_blend_state());
             current_mode_.reset();
+        }
+
+        // While off, every mode that set_mode applies tests depth without writing it. The alpha test stays the mode's.
+        void set_depth_writes(bool enabled)
+        {
+            if (depth_writes_ != enabled) {
+                depth_writes_ = enabled;
+                current_mode_.reset();
+            }
         }
 
         void set_sampler_states(std::array<ID3D11SamplerState*, 2> sampler_states)
@@ -943,6 +953,7 @@ namespace gr::d3d11
         std::optional<ID3D11ShaderResourceView*> current_detail_srv_;
         D3D11_CULL_MODE current_cull_mode_ = D3D11_CULL_NONE;
         std::optional<rf::gr::Mode> current_mode_;
+        bool depth_writes_ = true;
         bool picmip_active_ = false;
         bool current_picmip_active_ = false;
         std::array<ID3D11SamplerState*, 2> current_sampler_states_ = {nullptr, nullptr};

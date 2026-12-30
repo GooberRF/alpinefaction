@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <map>
 #include <memory>
+#include <utility>
 #include <common/ComPtr.h>
 #include <xlog/xlog.h>
 #include <gr_d3d11_engine.h>
@@ -205,11 +206,29 @@ namespace gr::d3d11
         std::array<int, 2> textures;
         rf::gr::Mode mode;
         bool detail; // false for level decals
+        bool in_depth_range = false; // SolidBatches::depth has its faces
+    };
+
+    // Also true for a handle that isn't known
+    static bool can_be_atx(int bm)
+    {
+        const int slot = rf::bm::handle_to_index(bm);
+        return !rf::bm::bitmaps || slot < 0 || slot >= rf::bm::num_cache_slots
+            || rf::bm::bitmaps[slot].bm_type == rf::bm::TYPE_ATX;
+    }
+
+    // Indices of the opaque faces that write depth all over, for a draw without a pixel shader
+    struct SolidDepthRange
+    {
+        int start_index = 0;
+        int num_indices = 0;
     };
 
     class SolidBatches
     {
     public:
+        SolidDepthRange depth;
+
         std::vector<SolidBatch>& get_batches(FaceRenderType render_type)
         {
             if (render_type == FaceRenderType::alpha) {
@@ -260,6 +279,8 @@ namespace gr::d3d11
         {}
 
         void render(FaceRenderType what, RenderContext& context);
+        // Draws only the depth of the opaque faces, for the render() of them that follows to shade just what is seen
+        void render_depth(RenderContext& context);
         void render_overlay(SolidOverlay what, RenderContext& context, std::span<const int> hidden_edge_face_ids);
 
         bool has_batches(FaceRenderType what)
@@ -288,7 +309,19 @@ namespace gr::d3d11
         SolidBatches batches_;
         SolidGeometryBuffers geometry_buffers_;
         SolidOverlayIndices overlay_;
+        // Set by render_depth until the opaque faces are drawn
+        bool depth_drawn_ = false;
     };
+
+    void GRenderCache::render_depth(RenderContext& render_context)
+    {
+        if (batches_.depth.num_indices == 0) {
+            return;
+        }
+        geometry_buffers_.bind_buffers(render_context);
+        render_context.draw_indexed(batches_.depth.num_indices, batches_.depth.start_index, 0);
+        depth_drawn_ = true;
+    }
 
     void GRenderCache::render(FaceRenderType what, RenderContext& render_context)
     {
@@ -309,7 +342,10 @@ namespace gr::d3d11
         // engine's synthesised page, whose texture it never writes. -1 resolves to the neutral
         // grey the shader doubles to 1, so what has no alpine chart there renders fullbright.
         const int synth_page_bm = engine::af_lightmap_synthesized_page_bm();
+        const bool depth_drawn = what == FaceRenderType::opaque && std::exchange(depth_drawn_, false);
         for (SolidBatch& b : batches) {
+            // Off lets the GPU test depth before it runs the pixel shader, which has a clip()
+            render_context.set_depth_writes(!depth_drawn || !b.in_depth_range);
             bool lightmap_only = rf::gr::show_lightmaps && what != FaceRenderType::alpha;
             render_context.set_mode(b.mode, {255, 255, 255, 255}, lightmap_only);
             const int lightmap_bm = synth_page_bm != -1 && b.textures[1] == synth_page_bm ? -1 : b.textures[1];
@@ -319,6 +355,7 @@ namespace gr::d3d11
             render_context.set_textures(b.textures[0], lightmap_bm, b.detail, detail_material);
             render_context.draw_indexed(b.num_indices, b.start_index, b.base_vertex);
         }
+        render_context.set_depth_writes(true);
         render_context.set_suppress_texture_uv_scale(false);
     }
 
@@ -830,6 +867,18 @@ namespace gr::d3d11
                 );
             }
         }
+        // Not of level decals, which lie on these
+        std::vector<uint32_t> depth_ib;
+        for (SolidBatch& batch : batches.get_batches(FaceRenderType::opaque)) {
+            // An ATX can have an alpha test, also once it is reloaded
+            if (batch.mode.get_zbuffer_type() == rf::gr::ZBUFFER_TYPE_FULL
+                && !can_be_atx(batch.textures[0])) {
+                batch.in_depth_range = true;
+                for (int i = 0; i < batch.num_indices; ++i) {
+                    depth_ib.push_back(ib_data[batch.start_index + i] + batch.base_vertex);
+                }
+            }
+        }
         std::vector<rf::Vector2> derived_uvs;
         for (auto& e : batched_decal_polys_) {
             const GRenderCacheBuilder::DecalPolyBatchKey& key = e.first;
@@ -912,6 +961,8 @@ namespace gr::d3d11
                     static_cast<int>(num_indices), static_cast<int>(base_vertex), terrain, crater_texture});
             }
         }
+        batches.depth = {static_cast<int>(ib_data.size()), static_cast<int>(depth_ib.size())};
+        ib_data.insert(ib_data.end(), depth_ib.begin(), depth_ib.end());
         SolidOverlayIndices overlay;
         std::stable_sort(edge_loops.begin(), edge_loops.end(),
             [](const EdgeLoop& a, const EdgeLoop& b) { return a.face_id < b.face_id; });
@@ -1999,10 +2050,11 @@ namespace gr::d3d11
 
         before_render(rf::zero_vector, rf::identity_matrix);
 
+        opaque_draws_.clear();
         for (int i = 0; i < num_rooms; ++i) {
             auto room = rooms[i];
 
-            render_room_faces(solid, room, FaceRenderType::opaque);
+            opaque_draws_.push_back({room, false});
             const bool holds_detail_rooms = get_or_create_normal_room_cache(solid, room)->holds_detail_rooms();
 
             // Note: calling set_currently_rendered_room could improve culling here but it breaks some levels
@@ -2024,8 +2076,17 @@ namespace gr::d3d11
                 // rooms go by this pass's own rooms instead.
                 if (!rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max)
                     && claim_detail_room(detail_rooms_drawn_, detail_room)) {
-                    render_detail(solid, detail_room, false);
+                    opaque_draws_.push_back({detail_room, true});
                 }
+            }
+        }
+        render_depth(solid);
+        for (const OpaqueDraw& draw : opaque_draws_) {
+            if (draw.detail) {
+                render_detail(solid, draw.room, false);
+            }
+            else {
+                render_room_faces(solid, draw.room, FaceRenderType::opaque);
             }
         }
         if (bound_terrain_ >= 0) {
@@ -2042,6 +2103,22 @@ namespace gr::d3d11
 
         rf::gr::light_filter_reset();
         render_context_.update_lights();
+    }
+
+    // The rooms come in no order that has the nearest first, and the pixel shader is costly, so it should not run for
+    // walls that others hide
+    void SolidRenderer::render_depth(rf::GSolid* solid)
+    {
+        render_context_.set_mode(rf::gr::solid_mode);
+        render_context_.set_pixel_shader(nullptr);
+        for (const OpaqueDraw& draw : opaque_draws_) {
+            GRenderCache* cache = draw.detail ? get_or_create_detail_room_cache(solid, draw.room)
+                                              : get_or_create_normal_room_cache(solid, draw.room)->current(device_);
+            if (cache) {
+                cache->render_depth(render_context_);
+            }
+        }
+        render_context_.set_pixel_shader(render_context_.has_gas_regions() ? pixel_shader_ : pixel_shader_no_gas_);
     }
 
     void SolidRenderer::before_render(const rf::Vector3& pos, const rf::Matrix3& orient)
