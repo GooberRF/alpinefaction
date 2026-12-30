@@ -131,10 +131,13 @@ namespace gr::d3d11
         void render_movable_solid_dynamic_decals(rf::GSolid* solid, const rf::Vector3& pos, const rf::Matrix3& orient, bool opaque_faces, bool alpha_faces);
         void before_render_decals();
         void after_render_decals();
-        RoomRenderCache* get_or_create_normal_room_cache(rf::GSolid* solid, rf::GRoom* room);
+        // with_detail_rooms: for the sky pass, which draws only this cache; it keeps the detail rooms' faces
+        // from then on
+        RoomRenderCache* get_or_create_normal_room_cache(rf::GSolid* solid, rf::GRoom* room,
+                                                         bool with_detail_rooms = false);
         GRenderCache* get_or_create_detail_room_cache(rf::GSolid* solid, rf::GRoom* room);
         GRenderCache* get_or_create_movable_solid_cache(rf::GSolid* solid);
-        bool claim_terrain_chunk(std::vector<int>& stamps, const rf::GRoom* room);
+        bool claim_detail_room(std::vector<int>& stamps, const rf::GRoom* room);
         bool terrain_chunk_drawn(const rf::GRoom* room) const;
         void collect_decoration_chunk(const rf::GRoom* room, const rf::GRoom* portal_room);
 
@@ -149,10 +152,10 @@ namespace gr::d3d11
         // Terrain whose inputs are bound this pass (-1 for none), and the crater texture bound with it
         int bound_terrain_ = -1;
         int bound_crater_texture_ = no_crater_texture;
-        // render_solid pass number, and per room_index the pass that last drew each terrain chunk
-        // and its decals: a chunk is drawn once per pass, whichever room of the pass lists it first.
-        int terrain_pass_ = 0;
-        std::vector<int> terrain_drawn_;
+        // Pass number of render_solid / render_overlay, and per room_index the pass that last drew each detail room or
+        // a terrain chunk's decals, or found its decorations: each once per pass, whichever room lists it first.
+        int draw_pass_ = 0;
+        std::vector<int> detail_rooms_drawn_;
         std::vector<int> terrain_decals_drawn_;
         std::vector<int> terrain_decorations_seen_;
         std::vector<AlpineTerrainRoomRef> decoration_chunks_;

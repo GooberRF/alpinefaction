@@ -34,7 +34,6 @@ Version 1.6.0 (TBD): Not yet released
 [@is-this-c](https://github.com/is-this-c)
 - Speed up drawing smoke and other particles close to the camera, most of all in levels with water when `r_underwater` is 2 or higher (Direct3D 11 renderer only)
 - Speed up drawing levels with water when `r_underwater` is 2 or higher, most of all where water rooms overlap other rooms (Direct3D 11 renderer only)
-- Fix water fog and tint covering what is above the surface when looking out of water at `r_underwater` 2 or higher (Direct3D 11 renderer only)
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -62,6 +61,13 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `Reload Textures` in the level editor not showing a different first frame set in an ATX texture
 - Fix a level editor crash or freeze when a `tga` texture is resized or deleted while it is loaded
 - Fix `Reload Textures` in the level editor never picking up an added texture after an earlier reload without it
+- Fix `Rope Emitter` decorations twitching as a hanging rope comes to rest
+- Fix a memory leak on every HTTP request under Wine that could run dedicated servers out of memory
+- Fix solid detail brushes appearing too bright in the level editor's see-through view (Direct3D 11 renderer only)
+
+[@is-this-c](https://github.com/is-this-c)
+- Fix solid detail brushes being drawn twice in the game and the level editor, which slowed down levels with many of them (Direct3D 11 renderer only)
+- Fix water fog and tint covering what is above the surface when looking out of water at `r_underwater` 2 or higher (Direct3D 11 renderer only)
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

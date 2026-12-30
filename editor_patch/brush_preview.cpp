@@ -58,23 +58,23 @@ void mix(uint32_t& hash, const void* data, size_t size)
     }
 }
 
-// A brush's node, placement, shape and hiding, mixed into an FNV-1a fingerprint
+// A brush's node, placement, shape and locking, mixed into an FNV-1a fingerprint
 void mix_brush(uint32_t& hash, const BrushNode& brush)
 {
     const BrushNode* node = &brush;
     const auto* geometry = static_cast<const GSolid*>(brush.geometry);
     const int faces = geometry ? geometry->face_list_count : -1;
-    const bool hidden = brush.state == BRUSH_STATE_HIDDEN;
+    const bool locked = brush.state == BRUSH_STATE_LOCKED;
     mix(hash, &node, sizeof(node));
     mix(hash, &brush.pos, sizeof(brush.pos));
     mix(hash, &brush.orient, sizeof(brush.orient));
     mix(hash, &geometry, sizeof(geometry));
     mix(hash, &faces, sizeof(faces));
     mix(hash, &brush.is_portal, sizeof(brush.is_portal));
-    mix(hash, &hidden, sizeof(hidden));
+    mix(hash, &locked, sizeof(locked));
 }
 
-// Of every brush, so one added, moved or hidden without an undo step is noticed; edits inside a shape push an undo
+// Of every brush, so one added, moved or locked without an undo step is noticed; edits inside a shape push an undo
 // step, and a Build ends with brush_preview_build_ended
 uint32_t brushes_fingerprint(CDedLevel& level)
 {
@@ -141,7 +141,7 @@ bool brush_changed_since_build(BrushNode& brush, const std::unordered_map<int, s
     });
 }
 
-// Brushes changed since the last Build, and the selected ones while Brush or Group mode transforms them, but not hidden
+// Brushes changed since the last Build, and the selected ones while Brush or Group mode transforms them, but not locked
 // ones, portals, nor moving group brushes, which stock draws textured already. Their face ids are left out of the
 // level geometry, less those another brush has too.
 void refresh_preview(CDedLevel& level)
@@ -166,7 +166,7 @@ void refresh_preview(CDedLevel& level)
         if (!geometry) {
             return;
         }
-        const bool previewed = brush.state != BRUSH_STATE_HIDDEN && !brush.is_portal &&
+        const bool previewed = brush.state != BRUSH_STATE_LOCKED && !brush.is_portal &&
                                ((moving_selection && brush.state == BRUSH_STATE_SELECTED) ||
                                 brush_changed_since_build(brush, built)) &&
                                !level.brush_in_moving_group(&brush);
