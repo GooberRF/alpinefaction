@@ -583,6 +583,11 @@ namespace gr::d3d11::engine
         return false;
     }
 
+    inline bool bitmap_dynamic([[maybe_unused]] int bm_handle)
+    {
+        return false;
+    }
+
     inline const AtxSpec::Render* texture_render_params(int bm_handle)
     {
         return editor_atx_render_params(bm_handle);

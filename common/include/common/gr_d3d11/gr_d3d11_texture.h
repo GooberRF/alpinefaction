@@ -1,6 +1,7 @@
 #pragma once
 
 #include <unordered_map>
+#include <vector>
 #include <d3d11.h>
 #include <common/ComPtr.h>
 #include <gr_d3d11_engine.h>
@@ -165,6 +166,8 @@ namespace gr::d3d11
             int bm_handle = -1;
             DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
             ComPtr<ID3D11Texture2D> cpu_texture;
+            // What a write-only lock of a dynamic bitmap hands out, uploaded by the unlock
+            std::vector<rf::ubyte> dynamic_pixels;
             ComPtr<ID3D11Texture2D> gpu_texture;
             ComPtr<ID3D11Texture2D> gpu_ms_texture;
             ComPtr<ID3D11RenderTargetView> render_target_view;
@@ -196,6 +199,8 @@ namespace gr::d3d11
         Texture create_texture(int bm_handle, rf::bm::Format fmt, int w, int h, rf::ubyte* bits, rf::ubyte* pal, int mip_levels, bool staging, int src_w = 0, int src_h = 0);
         Texture create_texture_auto_mips(int bm_handle, rf::bm::Format fmt, int w, int h, rf::ubyte* bits, rf::ubyte* pal);
         Texture create_render_target(int bm_handle, int w, int h);
+        bool lock_dynamic(int bm_handle, int w, int h, rf::gr::LockInfo* lock);
+        void update_auto_mips(int bm_handle, Texture& texture);
         Texture load_texture(int bm_handle, bool staging);
         std::pair<DXGI_FORMAT, rf::bm::Format> determine_supported_texture_format(rf::bm::Format fmt);
         std::pair<DXGI_FORMAT, rf::bm::Format> get_supported_texture_format(rf::bm::Format fmt);

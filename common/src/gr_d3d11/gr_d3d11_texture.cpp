@@ -555,6 +555,35 @@ namespace gr::d3d11
         }
     }
 
+    // Mapping a staging texture waits until the GPU has done the copy from its last unlock, so a bitmap rewritten
+    // every frame is written in RAM instead
+    bool TextureManager::lock_dynamic(int bm_handle, int w, int h, rf::gr::LockInfo* lock)
+    {
+        Texture& texture = get_or_load_texture(bm_handle, false);
+        if (!texture.gpu_texture && texture.cpu_texture) {
+            texture.init_gpu_texture(device_, device_context_);
+        }
+        if (!texture.gpu_texture) {
+            xlog::warn("Attempted to lock dynamic texture without GPU resource {}", texture.bm_handle);
+            return false;
+        }
+
+        D3D11_TEXTURE2D_DESC desc;
+        texture.gpu_texture->GetDesc(&desc);
+        const rf::bm::Format format = get_bm_format(desc.Format);
+        const int pitch = bm_calculate_pitch(desc.Width, format);
+        texture.dynamic_pixels.resize(pitch * bm_calculate_rows(desc.Height, format));
+
+        lock->bm_handle = bm_handle;
+        lock->section = 0;
+        lock->format = format;
+        lock->data = texture.dynamic_pixels.data();
+        lock->w = w;
+        lock->h = h;
+        lock->stride_in_bytes = pitch;
+        return true;
+    }
+
     bool TextureManager::lock(int bm_handle, int section, rf::gr::LockInfo *lock)
     {
         if (section != 0) {
@@ -565,6 +594,10 @@ namespace gr::d3d11
         rf::bm::get_dimensions(bm_handle, &w, &h);
         if (w == 0 || h == 0) {
             return false;
+        }
+
+        if (lock->mode == rf::gr::LOCK_WRITE_ONLY && engine::bitmap_dynamic(bm_handle)) {
+            return lock_dynamic(bm_handle, w, h, lock);
         }
 
         Texture& texture = get_or_load_texture(bm_handle, true);
@@ -603,21 +636,33 @@ namespace gr::d3d11
         }
         xlog::trace("unlocking texture: handle {} format {} size {}x{} data {}", lock->bm_handle, lock->format, lock->w, lock->h, lock->data);
         Texture& texture = get_or_load_texture(lock->bm_handle, true);
-        if (texture.cpu_texture) {
+        if (lock->data && lock->data == texture.dynamic_pixels.data()) {
+            device_context_->UpdateSubresource(texture.gpu_texture, 0, nullptr, lock->data, lock->stride_in_bytes, 0);
+            // Out of date now; a lock that reads makes a new one from the GPU texture
+            texture.cpu_texture = nullptr;
+            update_auto_mips(lock->bm_handle, texture);
+        }
+        else if (texture.cpu_texture) {
             device_context_->Unmap(texture.cpu_texture, 0);
             if (lock->mode != rf::gr::LOCK_READ_ONLY && texture.gpu_texture) {
                 device_context_->CopySubresourceRegion(texture.gpu_texture, 0, 0, 0, 0, texture.cpu_texture, 0, nullptr);
-                // The copy above only refreshes mip 0, so the rest of the chain is now stale.
-                if (engine::bitmap_auto_mips(lock->bm_handle)) {
-                    D3D11_TEXTURE2D_DESC desc{};
-                    texture.gpu_texture->GetDesc(&desc);
-                    if (desc.MiscFlags & D3D11_RESOURCE_MISC_GENERATE_MIPS) {
-                        ID3D11ShaderResourceView* srv = texture.get_or_create_texture_view(device_, device_context_);
-                        if (srv) {
-                            device_context_->GenerateMips(srv);
-                        }
-                    }
-                }
+                update_auto_mips(lock->bm_handle, texture);
+            }
+        }
+    }
+
+    // An unlock only refreshes mip 0, so the rest of the chain is stale after it
+    void TextureManager::update_auto_mips(int bm_handle, Texture& texture)
+    {
+        if (!engine::bitmap_auto_mips(bm_handle)) {
+            return;
+        }
+        D3D11_TEXTURE2D_DESC desc{};
+        texture.gpu_texture->GetDesc(&desc);
+        if (desc.MiscFlags & D3D11_RESOURCE_MISC_GENERATE_MIPS) {
+            ID3D11ShaderResourceView* srv = texture.get_or_create_texture_view(device_, device_context_);
+            if (srv) {
+                device_context_->GenerateMips(srv);
             }
         }
     }

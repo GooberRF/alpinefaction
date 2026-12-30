@@ -114,6 +114,8 @@ namespace gr::d3d11::engine
     int substitute_bitmap(int bm_handle);
     // True when the bitmap's mip chain is to be built on the GPU
     bool bitmap_auto_mips(int bm_handle);
+    // Whether every write-only lock rewrites the whole bitmap
+    bool bitmap_dynamic(int bm_handle);
     // An ATX texture's [render] options, null for none (called per texture change)
     const AtxSpec::Render* texture_render_params(int bm_handle);
 
