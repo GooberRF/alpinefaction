@@ -64,6 +64,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix `Rope Emitter` decorations twitching as a hanging rope comes to rest
 - Fix a memory leak on every HTTP request under Wine that could run dedicated servers out of memory
 - Fix solid detail brushes appearing too bright in the level editor's see-through view (Direct3D 11 renderer only)
+- Fix level editor sometimes crashing when moving vertices after using `Collapse` in vertex mode
 - Fix level editor crashing when moving or deleting particle emitters in levels with more than 128 of them
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
