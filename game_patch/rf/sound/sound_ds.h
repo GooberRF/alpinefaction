@@ -83,6 +83,7 @@ namespace rf
     static auto& ds_streams = addr_as_ref<DsStream[16]>(0x01D4F110);
 
     static auto snd_ds_close_channel = addr_as_ref<bool(int channel)>(0x00521930);
+    static auto snd_ds_close = addr_as_ref<void()>(0x00521840);
     static auto snd_ds_channel_is_playing = addr_as_ref<bool(int channel)>(0x005224D0);
     static auto snd_ds_channel_is_paused = addr_as_ref<bool(int channel)>(0x00522500);
     static auto snd_ds_get_channel = addr_as_ref<int(int sig)>(0x00522F30);
@@ -90,6 +91,8 @@ namespace rf
     static auto snd_ds_play_3d = addr_as_ref<int(int sid, const Vector3& pos, const Vector3& vel, float min_dist, float max_dist, float volume, bool is_looping, float unused)>(0x005222B0);
     static auto snd_ds_set_volume = addr_as_ref<void(int sig, float volume)>(0x00522D30);
     static auto snd_ds_play = addr_as_ref<int(int buf_id, float volume, float pan, bool is_looping, float unused)>(0x005226B0);
+    static auto snd_ds_init_device =
+        addr_as_ref<int(HWND hwnd, int sample_rate, int bits_per_sample, int channels, bool use_ds3d, bool use_a3d, bool use_eax)>(0x00521340);
 
     // Linear volume (0-1) to the IDirectSoundBuffer::SetVolume attenuation every channel volume goes through
     static auto snd_ds_volume_to_db = addr_as_ref<int(float volume)>(0x00522420);
