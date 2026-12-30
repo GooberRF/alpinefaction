@@ -637,7 +637,7 @@ static_assert(offsetof(DedGeoRegion, height) == 0x9C);
 static_assert(offsetof(DedGeoRegion, width) == 0xA0);
 static_assert(offsetof(DedGeoRegion, depth) == 0xA4);
 
-// Partial. The ctor (0x0044EC20) takes `emitter` from the 128-slot pool (0x00481E10), NULL when it is full.
+// Partial. The ctor (0x0044EC20) takes `emitter` from the emitter pool (0x00481E10), NULL when it is full.
 struct DedParticleEmitter : DedObject
 {
     void* emitter; // 0x94

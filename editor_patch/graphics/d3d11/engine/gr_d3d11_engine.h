@@ -228,9 +228,12 @@ static_assert(offsetof(rf::VfxSfxoRenderObj, pivot) == offsetof(EditorVfxPart, p
 static_assert(offsetof(rf::VfxSfxoRenderObj, width) == offsetof(EditorVfxPart, width));
 static_assert(offsetof(rf::VfxSfxoRenderObj, height) == offsetof(EditorVfxPart, height));
 static_assert(offsetof(rf::VfxSfxoRenderObj, vertex_positions) == offsetof(EditorVfxPart, vertex_positions));
+static_assert(sizeof(rf::ParticleEmitter) == sizeof(EditorParticleEmitter));
 static_assert(offsetof(rf::ParticleEmitter, min_spawn_delay) == offsetof(EditorParticleEmitter, min_spawn_delay));
 static_assert(offsetof(rf::ParticleEmitter, max_spawn_delay) == offsetof(EditorParticleEmitter, max_spawn_delay));
 static_assert(offsetof(rf::ParticleEmitter, emitter_flags) == offsetof(EditorParticleEmitter, emitter_flags));
+static_assert(offsetof(rf::ParticleEmitter, next) == offsetof(EditorParticleEmitter, next));
+static_assert(offsetof(rf::ParticleEmitter, prev) == offsetof(EditorParticleEmitter, prev));
 static_assert(offsetof(rf::ParticleEmitter, spawn_timer) == offsetof(EditorParticleEmitter, spawn_timer));
 static_assert(offsetof(rf::Particle, vel) == offsetof(EditorParticle, velocity));
 

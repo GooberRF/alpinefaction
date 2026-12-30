@@ -2577,7 +2577,7 @@ bool level_has_object_class(const CDedLevel* level, const VString& class_name,
 // changes (lights, nav points, particle emitters, gas regions, decals); no-ops for every other type.
 static auto& ded_object_pos_changed = addr_as_ref<void __stdcall(DedObject* obj)>(0x0042A390);
 static auto& ded_object_orient_changed = addr_as_ref<void __stdcall(DedObject* obj)>(0x0042A460);
-// Both updaters write through these without a check; stock never moves one that lacks it.
+// Both updaters write through these without a check.
 inline bool ded_object_updaters_safe(const DedObject& obj)
 {
     if (obj.type == DedObjectType::DED_PARTICLE_EMITTER) {
