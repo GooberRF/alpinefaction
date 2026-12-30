@@ -18,15 +18,21 @@ namespace gr::d3d11
     // collects from the whole level, so long water bodies routinely span more than eight rooms.
     constexpr int max_liquid_volumes = 16;
 
-    // Never below stock's value, and only up to the far clip each frame starts with.
-    // Zero/negative/NaN pass through to the engine's own handling.
-    constexpr float liquid_far_clip_scale = 4.0f;
+    // How far a submerged camera sees. As far as a dry one: what is out of the liquid can be in view through any amount
+    // of it, down to none. Never below stock's value. Zero/negative/NaN pass through to the engine's own handling.
     inline float liquid_far_clip(float liquid_visibility)
     {
         if (!(liquid_visibility > 0.0f)) {
             return liquid_visibility;
         }
-        return std::max(liquid_visibility, std::min(liquid_visibility * liquid_far_clip_scale, engine::level_default_far_clip()));
+        return std::max(liquid_visibility, engine::level_default_far_clip());
+    }
+
+    // Where the linear fog ends that stands in for the liquid's own on draws without a depth
+    constexpr float liquid_fog_far_scale = 4.0f;
+    inline float liquid_fog_far(float liquid_visibility)
+    {
+        return std::min(liquid_visibility * liquid_fog_far_scale, liquid_far_clip(liquid_visibility));
     }
 
     // Box arrives pre-expanded and already capped at the surface plane
