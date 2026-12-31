@@ -25,6 +25,7 @@
 #include "salvage.h"
 #include "demo/demo.h"
 #include "../fflink/afstats_events.h"
+#include "../graphics/gr.h"
 #include "../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../hud/hud.h"
 #include "../hud/hud_internal.h"
@@ -341,6 +342,7 @@ CodeInjection entity_process_powerup_light_injection{
         ep->powerup_light_handle = rf::gr::light_create_point(&ep->pos, rf::gr::powerup_light_radius,
             g_holder_light_intensity, color->red / 255.0f, color->green / 255.0f, color->blue / 255.0f, true,
             rf::gr::SHADOWCAST_EDITOR, 0);
+        gr_light_mark_glow(ep->powerup_light_handle, ep->handle);
         regs.eip = 0x0041EE2A;
     },
     false,

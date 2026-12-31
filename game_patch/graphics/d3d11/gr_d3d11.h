@@ -1,17 +1,23 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 #include <d3d11.h>
 #include <common/ComPtr.h>
 #include <common/DynamicLinkLibrary.h>
 #include <xlog/xlog.h>
 #include "../../rf/gr/gr.h"
+#include "../../rf/math/plane.h"
 #include "../../rf/os/frametime.h"
 #include <common/gr_d3d11/gr_d3d11_util.h>
+#include <common/gr_d3d11/gr_d3d11_light_grid.h>
 #include <common/gr_d3d11/gr_d3d11_transform.h>
 #include <common/gr_d3d11/gr_d3d11_liquid.h>
 #include "gr_d3d11_scenefx.h"
+#include "gr_d3d11_light_shadow.h"
 
 namespace rf
 {
@@ -53,6 +59,7 @@ namespace gr::d3d11
     class VfxMeshRenderer;
     class GammaPass;
     struct UiSdfDraw;
+    struct PlaneReflection;
 
     class Renderer
     {
@@ -106,6 +113,31 @@ namespace gr::d3d11
         bool update_weather_columns(int slot, int num_cells, int first, const std::vector<WeatherColumn>& cells);
         void release_weather_columns();
         bool draw_weather(const WeatherDraw& draw);
+        // Everything drawn from here to end_mirror_pass is the scene behind a mirror for the view from main_eye_pos
+        void begin_mirror_pass(const rf::Plane& plane, const rf::Vector3& main_eye_pos);
+        void end_mirror_pass();
+        // The mirror images the main view shows, until the next flip or render target change
+        void set_plane_reflections(std::span<const PlaneReflection> reflections);
+
+        bool in_mirror_pass() const
+        {
+            return mirror_pass_main_eye_.has_value();
+        }
+
+        // Everything drawn from here to end_probe_capture is a view a reflection probe is to hold
+        void begin_probe_capture();
+        void end_probe_capture();
+        // Makes a finished render target a face of a cube map. False if there can't be one.
+        bool store_probe_face(int cube, int face, int bm_handle);
+        // Call once all faces are stored
+        void finish_probe_cube(int cube);
+        void release_probe_cubes();
+
+        bool in_probe_capture() const
+        {
+            return in_probe_capture_;
+        }
+
         void render_sky_room(rf::GRoom *room, rf::Vector3& out_sky_transform_pos, rf::Matrix3& out_sky_transform_orient);
         void render_room_liquid_surface(rf::GSolid* solid, rf::GRoom* room);
         void render_room_decoration_edges(rf::GSolid* solid, rf::GRoom* room);
@@ -118,10 +150,10 @@ namespace gr::d3d11
                                       const std::vector<std::uint8_t>& blocks);
         void release_af_lightmap_atlas();
         bool af_lightmap_atlas_live() const;
-        void render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, bool skip_ambient_cache = false);
-        void render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, bool skip_ambient_cache = false);
+        void render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache = false);
+        void render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache = false);
         void clear_vif_cache(rf::VifLodMesh *lod_mesh);
-        void render_vfx(rf::VfxSfxoRenderObj* obj, float frame);
+        void render_vfx(rf::VfxSfxoRenderObj* obj, float frame, PointLights point_lights);
         void fog_set();
         void page_in_v3d_mesh(rf::VifLodMesh* lod_mesh, rf::MeshMaterial* materials = nullptr, int num_materials = 0);
         void page_in_character_mesh(rf::VifLodMesh* lod_mesh);
@@ -166,6 +198,12 @@ namespace gr::d3d11
             object_room_uid_ = room_uid;
         }
 
+        // Where the object whose draw is running is, null outside of one. Returns the one before.
+        const rf::Vector3* set_object_pos(const rf::Vector3* pos)
+        {
+            return std::exchange(object_pos_, pos);
+        }
+
         // The tint hook at 0x004328FD runs after the post pass in the same frame
         bool liquid_tint_drawn_this_frame() const
         {
@@ -189,6 +227,7 @@ namespace gr::d3d11
         void flush_outlines_before_2d();
         bool ensure_postfx_source();
         void copy_scene_to_postfx_source();
+        void set_mesh_probe_room(const rf::MeshRenderParams& params, const rf::Vector3& mesh_pos);
 
         HWND hwnd_;
         DynamicLinkLibrary d3d11_lib_;
@@ -218,6 +257,7 @@ namespace gr::d3d11
         std::unique_ptr<DecorationRenderer> decoration_renderer_;
         std::unique_ptr<VfxMeshRenderer> vfx_renderer_;
         std::unique_ptr<EntityShadowRenderer> entity_shadow_renderer_;
+        std::unique_ptr<LightShadowRenderer> light_shadow_renderer_;
         std::unique_ptr<OutlineRenderer> outline_renderer_;
         std::unique_ptr<GammaPass> gamma_pass_;
         std::unique_ptr<ScenePostPass> scene_post_pass_;
@@ -227,11 +267,16 @@ namespace gr::d3d11
         int liquid_tint_drawn_frame_ = -1;
         int damage_vignette_decay_frame_ = -1;
         int object_room_uid_ = -1;
+        const rf::Vector3* object_pos_ = nullptr;
         int liquid_update_frame_ = -1;
         int scene_depth_frame_ = -1;
+        unsigned scene_depth_draws_ = 0;
         bool scene_depth_wanted_ = false;
         rf::Player* deferred_reticle_player_ = nullptr;
         int render_target_bm_handle_ = -1;
+        std::optional<rf::Vector3> mirror_pass_main_eye_;
+        bool in_probe_capture_ = false;
+        bool gas_regions_of_other_eye_ = false;
         bool skip_gamma_pass_ = false;
         bool low_frame_latency_ = false;
         bool allow_tearing_ = false;

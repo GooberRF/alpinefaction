@@ -15,6 +15,7 @@
 #include "server_internal.h"
 #include "alpine_packets.h"
 #include "../fflink/afstats_events.h"
+#include "../graphics/gr.h"
 #include "../main/main.h"
 #include "../misc/waypoints.h"
 #include "../rf/entity.h"
@@ -423,6 +424,7 @@ void scavenger_update_zone_light(const rf::Color& color, float floor_y)
         true,
         rf::gr::LightShadowcastCondition::SHADOWCAST_EDITOR,
         0);
+    gr_light_mark_glow(g_scav_info.light_handle, -1);
 }
 
 bool scavenger_spawn_weighting_active()

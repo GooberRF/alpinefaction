@@ -33,6 +33,9 @@ void object_do_patch();
 void item_do_frame();
 void items_advance_spin();
 rf::Vector3 item_spin_render_pos(const rf::Item& item);
+// Where item_render draws the item, spun or not
+void item_get_render_pose(const rf::Item& item, rf::Vector3* out_pos, rf::Matrix3* out_orient);
+bool item_casts_shadow(const rf::Item& item);
 bool is_monitor_screen_bitmap(int bitmap_handle);
 void obj_mesh_lighting_alloc_one(rf::Object *objp);
 void obj_mesh_lighting_free_one(rf::Object *objp);

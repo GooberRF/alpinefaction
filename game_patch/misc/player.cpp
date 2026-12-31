@@ -1,3 +1,4 @@
+#include <numbers>
 #include "player.h"
 #include "../rf/player/player.h"
 #include "../rf/player/camera.h"
@@ -12,6 +13,7 @@
 #include "../rf/input.h"
 #include "../rf/collide.h"
 #include "../rf/gr/gr_light.h"
+#include "../graphics/gr.h"
 #include "../graphics/d3d11/gr_d3d11_hooks.h"
 #include "../graphics/detail_texture.h"
 #include "../rf/os/os.h"
@@ -56,6 +58,19 @@
 #include "../object/zipline.h"
 
 static rf::PlayerHeadlampSettings g_local_headlamp_settings;
+
+// The Direct3D 11 renderer's headlamp, where the level or mod does not set its own
+static constexpr float headlamp_default_reach = 30.0f;
+static constexpr float headlamp_default_cone_angle = 60.0f; // degrees across
+static constexpr float headlamp_default_cone_softness = 0.7f;
+static constexpr int headlamp_attenuation = 2; // cosine
+// Brings $Player Headlamp Intensity to about the brightness the point light of the other renderers has with it
+static constexpr float headlamp_intensity_scale = 2.5f;
+// Where it shines from, in view space: about where the first-person weapon is, so that its shadows show
+static const rf::Vector3 headlamp_offset{0.25f, -0.25f, 0.0f};
+static constexpr float headlamp_wall_clearance = 0.1f;
+// Distance from the eye at which the middle of the beam meets the middle of the view
+static constexpr float headlamp_convergence_distance = 10.0f;
 
 void set_headlamp_toggle_enabled(bool enabled)
 {
@@ -1013,21 +1028,63 @@ float map_range(float value, float old_min, float old_max, float new_min, float 
     return ((value - old_min) / (old_max - old_min)) * (new_max - new_min) + new_min;
 }
 
-CodeInjection player_move_flashlight_light_patch {
-    0x004A6B0D,
-    [](auto& regs) {
-        rf::Vector3* pDest2 = static_cast<rf::Vector3*>(regs.ecx);
-        rf::Entity* ep = rf::local_player_entity;
-        rf::Vector3 eye_pos = ep->eye_pos;
+static rf::Vector3 player_headlamp_pos(const rf::Entity* ep)
+{
+    // No weapon shows from a seat
+    if (ep->host_handle != -1) {
+        return ep->eye_pos;
+    }
+    rf::Vector3 eye_pos = ep->eye_pos;
+    const rf::Vector3 offset = ep->eye_orient.transform_vector(headlamp_offset);
+    const float distance = offset.len();
+    const rf::Vector3 dir = offset / distance;
+    rf::Vector3 end = eye_pos + dir * (distance + headlamp_wall_clearance);
+    rf::PCollisionOut collision{};
+    collision.obj_handle = -1;
+    if (!rf::collide_linesegment_world(eye_pos, end, 0, &collision)) {
+        return eye_pos + offset;
+    }
+    const float hit_distance = ep->eye_pos.distance_to(collision.hit_point);
+    return ep->eye_pos + dir * std::clamp(hit_distance - headlamp_wall_clearance, 0.0f, distance);
+}
 
-        float dist = eye_pos.distance_to(*pDest2);
-        float adjusted_range = rf::g_player_flashlight_range * sqrt(dist);
-        regs.eax = adjusted_range;
+static int player_headlamp_create_spotlight(const rf::Entity* ep)
+{
+    const rf::PlayerHeadlampSettings& settings = g_local_headlamp_settings;
+    rf::Vector3 pos = player_headlamp_pos(ep);
+    rf::Vector3 dir = ep->eye_pos + ep->eye_orient.fvec * headlamp_convergence_distance - pos;
+    dir.normalize();
+    const float cone = settings.cone_angle * (std::numbers::pi_v<float> / 180.0f);
+    const int handle = rf::gr::light_create_spotlight(
+        &pos, &dir, cone * (1.0f - settings.cone_softness), cone, settings.max_range,
+        settings.intensity * headlamp_intensity_scale, settings.r, settings.g, settings.b, true,
+        rf::gr::SHADOWCAST_RUNTIME, 0.0f, headlamp_attenuation, false);
+    // From a seat, the vehicle around the eye must not block it
+    gr_light_set_owner(handle, ep->host_handle != -1 ? ep->host_handle : ep->handle);
+    return handle;
+}
 
-        float mapped_dist = map_range(dist, 0.0f, g_local_headlamp_settings.max_range, 1.0f, 0.05f);
-        rf::g_player_flashlight_intensity = g_local_headlamp_settings.intensity * mapped_dist;
-    },
-};
+// Stock lights the spot the headlamp shines on, at hit_pos
+CallHook<int(rf::Vector3*, float, float, float, float, float, bool, rf::gr::LightShadowcastCondition, int)>
+    player_headlamp_light_create_hook{
+        0x004A6B0F,
+        [](rf::Vector3* hit_pos, float radius, float intensity, float r, float g, float b, bool dynamic,
+           rf::gr::LightShadowcastCondition shadow_condition, int atten_algo) {
+            const rf::Entity* ep = rf::local_player_entity;
+            if (is_d3d11()) {
+                return player_headlamp_create_spotlight(ep);
+            }
+
+            float dist = ep->eye_pos.distance_to(*hit_pos);
+            radius *= sqrt(dist);
+
+            // Used from the next frame on
+            float mapped_dist = map_range(dist, 0.0f, g_local_headlamp_settings.max_range, 1.0f, 0.05f);
+            rf::g_player_flashlight_intensity = g_local_headlamp_settings.intensity * mapped_dist;
+            return player_headlamp_light_create_hook.call_target(hit_pos, radius, intensity, r, g, b, dynamic,
+                                                                 shadow_condition, atten_algo);
+        },
+    };
 
 void player_multi_level_post_init() {
     g_local_queued_delayed_spawn = false;
@@ -1087,7 +1144,7 @@ void update_player_flashlight() {
         g_local_headlamp_settings.max_range = get_option_value<float>(AlpineOptionID::PlayerHeadlampRange);
     }    
     else {
-        g_local_headlamp_settings.max_range = 20.0f;
+        g_local_headlamp_settings.max_range = is_d3d11() ? headlamp_default_reach : 20.0f;
     }
 
     //radius
@@ -1102,12 +1159,38 @@ void update_player_flashlight() {
         g_local_headlamp_settings.base_radius = 3.25f;
     }
 
+    //cone angle
+    if (g_alpine_level_info_config.is_option_loaded(rf::level.filename, AlpineLevelInfoID::PlayerHeadlampConeAngle)) {
+        g_local_headlamp_settings.cone_angle = std::clamp(
+            get_level_info_value<float>(AlpineLevelInfoID::PlayerHeadlampConeAngle), 1.0f, 160.0f);
+    }
+    else if (g_alpine_options_config.is_option_loaded(AlpineOptionID::PlayerHeadlampConeAngle)) {
+        g_local_headlamp_settings.cone_angle =
+            std::clamp(get_option_value<float>(AlpineOptionID::PlayerHeadlampConeAngle), 1.0f, 160.0f);
+    }
+    else {
+        g_local_headlamp_settings.cone_angle = headlamp_default_cone_angle;
+    }
+
+    //cone softness
+    if (g_alpine_level_info_config.is_option_loaded(rf::level.filename, AlpineLevelInfoID::PlayerHeadlampConeSoftness)) {
+        g_local_headlamp_settings.cone_softness = std::clamp(
+            get_level_info_value<float>(AlpineLevelInfoID::PlayerHeadlampConeSoftness), 0.0f, 1.0f);
+    }
+    else if (g_alpine_options_config.is_option_loaded(AlpineOptionID::PlayerHeadlampConeSoftness)) {
+        g_local_headlamp_settings.cone_softness =
+            std::clamp(get_option_value<float>(AlpineOptionID::PlayerHeadlampConeSoftness), 0.0f, 1.0f);
+    }
+    else {
+        g_local_headlamp_settings.cone_softness = headlamp_default_cone_softness;
+    }
+
     // Write the values
     AsmWriter{0x004A6AF9}.push(std::bit_cast<int32_t>(g_local_headlamp_settings.b)); // Blue (stock 1.0f)
     AsmWriter{0x004A6AFE}.push(std::bit_cast<int32_t>(g_local_headlamp_settings.g)); // Green (stock 1.0f)
     AsmWriter{0x004A6B03}.push(std::bit_cast<int32_t>(g_local_headlamp_settings.r)); // Red (stock 1.0f)
 
-    // range defined in player_move_flashlight_light_patch
+    // range defined in player_headlamp_light_create_hook
     //*reinterpret_cast<float*>(0x005A0100) = g_local_headlamp_settings.max_range;     // max range (stock 12.0)
     *reinterpret_cast<float*>(0x005A0108) = g_local_headlamp_settings.base_radius;   // base radius (stock 3.0)
     AsmWriter{0x004A6AF3}.push(2);                                                 // attenuation algo (stock 0)
@@ -1172,7 +1255,7 @@ void player_do_patch()
     player_dtor_hook.install();
 
     // Support player headlamp
-    player_move_flashlight_light_patch.install();
+    player_headlamp_light_create_hook.install();
     update_player_flashlight();
 
     // general hooks

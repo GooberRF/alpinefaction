@@ -360,7 +360,7 @@ namespace
         0x00431BDF,
         [](rf::Matrix3* eye_orient, int edx, const rf::Matrix3* src) FASTCALL_LAMBDA {
             gameplay_render_eye_orient_copy_hook.call_target(eye_orient, edx, src);
-            static auto& eye_pos = addr_as_ref<rf::Vector3>(0x0062FD90);
+            rf::Vector3& eye_pos = rf::gameplay_view_pos;
             if (rf::is_multi && vehicle_spectated_driller_view(&eye_pos, eye_orient)) {
                 eye_pos += eye_orient->fvec * vehicle_scene_eye_pullback();
             }

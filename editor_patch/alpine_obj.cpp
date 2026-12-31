@@ -34,6 +34,7 @@
 #include "dir_light.h"
 #include "waypoint_helper.h"
 #include "ambience_region.h"
+#include "reflection_probe.h"
 #include "terrain_preview.h"
 #include "event.h"
 #include "placement_panel.h"
@@ -86,19 +87,20 @@ static std::vector<CopyLinkEntry> g_copy_terrain_entries;
 static std::vector<CopyLinkEntry> g_copy_directional_light_entries;
 static std::vector<CopyLinkEntry> g_copy_waypoint_helper_entries;
 static std::vector<CopyLinkEntry> g_copy_ambience_region_entries;
+static std::vector<CopyLinkEntry> g_copy_reflection_probe_entries;
 
 // Set of all UIDs that were part of the copied selection (for filtering external links)
 static std::set<int> g_copy_all_uids;
 
 // Every per-type snapshot list, in paste order
-constexpr int copy_link_list_count = 13;
+constexpr int copy_link_list_count = 14;
 static std::array<std::vector<CopyLinkEntry>*, copy_link_list_count> copy_link_lists()
 {
     return {&g_copy_stock_entries,           &g_copy_mesh_entries,          &g_copy_note_entries,
             &g_copy_corona_entries,          &g_copy_bag_entries,           &g_copy_weather_region_entries,
             &g_copy_vehicle_factory_entries, &g_copy_projection_camera_entries, &g_copy_rope_emitter_entries,
             &g_copy_terrain_entries,         &g_copy_directional_light_entries, &g_copy_waypoint_helper_entries,
-            &g_copy_ambience_region_entries};
+            &g_copy_ambience_region_entries, &g_copy_reflection_probe_entries};
 }
 
 static void alpine_clear_clipboards()
@@ -115,6 +117,7 @@ static void alpine_clear_clipboards()
     directional_light_clear_clipboard();
     waypoint_helper_clear_clipboard();
     ambience_region_clear_clipboard();
+    reflection_probe_clear_clipboard();
 }
 
 static bool is_alpine_type(DedObjectType type)
@@ -130,7 +133,8 @@ static bool is_alpine_type(DedObjectType type)
            type == DedObjectType::DED_TERRAIN ||
            type == DedObjectType::DED_DIRECTIONAL_LIGHT ||
            type == DedObjectType::DED_WAYPOINT_HELPER ||
-           type == DedObjectType::DED_AMBIENCE_REGION;
+           type == DedObjectType::DED_AMBIENCE_REGION ||
+           type == DedObjectType::DED_REFLECTION_PROBE;
 }
 
 // -1 means unset and is never remapped.
@@ -264,6 +268,9 @@ static void capture_copy_link_snapshot()
             case DedObjectType::DED_AMBIENCE_REGION:
                 g_copy_ambience_region_entries.push_back(std::move(entry));
                 break;
+            case DedObjectType::DED_REFLECTION_PROBE:
+                g_copy_reflection_probe_entries.push_back(std::move(entry));
+                break;
             default:
                 g_copy_stock_entries.push_back(std::move(entry));
                 break;
@@ -282,7 +289,8 @@ static void fix_paste_links(CDedLevel* level, int stock_count, int mesh_count,
                             int note_count, int corona_count, int bag_count,
                             int weather_region_count, int vehicle_factory_count,
                             int projection_camera_count, int rope_emitter_count, int terrain_count,
-                            int directional_light_count, int waypoint_helper_count, int ambience_region_count)
+                            int directional_light_count, int waypoint_helper_count, int ambience_region_count,
+                            int reflection_probe_count)
 {
     // Verify counts match the snapshot (mismatch means the clipboard state diverged).
     // This is the safety guard for the selection-ordering assumption: if anything is
@@ -299,11 +307,12 @@ static void fix_paste_links(CDedLevel* level, int stock_count, int mesh_count,
         terrain_count != static_cast<int>(g_copy_terrain_entries.size()) ||
         directional_light_count != static_cast<int>(g_copy_directional_light_entries.size()) ||
         waypoint_helper_count != static_cast<int>(g_copy_waypoint_helper_entries.size()) ||
-        ambience_region_count != static_cast<int>(g_copy_ambience_region_entries.size())) {
+        ambience_region_count != static_cast<int>(g_copy_ambience_region_entries.size()) ||
+        reflection_probe_count != static_cast<int>(g_copy_reflection_probe_entries.size())) {
         xlog::warn("[AlpineObj] Paste link fixup skipped: count mismatch "
             "(stock {}/{}, mesh {}/{}, note {}/{}, corona {}/{}, bag {}/{}, weather region {}/{}, "
             "vehicle factory {}/{}, projection camera {}/{}, rope emitter {}/{}, terrain {}/{}, "
-            "directional light {}/{}, waypoint helper {}/{}, ambience region {}/{})",
+            "directional light {}/{}, waypoint helper {}/{}, ambience region {}/{}, reflection probe {}/{})",
             stock_count, g_copy_stock_entries.size(),
             mesh_count, g_copy_mesh_entries.size(),
             note_count, g_copy_note_entries.size(),
@@ -316,24 +325,25 @@ static void fix_paste_links(CDedLevel* level, int stock_count, int mesh_count,
             terrain_count, g_copy_terrain_entries.size(),
             directional_light_count, g_copy_directional_light_entries.size(),
             waypoint_helper_count, g_copy_waypoint_helper_entries.size(),
-            ambience_region_count, g_copy_ambience_region_entries.size());
+            ambience_region_count, g_copy_ambience_region_entries.size(),
+            reflection_probe_count, g_copy_reflection_probe_entries.size());
         return;
     }
 
     bool has_alpine = (mesh_count + note_count + corona_count + bag_count + weather_region_count
         + vehicle_factory_count + projection_camera_count + rope_emitter_count + terrain_count
-        + directional_light_count + waypoint_helper_count + ambience_region_count) > 0;
+        + directional_light_count + waypoint_helper_count + ambience_region_count + reflection_probe_count) > 0;
 
     auto& sel = level->selection;
     int total = stock_count + mesh_count + note_count + corona_count + bag_count + weather_region_count
         + vehicle_factory_count + projection_camera_count + rope_emitter_count + terrain_count
-        + directional_light_count + waypoint_helper_count + ambience_region_count;
+        + directional_light_count + waypoint_helper_count + ambience_region_count + reflection_probe_count;
     if (sel.size < total) return;
 
     // Build old_uid → new_uid mapping from all entry lists.
     // Selection order after paste: stock objects first, then meshes, notes, coronas, bags,
     // weather regions, vehicle factories, projection cameras, rope emitters, terrains, directional lights,
-    // waypoint helpers, ambience regions.
+    // waypoint helpers, ambience regions, reflection probes.
     std::map<int, int> uid_map;
     int idx = 0;
     for (int i = 0; i < stock_count; i++, idx++)
@@ -363,6 +373,8 @@ static void fix_paste_links(CDedLevel* level, int stock_count, int mesh_count,
         uid_map[g_copy_waypoint_helper_entries[i].original_uid] = sel.data_ptr[idx]->uid;
     for (int i = 0; i < ambience_region_count; i++, idx++)
         uid_map[g_copy_ambience_region_entries[i].original_uid] = sel.data_ptr[idx]->uid;
+    for (int i = 0; i < reflection_probe_count; i++, idx++)
+        uid_map[g_copy_reflection_probe_entries[i].original_uid] = sel.data_ptr[idx]->uid;
 
     // An event UID field follows its referent only when that was pasted too; otherwise it keeps
     // naming the original, like a link to an object outside the copy.
@@ -423,6 +435,7 @@ static void fix_paste_links(CDedLevel* level, int stock_count, int mesh_count,
     apply_links(g_copy_directional_light_entries, directional_light_count, idx);
     apply_links(g_copy_waypoint_helper_entries, waypoint_helper_count, idx);
     apply_links(g_copy_ambience_region_entries, ambience_region_count, idx);
+    apply_links(g_copy_reflection_probe_entries, reflection_probe_count, idx);
 
     // A rope's far anchor is a UID reference outside the links array, so it needs the same
     // translation. Pasting a rope without its target leaves the reference pointing at the
@@ -435,10 +448,10 @@ static void fix_paste_links(CDedLevel* level, int stock_count, int mesh_count,
 
     xlog::trace("[AlpineObj] Fixed paste links for {} stock + {} mesh + {} note + {} corona + {} bag "
         "+ {} weather region + {} vehicle factory + {} projection camera + {} rope emitter + {} terrain "
-        "+ {} directional light + {} waypoint helper + {} ambience region objects",
+        "+ {} directional light + {} waypoint helper + {} ambience region + {} reflection probe objects",
         stock_count, mesh_count, note_count, corona_count, bag_count, weather_region_count,
         vehicle_factory_count, projection_camera_count, rope_emitter_count, terrain_count,
-        directional_light_count, waypoint_helper_count, ambience_region_count);
+        directional_light_count, waypoint_helper_count, ambience_region_count, reflection_probe_count);
 }
 
 // ─── UID Generation ─────────────────────────────────────────────────────────
@@ -464,6 +477,7 @@ FunHook<int()> alpine_generate_uid_hook{
             directional_light_ensure_uid(uid);
             waypoint_helper_ensure_uid(uid);
             ambience_region_ensure_uid(uid);
+            reflection_probe_ensure_uid(uid);
             mover_path_uid_generated(uid);
         }
         return uid;
@@ -548,6 +562,12 @@ CodeInjection alpine_properties_patch{
             regs.eip = 0x00402293;
             return;
         }
+        if (regs.eax == static_cast<int>(DedObjectType::DED_REFLECTION_PROBE)) {
+            auto* level = reinterpret_cast<CDedLevel*>(static_cast<uintptr_t>(regs.esi));
+            ShowReflectionProbePropertiesDialog(level);
+            regs.eip = 0x00402293;
+            return;
+        }
         if (regs.eax == static_cast<int>(DedObjectType::DED_SUN_ARROW)) {
             auto* level = reinterpret_cast<CDedLevel*>(static_cast<uintptr_t>(regs.esi));
             level->show_level_properties_dialog();
@@ -583,6 +603,7 @@ CodeInjection alpine_tree_patch{
         directional_light_tree_populate(tree, master_groups, level);
         waypoint_helper_tree_populate(tree, master_groups, level);
         ambience_region_tree_populate(tree, master_groups, level);
+        reflection_probe_tree_populate(tree, master_groups, level);
         tree->sort_children(master_groups);
     },
 };
@@ -613,6 +634,7 @@ CodeInjection alpine_pick_patch{
         directional_light_pick(level, param1, param2);
         waypoint_helper_pick(level, param1, param2);
         ambience_region_pick(level, param1, param2);
+        reflection_probe_pick(level, param1, param2);
     },
 };
 
@@ -670,6 +692,7 @@ CodeInjection alpine_click_pick_patch{
             DedDirectionalLight* best_directional_light = directional_light_click_pick(level, click_x, click_y);
             DedWaypointHelper* best_waypoint_helper = waypoint_helper_click_pick(level, click_x, click_y);
             DedAmbienceRegion* best_ambience_region = ambience_region_click_pick(level, click_x, click_y);
+            DedReflectionProbe* best_reflection_probe = reflection_probe_click_pick(level, click_x, click_y);
             DedSunArrow* best_sun_arrow = sun_arrow_click_pick(click_x, click_y);
 
             // Determine best Alpine hit
@@ -781,7 +804,8 @@ CodeInjection alpine_click_pick_patch{
             for (DedObject* point_obj : {static_cast<DedObject*>(best_directional_light),
                                          static_cast<DedObject*>(best_sun_arrow),
                                          static_cast<DedObject*>(best_waypoint_helper),
-                                         static_cast<DedObject*>(best_ambience_region)}) {
+                                         static_cast<DedObject*>(best_ambience_region),
+                                         static_cast<DedObject*>(best_reflection_probe)}) {
                 if (!point_obj) continue;
                 float obj_pos[3] = {point_obj->pos.x, point_obj->pos.y, point_obj->pos.z};
                 float osx = 0.0f, osy = 0.0f;
@@ -917,6 +941,11 @@ CodeInjection alpine_copy_hook{
             ambience_region_copy_object(source);
             regs.eip = 0x00412edb;
         }
+        else if (source && source->type == DedObjectType::DED_REFLECTION_PROBE) {
+            regs.ebx = reinterpret_cast<uintptr_t>(source);
+            reflection_probe_copy_object(source);
+            regs.eip = 0x00412edb;
+        }
         else if (source && source->type == DedObjectType::DED_SUN_ARROW) {
             regs.ebx = reinterpret_cast<uintptr_t>(source);
             regs.eip = 0x00412edb;
@@ -989,10 +1018,16 @@ static void __fastcall alpine_paste_wrapper(void* ecx_level, void* /*edx_unused*
         - corona_count - bag_count - weather_region_count - vehicle_factory_count - projection_camera_count
         - rope_emitter_count - terrain_count - directional_light_count - waypoint_helper_count;
 
+    reflection_probe_paste_objects(level);
+    int reflection_probe_count = level->selection.size - stock_count - mesh_count - note_count
+        - corona_count - bag_count - weather_region_count - vehicle_factory_count - projection_camera_count
+        - rope_emitter_count - terrain_count - directional_light_count - waypoint_helper_count
+        - ambience_region_count;
+
     // Fix links that the stock paste missed (involving alpine object types)
     fix_paste_links(level, stock_count, mesh_count, note_count, corona_count, bag_count,
         weather_region_count, vehicle_factory_count, projection_camera_count, rope_emitter_count, terrain_count,
-        directional_light_count, waypoint_helper_count, ambience_region_count);
+        directional_light_count, waypoint_helper_count, ambience_region_count, reflection_probe_count);
 
     // Alpine copies join stock's create entry so one Undo removes the whole paste; undo, redo and flush go through the
     // graveyard hooks.
@@ -1027,6 +1062,7 @@ struct ClipboardStash
     std::vector<DedDirectionalLight*> directional_lights;
     std::vector<DedWaypointHelper*> waypoint_helpers;
     std::vector<DedAmbienceRegion*> ambience_regions;
+    std::vector<DedReflectionProbe*> reflection_probes;
     std::array<std::vector<CopyLinkEntry>, copy_link_list_count> link_entries;
     std::set<int> link_uids;
 
@@ -1045,6 +1081,7 @@ struct ClipboardStash
         directional_light_swap_clipboard(directional_lights);
         waypoint_helper_swap_clipboard(waypoint_helpers);
         ambience_region_swap_clipboard(ambience_regions);
+        reflection_probe_swap_clipboard(reflection_probes);
         const auto live = copy_link_lists();
         for (int i = 0; i < copy_link_list_count; i++) {
             live[i]->swap(link_entries[i]);
@@ -1139,6 +1176,9 @@ static void alpine_destroy_object(DedObject* obj)
             break;
         case DedObjectType::DED_AMBIENCE_REGION:
             DestroyDedAmbienceRegion(static_cast<DedAmbienceRegion*>(obj));
+            break;
+        case DedObjectType::DED_REFLECTION_PROBE:
+            DestroyDedReflectionProbe(static_cast<DedReflectionProbe*>(obj));
             break;
         default:
             break;
@@ -1306,6 +1346,9 @@ CodeInjection alpine_paste_finalize_patch{
         else if (obj && obj->type == DedObjectType::DED_AMBIENCE_REGION) {
             ambience_region_handle_delete_or_cut(obj);
         }
+        else if (obj && obj->type == DedObjectType::DED_REFLECTION_PROBE) {
+            reflection_probe_handle_delete_or_cut(obj);
+        }
         alpine_graveyard_add(obj);
     },
 };
@@ -1426,6 +1469,13 @@ CodeInjection alpine_undo_readd_patch{
                 props.ambience_region_objects.push_back(region);
             }
         }
+        else if (obj->type == DedObjectType::DED_REFLECTION_PROBE) {
+            auto* probe = static_cast<DedReflectionProbe*>(obj);
+            if (std::find(props.reflection_probe_objects.begin(), props.reflection_probe_objects.end(), probe)
+                == props.reflection_probe_objects.end()) {
+                props.reflection_probe_objects.push_back(probe);
+            }
+        }
     },
 };
 
@@ -1512,13 +1562,14 @@ CodeInjection alpine_object_tree_patch{
         directional_light_tree_add_object_type(tree);
         waypoint_helper_tree_add_object_type(tree);
         ambience_region_tree_add_object_type(tree);
+        reflection_probe_tree_add_object_type(tree);
         tree->sort_children(static_cast<int>(reinterpret_cast<intptr_t>(TVI_ROOT)));
     },
 };
 
 // Track which Alpine object type the tree view is creating.
 // 0=Mesh, 2=Note, 3=Corona, 4=Bag, 5=Weather Region, 6=Vehicle Factory, 7=Projection Camera, 8=Rope Emitter,
-// 9=Terrain, 10=Directional Light, 11=Waypoint Helper, 12=Ambience Region
+// 9=Terrain, 10=Directional Light, 11=Waypoint Helper, 12=Ambience Region, 13=Reflection Probe
 static int g_alpine_create_type = 0;
 
 // Hook factory FUN_00442a40 to detect Alpine object types by tree item text.
@@ -1573,6 +1624,9 @@ int __fastcall alpine_factory_hooked(void* ecx_panel, void* edx, void* tree_item
         else if (strcmp(text, "Ambience Region") == 0) {
             g_alpine_create_type = 12;
         }
+        else if (strcmp(text, "Reflection Probe") == 0) {
+            g_alpine_create_type = 13;
+        }
     }
 
     return alpine_factory_hook.call_target(ecx_panel, edx, tree_item);
@@ -1619,6 +1673,9 @@ CodeInjection alpine_create_object_patch{
             }
             else if (g_alpine_create_type == 12) {
                 PlaceNewAmbienceRegionObject();
+            }
+            else if (g_alpine_create_type == 13) {
+                PlaceNewReflectionProbeObject();
             }
             else {
                 Vector3 pos;
@@ -1808,6 +1865,7 @@ CodeInjection alpine_render_patch{
         directional_light_render(level);
         waypoint_helper_render(level);
         ambience_region_render(level);
+        reflection_probe_render(level);
         sun_arrow_render(level);
         mover_path_render(level);
         placement_panel_render_ghost();
@@ -1854,6 +1912,7 @@ const char* get_type_display_name(DedObjectType type)
         case DedObjectType::DED_SUN_ARROW:          return "Sun";
         case DedObjectType::DED_WAYPOINT_HELPER:    return "Waypoint Helper";
         case DedObjectType::DED_AMBIENCE_REGION:    return "Ambience Region";
+        case DedObjectType::DED_REFLECTION_PROBE:   return "Reflection Probe";
         default:                                    return "Unknown";
     }
 }
@@ -1886,6 +1945,7 @@ static const struct { DedObjectType type; const char* label; } g_type_filters[] 
     {DedObjectType::DED_PARTICLE_EMITTER, "Particle Emitters"},
     {DedObjectType::DED_PROJECTION_CAMERA, "Projection Cameras"},
     {DedObjectType::DED_PUSH_REGION,      "Push Regions"},
+    {DedObjectType::DED_REFLECTION_PROBE, "Reflection Probes"},
     {DedObjectType::DED_RESPAWN_POINT,    "Respawns"},
     {DedObjectType::DED_ROOM_EFFECT,      "Room Effects"},
     {DedObjectType::DED_ROPE_EMITTER,     "Rope Emitters"},
@@ -1898,7 +1958,7 @@ static const struct { DedObjectType type; const char* label; } g_type_filters[] 
 };
 constexpr int g_num_type_filters = sizeof(g_type_filters) / sizeof(g_type_filters[0]);
 // The Show In List group box (IDD_TYPE_FILTER) and the IDC_TYPE_FILTER_CB_BASE id range are sized for this many.
-constexpr int g_max_type_filters = 33;
+constexpr int g_max_type_filters = 34;
 static_assert(g_num_type_filters <= g_max_type_filters);
 
 // Persistent filter checkbox state across dialog invocations (within same session)
@@ -2381,8 +2441,8 @@ static INT_PTR CALLBACK TypeFilterDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LP
 
         // Create "Check All" and "Uncheck All" buttons below the groupbox bottom border
         {
-            RECT rc1 = {230, 315, 230 + 52, 315 + 14};
-            RECT rc2 = {284, 315, 284 + 52, 315 + 14};
+            RECT rc1 = {230, 324, 230 + 52, 324 + 14};
+            RECT rc2 = {284, 324, 284 + 52, 324 + 14};
             MapDialogRect(hwnd, &rc1);
             MapDialogRect(hwnd, &rc2);
             HWND btn_check = CreateWindow(
@@ -3060,8 +3120,8 @@ void alpine_hide_objects(CDedLevel* level)
 // FUN_00435630 (per-group serializer) has a switch on obj->type that handles types 0..0x16.
 // Alpine types (0x17=DED_MESH, 0x18=DED_NOTE, 0x19=DED_CORONA, 0x1A=DED_BAG,
 // 0x1B=DED_WEATHER_REGION, 0x1C=DED_VEHICLE_FACTORY, 0x1D=DED_PROJECTION_CAMERA, 0x1E=DED_ROPE_EMITTER,
-// 0x1F=DED_TERRAIN, 0x20=DED_DIRECTIONAL_LIGHT, 0x22=DED_WAYPOINT_HELPER, 0x23=DED_AMBIENCE_REGION) fall through
-// and are silently dropped.
+// 0x1F=DED_TERRAIN, 0x20=DED_DIRECTIONAL_LIGHT, 0x22=DED_WAYPOINT_HELPER, 0x23=DED_AMBIENCE_REGION,
+// 0x24=DED_REFLECTION_PROBE) fall through and are silently dropped.
 static std::vector<DedMesh*> g_group_save_meshes;
 static std::vector<DedNote*> g_group_save_notes;
 static std::vector<DedCorona*> g_group_save_coronas;
@@ -3074,6 +3134,7 @@ static std::vector<DedTerrain*> g_group_save_terrains;
 static std::vector<DedDirectionalLight*> g_group_save_directional_lights;
 static std::vector<DedWaypointHelper*> g_group_save_waypoint_helpers;
 static std::vector<DedAmbienceRegion*> g_group_save_ambience_regions;
+static std::vector<DedReflectionProbe*> g_group_save_reflection_probes;
 
 // Brush UIDs captured in serialization order during group save.
 // Used to write brush metadata (geoable/breakable flags) to the .rfg brush group chunk.
@@ -3098,6 +3159,7 @@ CodeInjection alpine_group_save_clear_hook{
         g_group_save_directional_lights.clear();
         g_group_save_waypoint_helpers.clear();
         g_group_save_ambience_regions.clear();
+        g_group_save_reflection_probes.clear();
         g_group_save_brush_uids.clear();
         mover_path_group_save_begin();
         liquid_emission_group_save_begin();
@@ -3172,6 +3234,8 @@ CodeInjection alpine_group_type_collect_hook{
                 g_group_save_waypoint_helpers.push_back(static_cast<DedWaypointHelper*>(obj));
             else if (type == static_cast<int>(DedObjectType::DED_AMBIENCE_REGION))
                 g_group_save_ambience_regions.push_back(static_cast<DedAmbienceRegion*>(obj));
+            else if (type == static_cast<int>(DedObjectType::DED_REFLECTION_PROBE))
+                g_group_save_reflection_probes.push_back(static_cast<DedReflectionProbe*>(obj));
             regs.eip = 0x00435be1; // skip to loop continue
         }
         // types <= 0x16 fall through to jump table at 0x00435a88
@@ -3355,10 +3419,20 @@ CodeInjection alpine_group_save_hook{
 
         mover_path_group_serialize_chunk(*level, *file);
         liquid_emission_group_serialize_chunk(*file);
+        liquid_reflection_group_serialize_chunk(*file);
+
+        // Last, as earlier versions stop loading a group at the first chunk they don't know
+        if (!g_group_save_reflection_probes.empty()) {
+            auto saved = std::move(props.reflection_probe_objects);
+            props.reflection_probe_objects.assign(g_group_save_reflection_probes.begin(),
+                g_group_save_reflection_probes.end());
+            reflection_probe_serialize_chunk(*level, *file);
+            props.reflection_probe_objects = std::move(saved);
+        }
 
         xlog::info("[AlpineObj] Saved {} meshes, {} notes, {} coronas, {} bags, {} weather regions, "
             "{} vehicle factories, {} projection cameras, {} rope emitters, {} terrains, "
-            "{} directional lights, {} waypoint helpers, {} ambience regions to group",
+            "{} directional lights, {} waypoint helpers, {} ambience regions, {} reflection probes to group",
             g_group_save_meshes.size(),
             g_group_save_notes.size(),
             g_group_save_coronas.size(),
@@ -3370,7 +3444,8 @@ CodeInjection alpine_group_save_hook{
             g_group_save_terrains.size(),
             g_group_save_directional_lights.size(),
             g_group_save_waypoint_helpers.size(),
-            g_group_save_ambience_regions.size()
+            g_group_save_ambience_regions.size(),
+            g_group_save_reflection_probes.size()
         );
 
         g_group_save_meshes.clear();
@@ -3385,6 +3460,7 @@ CodeInjection alpine_group_save_hook{
         g_group_save_directional_lights.clear();
         g_group_save_waypoint_helpers.clear();
         g_group_save_ambience_regions.clear();
+        g_group_save_reflection_probes.clear();
         g_group_save_brush_uids.clear();
     },
 };
@@ -3481,6 +3557,7 @@ CodeInjection alpine_group_load_hook{
         auto directional_light_start = props.directional_light_objects.size();
         auto waypoint_helper_start = props.waypoint_helper_objects.size();
         auto ambience_region_start = props.ambience_region_objects.size();
+        auto reflection_probe_start = props.reflection_probe_objects.size();
 
         // Brush group entries parsed from the .rfg brush metadata chunk.
         std::vector<BrushGroupEntry> brush_group_entries;
@@ -3529,6 +3606,9 @@ CodeInjection alpine_group_load_hook{
             else if (chunk_id == alpine_ambience_region_chunk_id) {
                 ambience_region_deserialize_chunk(*level, *file, chunk_size);
             }
+            else if (chunk_id == alpine_reflection_probe_chunk_id) {
+                reflection_probe_deserialize_chunk(*level, *file, chunk_size);
+            }
             else if (chunk_id == alpine_terrain_chunk_id) {
                 if (!terrain_deserialize_chunk(*level, *file, chunk_size, true))
                     terrain_chunks_dropped++;
@@ -3538,6 +3618,9 @@ CodeInjection alpine_group_load_hook{
             }
             else if (chunk_id == alpine_liquid_emission_chunk_id) {
                 liquid_emission_group_deserialize_chunk(*file, chunk_size);
+            }
+            else if (chunk_id == alpine_liquid_reflection_chunk_id) {
+                liquid_reflection_group_deserialize_chunk(*file, chunk_size);
             }
             else if (chunk_id == alpine_brush_group_chunk_id) {
                 // Read brush metadata chunk, tracking remaining bytes to stay within chunk bounds
@@ -3614,6 +3697,8 @@ CodeInjection alpine_group_load_hook{
             static_cast<int>(props.waypoint_helper_objects.size() - waypoint_helper_start);
         int ambience_regions_loaded =
             static_cast<int>(props.ambience_region_objects.size() - ambience_region_start);
+        int reflection_probes_loaded =
+            static_cast<int>(props.reflection_probe_objects.size() - reflection_probe_start);
         bool has_brush_props = !brush_group_entries.empty();
 
         if (!meshes_loaded &&
@@ -3628,6 +3713,7 @@ CodeInjection alpine_group_load_hook{
             !directional_lights_loaded &&
             !waypoint_helpers_loaded &&
             !ambience_regions_loaded &&
+            !reflection_probes_loaded &&
             !has_brush_props) {
             // A stock-only group can carry bolt emitters and UID-referencing events.
             remap_imported_uid_refs(level, {}, rope_emitter_start);
@@ -3660,6 +3746,7 @@ CodeInjection alpine_group_load_hook{
         renumber(props.directional_light_objects, directional_light_start);
         renumber(props.waypoint_helper_objects, waypoint_helper_start);
         renumber(props.ambience_region_objects, ambience_region_start);
+        renumber(props.reflection_probe_objects, reflection_probe_start);
 
         // Unfiltered copy for references stock never rewrote (rope targets, event UID fields), which
         // still hold source UIDs, so the ambiguity filter below would wrongly drop a correct renumbering.
@@ -3733,6 +3820,8 @@ CodeInjection alpine_group_load_hook{
             level->add_to_selection(static_cast<DedObject*>(props.waypoint_helper_objects[i]));
         for (auto i = ambience_region_start; i < props.ambience_region_objects.size(); i++)
             level->add_to_selection(static_cast<DedObject*>(props.ambience_region_objects[i]));
+        for (auto i = reflection_probe_start; i < props.reflection_probe_objects.size(); i++)
+            level->add_to_selection(static_cast<DedObject*>(props.reflection_probe_objects[i]));
 
         // Refresh console display to include newly selected Alpine objects
         // (stock FUN_00423460 runs inside FUN_00438340, before our hook loads them)
@@ -3778,6 +3867,8 @@ CodeInjection alpine_group_load_hook{
                     entry->objects.push_back(static_cast<DedObject*>(props.waypoint_helper_objects[i]));
                 for (auto i = ambience_region_start; i < props.ambience_region_objects.size(); i++)
                     entry->objects.push_back(static_cast<DedObject*>(props.ambience_region_objects[i]));
+                for (auto i = reflection_probe_start; i < props.reflection_probe_objects.size(); i++)
+                    entry->objects.push_back(static_cast<DedObject*>(props.reflection_probe_objects[i]));
 
                 // Apply brush group properties: map serialization index → final brush UID
                 // via the group entry's brushes VArray (same order as serialized).
@@ -3825,10 +3916,10 @@ CodeInjection alpine_group_load_hook{
 
         xlog::info("[AlpineObj] Loaded {} meshes, {} notes, {} coronas, {} bags, {} weather regions, "
             "{} vehicle factories, {} projection cameras, {} rope emitters, {} terrains, {} directional lights, "
-            "{} waypoint helpers, {} ambience regions from group",
+            "{} waypoint helpers, {} ambience regions, {} reflection probes from group",
             meshes_loaded, notes_loaded, coronas_loaded, bags_loaded, weather_regions_loaded,
             vehicle_factories_loaded, projection_cameras_loaded, rope_emitters_loaded, terrains_loaded,
-            directional_lights_loaded, waypoint_helpers_loaded, ambience_regions_loaded);
+            directional_lights_loaded, waypoint_helpers_loaded, ambience_regions_loaded, reflection_probes_loaded);
     },
 };
 

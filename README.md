@@ -93,7 +93,7 @@ Key Features
 * More immersive skyboxes, with support for movers, meshes, and mesh lighting
 * RF2-style brush-based geomod and breakable detail brushes with debris
 * Full color range lightmaps
-* Alpine Texture (ATX) format for texture animation (scriptable through events) and detail textures
+* Alpine Texture (ATX) format for texture animation (scriptable through events), detail textures, normal maps, glow maps, specular highlights, parallax and reflections
 * DDS, PNG, JPG, and 8-bit greyscale TGA textures, OGG audio, and custom BIK videos
 * Custom HUDs and translation packs as client-side mods, custom meshes in multiplayer, and many hardcoded settings exposed to mods
 * Many engine limits raised or removed, and legacy PS2 restrictions that hurt map performance removed
@@ -141,6 +141,9 @@ Alpine Faction adds many new console commands, command line options, and dedicat
 * [Console commands](docs/reference/CONSOLE_COMMANDS.md)
 * [Command line switches](docs/reference/COMMAND_LINE.md)
 * [Dedicated server configuration](docs/reference/DEDICATED_SERVER_CONFIG.md)
+* [Lighting and reflections](docs/reference/editing/LIGHTING.md)
+* [ATX textures](docs/reference/editing/ATX.md)
+* [Level editor keybindings](docs/reference/editing/EDITOR_KEYBINDINGS.md)
 
 Pass command line switches to `AlpineFactionLauncher.exe`, which forwards them to the game or level editor.
 

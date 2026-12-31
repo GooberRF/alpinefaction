@@ -21,6 +21,8 @@ namespace gr::d3d11
     class RoomRenderCache;
     class GRenderCache;
     class MovingLiquidSurface;
+    class ShadowCasterPass;
+    class ShadowFrustum;
 
     enum class FaceRenderType { opaque, alpha, liquid };
 
@@ -39,6 +41,8 @@ namespace gr::d3d11
         // Also kept for SolidRenderer::render_overlay: the edges of the faces, and the portal faces left out
         bool edges_built = false;
         bool portal_planes_built = false;
+        // For SolidRenderer::draw_shadow_casters
+        bool shadow_casters_left_out = false;
 
         bool operator==(const SolidCacheOptions&) const = default;
     };
@@ -48,6 +52,13 @@ namespace gr::d3d11
 
     // A terrain batch's crater texture for its top and underside faces, which have none.
     constexpr int no_crater_texture = -2;
+
+    // The level geometry drawn into a light's shadow map
+    struct SolidShadowCasters
+    {
+        int geometry_version = -1;
+        std::vector<std::pair<const RoomRenderCache*, int>> rooms; // and the build of each
+    };
 
     // The mode a level decal draws in
     inline rf::gr::Mode determine_decal_mode(const rf::GDecal* decal)
@@ -100,6 +111,13 @@ namespace gr::d3d11
         void render_overlay(SolidOverlay what, rf::GSolid* solid, rf::GRoom** rooms, int num_rooms,
                             std::span<const int> hidden_edge_face_ids);
         void render_sky_room_overlay(SolidOverlay what, rf::GRoom* room);
+        // Draws what the frustum touches of the level, all of it rather than the rooms in view
+        void draw_shadow_casters(rf::GSolid* solid, const ShadowFrustum& frustum, ShadowCasterPass& pass,
+                                 SolidShadowCasters& drawn);
+        // Whether drawing them again would give the same
+        bool shadow_casters_current(const SolidShadowCasters& drawn) const;
+        void draw_movable_shadow_casters(rf::GSolid* solid, const rf::Vector3& pos, const rf::Matrix3& orient,
+                                         ShadowCasterPass& pass);
         void release_terrain_gpu()
         {
             terrain_renderer_.release();
@@ -148,12 +166,14 @@ namespace gr::d3d11
         ComPtr<ID3D11PixelShader> pixel_shader_no_gas_;
         ComPtr<ID3D11PixelShader> terrain_pixel_shader_;
         ComPtr<ID3D11PixelShader> terrain_pixel_shader_no_gas_;
+        ComPtr<ID3D11PixelShader> terrain_pixel_shader_mirror_;
         TerrainRenderer terrain_renderer_;
         // Terrain whose inputs are bound this pass (-1 for none), and the crater texture bound with it
         int bound_terrain_ = -1;
         int bound_crater_texture_ = no_crater_texture;
-        // Pass number of render_solid / render_overlay, and per room_index the pass that last drew each detail room or
-        // a terrain chunk's decals, or found its decorations: each once per pass, whichever room lists it first.
+        // Pass number of render_solid / render_overlay / draw_shadow_casters, and per room_index the pass that last drew
+        // each detail room or a terrain chunk's decals, or found its decorations: each once per pass, whichever room
+        // lists it first.
         int draw_pass_ = 0;
         std::vector<int> detail_rooms_drawn_;
         std::vector<int> terrain_decals_drawn_;
@@ -175,6 +195,8 @@ namespace gr::d3d11
         std::vector<rf::GRoom*> geo_cache_rooms_;
         std::unordered_map<const rf::GRoom*, std::unique_ptr<MovingLiquidSurface>> moving_liquid_;
         SolidCacheOptions cache_options_;
+        // Bumped by what changes level geometry outside a room cache's own rebuild
+        int geometry_version_ = 0;
         D3D11_CULL_MODE cull_mode_ = D3D11_CULL_BACK;
     };
 }

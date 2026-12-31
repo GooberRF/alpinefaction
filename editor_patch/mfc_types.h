@@ -15,6 +15,7 @@
 #include <common/terrain/alpine_terrain.h>
 #include <common/alpine_ambience_region.h>
 #include <common/alpine_dir_light.h>
+#include <common/alpine_reflection_probe.h>
 #include <common/alpine_waypoint_helper.h>
 #include <common/rope_curve.h>
 
@@ -206,6 +207,7 @@ enum class DedObjectType : int
     DED_SUN_ARROW = 0x21, // editor-only viewport handle for the level sun, never serialized
     DED_WAYPOINT_HELPER = 0x22, // Alpine 1.5
     DED_AMBIENCE_REGION = 0x23, // Alpine 1.5
+    DED_REFLECTION_PROBE = 0x24, // Alpine 1.6
 };
 
 struct Vector3
@@ -883,6 +885,14 @@ struct DedAmbienceRegion : DedObject
     float fade_distance = alpine_ambience_region::default_fade_distance;
     float fade_time = alpine_ambience_region::default_fade_time;
     bool initially_enabled = true;
+    bool always_show_range = false;
+};
+
+struct DedReflectionProbe : DedObject
+{
+    float width = alpine_reflection_probe::default_width;
+    float height = alpine_reflection_probe::default_height;
+    float depth = alpine_reflection_probe::default_depth;
     bool always_show_range = false;
 };
 

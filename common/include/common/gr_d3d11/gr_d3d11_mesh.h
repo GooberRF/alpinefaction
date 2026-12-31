@@ -7,6 +7,7 @@
 #include <vector>
 #include <d3d11.h>
 #include <common/ComPtr.h>
+#include "gr_d3d11_light_grid.h"
 #include "gr_d3d11_shader.h"
 #include "gr_d3d11_transform.h"
 #include <gr_d3d11_engine.h>
@@ -15,6 +16,7 @@ namespace gr::d3d11
 {
     class StateManager;
     class RenderContext;
+    class ShadowCasterPass;
 
     // Cached vertex lighting state for the current level, updated at level load.
     // Avoids per-frame string comparisons and hash lookups in hot render paths.
@@ -263,8 +265,8 @@ namespace gr::d3d11
     public:
         MeshRenderer(ComPtr<ID3D11Device> device, ShaderManager& shader_manager, StateManager& state_manager, RenderContext& render_context);
         ~MeshRenderer();
-        void render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, bool skip_ambient_cache = false);
-        void render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, bool skip_ambient_cache = false);
+        void render_v3d_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache = false);
+        void render_character_vif(rf::VifLodMesh *lod_mesh, int lod_index, const rf::Vector3& pos, const rf::Matrix3& orient, const rf::CharacterInstance *ci, const rf::MeshRenderParams& params, PointLights point_lights, bool skip_ambient_cache = false);
         void clear_vif_cache(rf::VifLodMesh *lod_mesh);
         void page_in_v3d_mesh(rf::VifLodMesh* lod_mesh, rf::MeshMaterial* materials = nullptr, int num_materials = 0);
         void page_in_character_mesh(rf::VifLodMesh* lod_mesh);
@@ -282,6 +284,12 @@ namespace gr::d3d11
         void draw_shadow_character_mesh(rf::VifLodMesh* lod_mesh, const rf::Vector3& pos, const rf::Matrix3& orient,
                                         const rf::CharacterInstance* ci, const VertexShaderAndLayout& shadow_vs,
                                         ID3D11DeviceContext* context, ShadowCasterBounds& bounds);
+
+        // Light shadows: draw a submesh of an object at pos/orient, or its character
+        void draw_v3d_shadow_caster(rf::VifLodMesh* lod_mesh, const rf::Vector3& pos, const rf::Matrix3& orient,
+                                    ShadowCasterPass& pass);
+        void draw_character_shadow_caster(rf::VifLodMesh* lod_mesh, const rf::Vector3& pos, const rf::Matrix3& orient,
+                                          const rf::CharacterInstance* ci, ShadowCasterPass& pass);
 
         // Outline support: prepare character mesh for drawing without actually rendering.
         // Sets up model transform, bone transforms, binds vertex/index buffers, and returns batches.
@@ -310,7 +318,7 @@ namespace gr::d3d11
             float v = 0.0f;
         };
 
-        void draw_cached_mesh(rf::VifLodMesh *lod_mesh, BaseMeshRenderCache& render_cache, const rf::MeshRenderParams& params, int lod_index, bool skip_ambient_cache, const UvScroll& uv_scroll);
+        void draw_cached_mesh(rf::VifLodMesh *lod_mesh, BaseMeshRenderCache& render_cache, const rf::MeshRenderParams& params, int lod_index, PointLights point_lights, bool skip_ambient_cache, const UvScroll& uv_scroll);
 
         ComPtr<ID3D11Device> device_;
         RenderContext& render_context_;

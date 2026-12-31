@@ -72,6 +72,7 @@ namespace rf
     enum GFaceFlags
     {
         FACE_SHOW_SKY = 1,
+        FACE_MIRRORED = 0x2,
         FACE_LIQUID = 0x4,
         FACE_IS_DETAIL = 0x8,
         FACE_SCROLL_TEXTURE = 0x10,
@@ -128,6 +129,14 @@ namespace rf
         LIQUID_WATER = 1,
         LIQUID_LAVA = 2,
         LIQUID_ACID = 3,
+    };
+
+    // GRoom::liquid_waveform. RED writes -2 for its Undefined, which the game treats like none.
+    enum LiquidWaveform
+    {
+        LIQUID_WAVEFORM_NONE = -1,
+        LIQUID_WAVEFORM_CALM = 0,
+        LIQUID_WAVEFORM_CHOPPY = 1,
     };
 
     enum class GBooleanOperation
@@ -375,6 +384,7 @@ namespace rf
     static_assert(sizeof(GRoom) == 0x1CC);
     static_assert(offsetof(GRoom, clip_wnd) == 0x16C);
     static_assert(offsetof(GRoom, contains_liquid) == 0x184);
+    static_assert(offsetof(GRoom, liquid_waveform) == 0x1B0);
 
     struct GFaceAttributes
     {
@@ -398,6 +408,11 @@ namespace rf
         void set_boolean_side(int side)
         {
             AddrCaller{0x004de9e0}.this_call(this, side);
+        }
+
+        bool is_mirrored() const
+        {
+            return (flags & FACE_MIRRORED) != 0;
         }
 
         bool is_liquid() const
@@ -679,6 +694,9 @@ namespace rf
     };
     static_assert(sizeof(GProceduralTexture) == 0x38);
 
+    // GRoom::liquid_surface_proctex_id is an index into it
+    static auto& g_procedural_textures = addr_as_ref<GProceduralTexture[16]>(0x01371290);
+
     struct GPortalObject
     {
         unsigned int id;
@@ -881,6 +899,9 @@ namespace rf
         const Vector3* liquid_test_low, const Vector3* liquid_test_high, bool gather_lights,
         bool flag11)>(0x004D3560);
 
+    // Render item callback of a detail room with see-through faces, the room in user
+    static auto& room_render_alpha_detail = addr_as_ref<void(void* user, GSolid* solid)>(0x004D34D0);
+
     static auto& find_room = addr_as_ref<GRoom*(GSolid* solid, const Vector3* pos)>(0x004E1630);
 
     // __thiscall on the room (RET 4 verified): pos is under the room's liquid surface.
@@ -888,6 +909,10 @@ namespace rf
     {
         return AddrCaller{0x004CE080}.this_call<bool>(room, pos);
     }
+
+    // Lists the rooms seen from eye_room, all of them for null: sets visited_this_search and clip_wnd of each
+    static auto& g_solid_collect_visible_rooms =
+        addr_as_ref<void(GSolid* solid, GRoom* eye_room, unsigned flags)>(0x004D4760);
 
     static auto& g_solid_portal_render =
         addr_as_ref<void(GSolid* solid, GRoom* eye_room, int flags, const Matrix3* sky_rotation)>(0x004D45D0);

@@ -88,8 +88,12 @@ namespace gr::d3d11
         void reset(ID3D11Device* device, ID3D11DeviceContext* device_context, ID3D11Texture2D* depth_texture);
         // Allocates the full-size copy on first use; levels without liquid never pay for it
         bool ensure(ID3D11Device* device, ID3D11DeviceContext* device_context, ShaderManager& shader_manager);
-        // True when the multisampled resolve pass ran and left its own state on the pipeline
-        bool capture(ID3D11DeviceContext* device_context);
+        // Copies at least this area, or all of it for null. The farthest sample of a multisampled depth buffer, or
+        // sample 0. True when a pass drew it and left its own state on the pipeline
+        bool capture(ID3D11DeviceContext* device_context, bool farthest, const D3D11_RECT* area);
+        // Adds this area to the last capture, as if that had been larger from the start: what was drawn since has to be
+        // inside of it. Same result.
+        bool extend(ID3D11DeviceContext* device_context, bool farthest, const D3D11_RECT& area);
 
         // 0 none, 1 Texture2D, matching LiquidBufferData::depth_mode
         float mode() const
@@ -101,22 +105,25 @@ namespace gr::d3d11
         void bind(ID3D11DeviceContext* device_context);
         bool create_resolve_objects(ID3D11Device* device, ShaderManager& shader_manager);
         void release_copy();
+        void draw_copy(ID3D11DeviceContext* device_context, bool farthest, const D3D11_RECT& area);
 
         ComPtr<ID3D11Texture2D> depth_texture_;
         ComPtr<ID3D11Texture2D> copy_texture_;
         ComPtr<ID3D11ShaderResourceView> copy_srv_;
         ComPtr<ID3D11Texture2D> stand_in_texture_;
         ComPtr<ID3D11ShaderResourceView> stand_in_srv_;
-        // Multisampled resolve path only
+        // Only where the depth buffer can be read
         ComPtr<ID3D11DepthStencilView> copy_dsv_;
         ComPtr<ID3D11ShaderResourceView> depth_srv_;
         ComPtr<ID3D11VertexShader> resolve_vs_;
         ComPtr<ID3D11PixelShader> resolve_ps_;
+        ComPtr<ID3D11PixelShader> resolve_farthest_ps_;
         ComPtr<ID3D11DepthStencilState> resolve_depth_state_;
         ComPtr<ID3D11RasterizerState> resolve_rasterizer_state_;
         D3D11_TEXTURE2D_DESC depth_desc_{};
+        D3D11_RECT captured_{};
         bool multisampled_ = false;
-        bool resolve_capable_ = false;
+        bool readable_ = false;
         bool copy_failed_ = false;
     };
 

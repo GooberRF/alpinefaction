@@ -14,6 +14,7 @@
 #include <patch_common/CallHook.h>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/FunHook.h>
+#include <common/alpine_liquid_reflection.h>
 #include <common/rfl_chunk_reader.h>
 #include <xlog/xlog.h>
 #include "liquid_emission.h"
@@ -26,14 +27,18 @@
 namespace
 {
 
+using ReflectionMode = alpine_liquid_reflection::Mode;
+
 constexpr std::uint32_t max_records = 65536;
 constexpr int chunk_record_size = 16;
 
 // Keyed by object: stock copies, renumbers and keeps deleted room effects alive for undo, but every copy goes
 // through the copy hook below and every new one through the constructor hook.
 std::unordered_map<const DedRoomEffect*, LiquidEmission> g_emissions;
+std::unordered_map<const DedRoomEffect*, ReflectionMode> g_reflections;
 
 std::unordered_map<std::int32_t, LiquidEmission> g_level_loaded;
+std::unordered_map<std::int32_t, ReflectionMode> g_level_loaded_reflections;
 std::vector<const DedRoomEffect*> g_group_saved;
 std::vector<DedRoomEffect*> g_group_loaded;
 
@@ -60,6 +65,22 @@ void set_emission(const DedRoomEffect& effect, const LiquidEmission& e)
     }
 }
 
+ReflectionMode reflection_of(const DedRoomEffect& effect)
+{
+    const auto it = g_reflections.find(&effect);
+    return it != g_reflections.end() ? it->second : ReflectionMode::by_type;
+}
+
+void set_reflection(const DedRoomEffect& effect, ReflectionMode mode)
+{
+    if (mode == ReflectionMode::by_type) {
+        g_reflections.erase(&effect);
+    }
+    else {
+        g_reflections[&effect] = mode;
+    }
+}
+
 DedRoomEffect* __fastcall room_effect_ctor(DedRoomEffect* self);
 FunHook<decltype(room_effect_ctor)> room_effect_ctor_hook{0x004548b0, room_effect_ctor};
 DedRoomEffect* __fastcall room_effect_ctor(DedRoomEffect* self)
@@ -67,6 +88,7 @@ DedRoomEffect* __fastcall room_effect_ctor(DedRoomEffect* self)
     DedRoomEffect* result = room_effect_ctor_hook.call_target(self);
     // a new object at a freed one's address
     g_emissions.erase(self);
+    g_reflections.erase(self);
     return result;
 }
 
@@ -78,6 +100,7 @@ void __fastcall room_effect_copy(DedRoomEffect* self, int edx, const DedRoomEffe
     room_effect_copy_hook.call_target(self, edx, src);
     if (src) {
         set_emission(*self, liquid_emission_of(*src));
+        set_reflection(*self, reflection_of(*src));
     }
 }
 
@@ -142,6 +165,23 @@ bool read_chunk(rf::File& file, std::size_t chunk_len, OnRecord&& on_record)
     return true;
 }
 
+void write_reflection_chunk_body(rf::File& file, const std::vector<alpine_liquid_reflection::Record>& records)
+{
+    file.write<std::uint32_t>(static_cast<std::uint32_t>(records.size()));
+    for (const alpine_liquid_reflection::Record& r : records) {
+        alpine_liquid_reflection::write_record(file, r);
+    }
+}
+
+template<typename OnRecord>
+bool read_reflection_chunk(rf::File& file, std::size_t chunk_len, OnRecord&& on_record)
+{
+    std::size_t remaining = chunk_len;
+    rf::File::ChunkGuard chunk_guard{file, remaining};
+    RflChunkReader<rf::File> r{file, remaining};
+    return alpine_liquid_reflection::read_records(r, on_record);
+}
+
 // ─── Room Effect Properties dialog ──────────────────────────────────────────
 
 constexpr int room_effect_type_combo_id = 1457;
@@ -159,6 +199,7 @@ struct DialogResult
     std::optional<std::array<std::uint8_t, 3>> color;
     std::optional<float> intensity;
     std::optional<float> distance;
+    std::optional<ReflectionMode> reflection;
 };
 std::optional<DialogResult> g_dialog_result;
 
@@ -198,7 +239,8 @@ bool dialog_effect_is_liquid(HWND hdlg)
 void dialog_update_enabled(HWND hdlg)
 {
     const bool liquid = dialog_effect_is_liquid(hdlg);
-    for (int id : {IDC_LIQUID_EMIT_GROUP, IDC_LIQUID_EMIT_MODE_LABEL, IDC_LIQUID_EMIT_MODE}) {
+    for (int id : {IDC_LIQUID_REFLECT_LABEL, IDC_LIQUID_REFLECT, IDC_LIQUID_EMIT_GROUP, IDC_LIQUID_EMIT_MODE_LABEL,
+                   IDC_LIQUID_EMIT_MODE}) {
         EnableWindow(GetDlgItem(hdlg, id), liquid);
     }
     const auto mode = alpine_dlg_combo_data(hdlg, IDC_LIQUID_EMIT_MODE, -1);
@@ -233,6 +275,10 @@ void dialog_capture(HWND hdlg)
     if (alpine_dlg_get_optional_float_field(hdlg, IDC_LIQUID_EMIT_DISTANCE)) {
         result.distance = alpine_dlg_get_float_field_exact(hdlg, IDC_LIQUID_EMIT_DISTANCE, first.distance);
     }
+    const auto reflection = alpine_dlg_combo_data(hdlg, IDC_LIQUID_REFLECT, -1);
+    if (reflection >= 0) {
+        result.reflection = static_cast<ReflectionMode>(reflection);
+    }
     g_dialog_result = result;
 }
 
@@ -255,6 +301,9 @@ void dialog_apply(const DialogResult& result)
             e.distance = *result.distance;
         }
         set_emission(*effect, sanitized(e));
+        if (result.reflection) {
+            set_reflection(*effect, *result.reflection);
+        }
     }
 }
 
@@ -318,6 +367,14 @@ void dialog_init(HWND hdlg)
     alpine_dlg_combo_add(hdlg, IDC_LIQUID_EMIT_MODE, "Up only", static_cast<LPARAM>(LiquidEmitMode::up));
     alpine_dlg_combo_add(hdlg, IDC_LIQUID_EMIT_MODE, "Up and down",
                          static_cast<LPARAM>(LiquidEmitMode::up_and_down));
+
+    alpine_dlg_combo_add(hdlg, IDC_LIQUID_REFLECT, "Default", static_cast<LPARAM>(ReflectionMode::by_type));
+    alpine_dlg_combo_add(hdlg, IDC_LIQUID_REFLECT, "On", static_cast<LPARAM>(ReflectionMode::on));
+    alpine_dlg_combo_add(hdlg, IDC_LIQUID_REFLECT, "Off", static_cast<LPARAM>(ReflectionMode::off));
+    const ReflectionMode reflection = effects.empty() ? ReflectionMode::by_type : reflection_of(*effects[0]);
+    if (std::ranges::all_of(effects, [&](const DedRoomEffect* e) { return reflection_of(*e) == reflection; })) {
+        alpine_dlg_combo_select(hdlg, IDC_LIQUID_REFLECT, static_cast<LPARAM>(reflection));
+    }
 
     const LiquidEmission first = effects.empty() ? LiquidEmission{} : liquid_emission_of(*effects[0]);
     bool same_mode = true, same_color = true, same_intensity = true, same_distance = true;
@@ -409,9 +466,32 @@ void liquid_emission_serialize_chunk(CDedLevel& level, rf::File& file)
     level.EndRflSection(file, start_pos);
 }
 
+void liquid_reflection_serialize_chunk(CDedLevel& level, rf::File& file)
+{
+    std::vector<alpine_liquid_reflection::Record> records;
+    const auto& effects = level.room_effects;
+    for (int i = 0; i < effects.size; i++) {
+        const auto* effect = static_cast<const DedRoomEffect*>(effects.data_ptr[i]);
+        if (!effect) continue;
+        const ReflectionMode mode = reflection_of(*effect);
+        if (mode == ReflectionMode::by_type) continue;
+        const GRoom* room = nullptr;
+        if (level.solid && effect->effect_type == static_cast<int>(DedRoomEffectType::Liquid)) {
+            // the room the effect gives its liquid to (FUN_0040ab80)
+            room = level.solid->room_at(&effect->pos);
+        }
+        records.push_back({effect->uid, room ? room->uid : -1, mode});
+    }
+    if (records.empty()) return;
+    auto start_pos = level.BeginRflSection(file, alpine_liquid_reflection_chunk_id);
+    write_reflection_chunk_body(file, records);
+    level.EndRflSection(file, start_pos);
+}
+
 void liquid_emission_level_load_begin()
 {
     g_level_loaded.clear();
+    g_level_loaded_reflections.clear();
 }
 
 void liquid_emission_deserialize_chunk(rf::File& file, std::size_t chunk_len)
@@ -424,17 +504,31 @@ void liquid_emission_deserialize_chunk(rf::File& file, std::size_t chunk_len)
     }
 }
 
+void liquid_reflection_deserialize_chunk(rf::File& file, std::size_t chunk_len)
+{
+    const bool complete = read_reflection_chunk(file, chunk_len, [](const alpine_liquid_reflection::Record& rec) {
+        g_level_loaded_reflections[rec.effect_uid] = rec.mode;
+    });
+    if (!complete) {
+        xlog::warn("[LiquidReflection] Liquid reflection chunk is damaged (len={})", chunk_len);
+    }
+}
+
 void liquid_emission_level_load_end(const CDedLevel& level)
 {
     const auto& effects = level.room_effects;
-    for (int i = 0; i < effects.size && !g_level_loaded.empty(); i++) {
+    for (int i = 0; i < effects.size; i++) {
         const auto* effect = static_cast<const DedRoomEffect*>(effects.data_ptr[i]);
         if (!effect) continue;
         if (const auto it = g_level_loaded.find(effect->uid); it != g_level_loaded.end()) {
             set_emission(*effect, it->second);
         }
+        if (const auto it = g_level_loaded_reflections.find(effect->uid); it != g_level_loaded_reflections.end()) {
+            set_reflection(*effect, it->second);
+        }
     }
     g_level_loaded.clear();
+    g_level_loaded_reflections.clear();
 }
 
 void liquid_emission_group_save_begin()
@@ -451,11 +545,25 @@ void liquid_emission_group_serialize_chunk(rf::File& file)
             records.push_back({static_cast<std::int32_t>(i), e});
         }
     }
-    g_group_saved.clear();
     if (records.empty()) return;
     file.write<std::int32_t>(alpine_liquid_emission_chunk_id);
     file.write<std::int32_t>(static_cast<std::int32_t>(sizeof(std::uint32_t) + records.size() * chunk_record_size));
     write_chunk_body(file, records);
+}
+
+void liquid_reflection_group_serialize_chunk(rf::File& file)
+{
+    std::vector<alpine_liquid_reflection::Record> records;
+    for (std::size_t i = 0; i < g_group_saved.size(); i++) {
+        if (const ReflectionMode mode = reflection_of(*g_group_saved[i]); mode != ReflectionMode::by_type) {
+            records.push_back({static_cast<std::int32_t>(i), -1, mode});
+        }
+    }
+    if (records.empty()) return;
+    file.write<std::int32_t>(alpine_liquid_reflection_chunk_id);
+    file.write<std::int32_t>(
+        static_cast<std::int32_t>(sizeof(std::uint32_t) + records.size() * alpine_liquid_reflection::record_size));
+    write_reflection_chunk_body(file, records);
 }
 
 void liquid_emission_group_load_begin()
@@ -472,6 +580,18 @@ void liquid_emission_group_deserialize_chunk(rf::File& file, std::size_t chunk_l
     });
     if (!complete) {
         xlog::warn("[LiquidEmission] The group's liquid emission chunk is damaged (len={})", chunk_len);
+    }
+}
+
+void liquid_reflection_group_deserialize_chunk(rf::File& file, std::size_t chunk_len)
+{
+    const bool complete = read_reflection_chunk(file, chunk_len, [](const alpine_liquid_reflection::Record& rec) {
+        if (rec.effect_uid >= 0 && rec.effect_uid < static_cast<std::int32_t>(g_group_loaded.size())) {
+            set_reflection(*g_group_loaded[rec.effect_uid], rec.mode);
+        }
+    });
+    if (!complete) {
+        xlog::warn("[LiquidReflection] The group's liquid reflection chunk is damaged (len={})", chunk_len);
     }
 }
 

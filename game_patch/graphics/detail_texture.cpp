@@ -92,7 +92,7 @@ namespace
             }
             int w = 0, h = 0;
             rf::bm::get_dimensions(bm, &w, &h);
-            detail.bm = rf::bm::load(atx->texture.c_str(), -1, true);
+            detail.bm = atx_load_companion_texture(atx->texture.c_str());
             detail.texels_per_repeat = static_cast<float>(std::max(w, 1)) / atx->scale;
             detail.strength = atx->strength;
         }
@@ -106,16 +106,14 @@ namespace
                 return std::nullopt;
             }
             const bool metal = material == rf::MATERIAL_METAL;
-            detail.bm = rf::bm::load(metal ? auto_metal_texture : auto_other_texture, -1, true);
+            detail.bm = atx_load_companion_texture(metal ? auto_metal_texture : auto_other_texture);
             detail.texels_per_repeat = auto_texels_per_repeat;
             detail.strength = auto_strength;
         }
         else {
             return std::nullopt;
         }
-        // Placeholders and render targets are user bitmaps; an ATX could show a live feed
-        const rf::bm::Type detail_type = detail.bm < 0 ? rf::bm::TYPE_NONE : rf::bm::get_type(detail.bm);
-        if (detail_type == rf::bm::TYPE_NONE || detail_type == rf::bm::TYPE_USER || detail_type == rf::bm::TYPE_ATX) {
+        if (detail.bm < 0) {
             return std::nullopt;
         }
         detail.inv_mean = detail_inv_mean(detail.bm);

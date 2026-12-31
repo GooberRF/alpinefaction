@@ -8,6 +8,7 @@
 #include <xlog/xlog.h>
 #include <common/payload.h>
 #include <common/utils/list-utils.h>
+#include <common/utils/math-utils.h>
 #include "payload.h"
 #include "alpine_packets.h"
 #include "awards.h"
@@ -324,13 +325,8 @@ bool mover_brush_bounds(const rf::Mover& mover, rf::Vector3& lo, rf::Vector3& hi
         // A moving brush keeps its bounds in its own frame
         const rf::Vector3 local_center = (solid->bbox_min + solid->bbox_max) * 0.5f;
         const rf::Vector3 half = (solid->bbox_max - solid->bbox_min) * 0.5f;
-        const rf::Matrix3& m = obj->orient;
-        const rf::Vector3 center = obj->pos + m.transform_vector(local_center);
-        const rf::Vector3 world_half{
-            std::abs(m.rvec.x) * half.x + std::abs(m.uvec.x) * half.y + std::abs(m.fvec.x) * half.z,
-            std::abs(m.rvec.y) * half.x + std::abs(m.uvec.y) * half.y + std::abs(m.fvec.y) * half.z,
-            std::abs(m.rvec.z) * half.x + std::abs(m.uvec.z) * half.y + std::abs(m.fvec.z) * half.z,
-        };
+        const rf::Vector3 center = obj->pos + obj->orient.transform_vector(local_center);
+        const rf::Vector3 world_half = oriented_box_envelope(obj->orient, half);
         lo = {std::min(lo.x, center.x - world_half.x), std::min(lo.y, center.y - world_half.y),
               std::min(lo.z, center.z - world_half.z)};
         hi = {std::max(hi.x, center.x + world_half.x), std::max(hi.y, center.y + world_half.y),

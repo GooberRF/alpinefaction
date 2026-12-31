@@ -77,6 +77,8 @@ set(SRCS
     weather_region.h
     ambience_region.cpp
     ambience_region.h
+    reflection_probe.cpp
+    reflection_probe.h
     vehicle_factory.cpp
     vehicle_factory.h
     projection_camera.cpp

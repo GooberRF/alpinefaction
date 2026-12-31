@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 #include "../../rf/gr/gr.h"
@@ -13,6 +14,7 @@ namespace rf
     struct MeshRenderParams;
     struct Particle;
     struct ParticleEmitter;
+    struct Plane;
 }
 
 namespace alpine_lightmap
@@ -21,6 +23,7 @@ namespace alpine_lightmap
 }
 
 namespace gr::d3d11 {
+    struct PlaneReflection;
     struct UiSdfDraw;
 
     // Cache the level's mesh lighting settings for the core (gr_d3d11_mesh.h) at level load
@@ -44,6 +47,16 @@ namespace gr::d3d11 {
     // and bias character meshes get.
     void apply_entity_static_mesh_ambient(const rf::Entity& ep, rf::MeshRenderParams& params);
     void invalidate_texture_cache();
+    // Renderer's functions of the same names; no-ops without one
+    void begin_mirror_pass(const rf::Plane& plane, const rf::Vector3& main_eye_pos);
+    void end_mirror_pass();
+    void set_plane_reflections(std::span<const PlaneReflection> reflections);
+    // Renderer's functions of the same names; nothing happens without one
+    void begin_probe_capture();
+    void end_probe_capture();
+    bool store_probe_face(int cube, int face, int bm_handle);
+    void finish_probe_cube(int cube);
+    void release_probe_cubes();
     int render_target_generation();
     void update_window_mode();
     void bitmap_float(int bitmap_handle, float x, float y, float w, float h,

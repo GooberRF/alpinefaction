@@ -944,6 +944,30 @@ static void light_properties_update_state_controls(CLightDialog& dlg)
     EnableWindow(dlg.get_dlg_item(IDC_LIGHT_FADE)->_d.m_hWnd, blinks);
 }
 
+// Only dynamic lights cast runtime shadows. A mixed selection shows Dynamic checked.
+static void light_properties_update_runtime_shadows(HWND hdlg)
+{
+    EnableWindow(GetDlgItem(hdlg, IDC_LIGHT_RUNTIME_SHADOWS),
+                 IsDlgButtonChecked(hdlg, IDC_LIGHT_DYNAMIC) != BST_UNCHECKED);
+}
+
+static LRESULT CALLBACK light_properties_subclass_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
+                                                       UINT_PTR subclass_id, DWORD_PTR)
+{
+    if (msg == WM_NCDESTROY) {
+        RemoveWindowSubclass(hwnd, light_properties_subclass_proc, subclass_id);
+    }
+    const LRESULT result = DefSubclassProc(hwnd, msg, wparam, lparam);
+    if (msg == WM_COMMAND && LOWORD(wparam) == IDC_LIGHT_DYNAMIC && HIWORD(wparam) == BN_CLICKED) {
+        // Only on a click: a static light that already has the flag keeps it, as it changes the lightmap bake
+        if (IsDlgButtonChecked(hwnd, IDC_LIGHT_DYNAMIC) == BST_UNCHECKED) {
+            CheckDlgButton(hwnd, IDC_LIGHT_RUNTIME_SHADOWS, BST_UNCHECKED);
+        }
+        light_properties_update_runtime_shadows(hwnd);
+    }
+    return result;
+}
+
 CodeInjection light_properties_init_dialog_injection{
     0x00468E21,
     [](auto& regs) {
@@ -956,6 +980,9 @@ CodeInjection light_properties_init_dialog_injection{
         prev = dlg->replace_placeholder(IDC_LIGHT_OFF_TIME, dlg->off_time_spinner, prev);
         dlg->replace_placeholder(IDC_LIGHT_OFF_TIME_VARIANCE, dlg->off_time_variance_spinner, prev);
         light_properties_update_state_controls(*dlg);
+        const HWND hdlg = WndToHandle(reinterpret_cast<CWnd*>(dlg));
+        light_properties_update_runtime_shadows(hdlg);
+        SetWindowSubclass(hdlg, light_properties_subclass_proc, 1, 0);
     },
 };
 
@@ -1760,7 +1787,7 @@ std::optional<std::string> level_autosave_now()
     return path;
 }
 
-// Stock RED kept the fog near clip, but nothing drew it before RFL 306; the level saves as 306, where it applies.
+// Stock RED kept the fog near clip, but nothing drew it before RFL 306; the level saves as 307, where it applies.
 static void reset_legacy_fog_near_clip()
 {
     auto* level = CDedLevel::Get();

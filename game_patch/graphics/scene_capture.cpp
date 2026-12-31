@@ -15,6 +15,7 @@
 #include "../rf/gr/gr.h"
 #include "../rf/math/matrix.h"
 #include "../rf/math/vector.h"
+#include "../rf/misc.h"
 #include "../rf/multi.h"
 #include "../rf/object.h"
 #include "../rf/particle_emitter.h"
@@ -157,6 +158,44 @@ FunHook<void(rf::Player*)> monitor_render_all_hook{
 };
 }
 
+SceneView scene_capture_save_view()
+{
+    SceneView view{rf::gr::eye_pos, rf::gr::eye_matrix, rf::gr_far_clip_dist};
+    rf::gr::get_clip(&view.clip_x, &view.clip_y, &view.clip_w, &view.clip_h);
+    return view;
+}
+
+void scene_capture_restore_view(const SceneView& view)
+{
+    gr_set_render_target(-1);
+    rf::gr::set_clip(view.clip_x, view.clip_y, view.clip_w, view.clip_h);
+    rf::gr_set_far_clip(view.far_clip);
+    rf::gr::setup_3d(&view.eye_orient, &view.eye_pos, rf::gr::gameplay_fov, 1, 1);
+}
+
+void scene_capture_draw_world(const rf::Vector3& pos, const rf::Matrix3& orient, float fov, int w, int h,
+                              rf::GRoom* eye_room, const rf::Color& background)
+{
+    FrametimeGuard frametime_guard;
+
+    rf::gr::set_clip(0, 0, w, h);
+    rf::gr::set_color(background);
+    rf::gr::clear();
+    rf::gr::setup_3d(&orient, &pos, fov, 1, 1);
+    rf::gr::light_frame_begin();
+    rf::g_decal_pass_list_a.clear();
+    rf::g_decal_pass_list_b.clear();
+    rf::gr::light_filter_for_camera();
+    rf::obj_reset_render_flags();
+
+    rf::monitor_render_in_progress = true;
+    // Stock hands the portal renderer the rotating sky room matrix only while the rate is > 0
+    const rf::Matrix3* const sky_rotation =
+        rf::sky_room_rotation_rate > 0.0f ? &rf::sky_room_rotation : nullptr;
+    rf::g_solid_portal_render(rf::g_level_solid, eye_room, 0, sky_rotation);
+    rf::monitor_render_in_progress = false;
+}
+
 bool scene_capture_render(const rf::Vector3& pos, const rf::Matrix3& orient, float fov,
                           int target_bm, int w, int h, rf::GRoom* eye_room)
 {
@@ -173,22 +212,7 @@ bool scene_capture_render(const rf::Vector3& pos, const rf::Matrix3& orient, flo
     int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
     rf::gr::get_clip(&clip_x, &clip_y, &clip_w, &clip_h);
 
-    rf::gr::set_clip(0, 0, w, h);
-    rf::gr::set_color(0, 0, 0, 255);
-    rf::gr::clear();
-    rf::gr::setup_3d(&orient, &pos, fov, 1, 1);
-    rf::gr::light_frame_begin();
-    rf::g_decal_pass_list_a.clear();
-    rf::g_decal_pass_list_b.clear();
-    rf::gr::light_filter_for_camera();
-    rf::obj_reset_render_flags();
-
-    rf::monitor_render_in_progress = true;
-    // Stock hands the portal renderer the rotating sky room matrix only while the rate is > 0
-    const rf::Matrix3* const sky_rotation =
-        rf::sky_room_rotation_rate > 0.0f ? &rf::sky_room_rotation : nullptr;
-    rf::g_solid_portal_render(solid, eye_room, 0, sky_rotation);
-    rf::monitor_render_in_progress = false;
+    scene_capture_draw_world(pos, orient, fov, w, h, eye_room, {0, 0, 0, 255});
 
     for (int i = 0; i < rf::bolt_emitter_list.size(); ++i) {
         rf::BoltEmitter* const emitter = rf::bolt_emitter_list.at_unchecked(i);

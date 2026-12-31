@@ -496,18 +496,20 @@ namespace
     }
 
     // Only the D3D11 renderer draws (and retires) these lights.
-    void fx_light(const rf::Vector3& pos, float radius, float intensity, int duration_ms)
+    void fx_light(const rf::Entity& ep, const rf::Vector3& pos, float radius, float intensity, int duration_ms,
+                  bool fire)
     {
         if (is_d3d11()) {
-            explosion_flash_light_create(pos, radius, intensity, 1.0f, 0.7f, 0.35f, duration_ms, false);
+            explosion_flash_light_create(pos, radius, intensity, 1.0f, 0.7f, 0.35f, duration_ms, false, fire,
+                                         ep.handle);
         }
     }
 
     // Sparks and impacts.
-    void fx_flash(const rf::Vector3& pos, float radius, float intensity, int duration_ms)
+    void fx_flash(const rf::Entity& ep, const rf::Vector3& pos, float radius, float intensity, int duration_ms)
     {
         if (g_alpine_game_config.explosion_env_flash_lights) {
-            fx_light(pos, radius, intensity, duration_ms);
+            fx_light(ep, pos, radius, intensity, duration_ms, false);
         }
     }
 
@@ -837,7 +839,7 @@ namespace
             if (s.sparks) {
                 fx_burst_off(fx, spark_spec, static_cast<int>((6.0f + 18.0f * strength) * lod), hit.hit_point,
                              hit.hit_normal, 6.0f + 8.0f * strength);
-                fx_flash(hit.hit_point + hit.hit_normal * 0.3f, 2.0f + 2.0f * strength, 0.6f + 0.6f * strength,
+                fx_flash(ep, hit.hit_point + hit.hit_normal * 0.3f, 2.0f + 2.0f * strength, 0.6f + 0.6f * strength,
                          static_cast<int>(80.0f + 70.0f * strength));
             }
             fx_play(fx_impact_sound(hit.material), hit.hit_point, 0.4f + 0.6f * strength);
@@ -966,7 +968,7 @@ namespace
                 }
                 if (fx.scrape_flash_timer <= 0.0f) {
                     fx.scrape_flash_timer = fx_rand(0.25f, 0.4f);
-                    fx_flash(o.point + o.normal * 0.3f, 2.5f, 0.5f, 90);
+                    fx_flash(ep, o.point + o.normal * 0.3f, 2.5f, 0.5f, 90);
                 }
             }
             else if (s.dust > 0.0f) {
@@ -1184,8 +1186,8 @@ namespace
             fx.fire_light_timer = fx_rand(0.12f, 0.18f);
             const float life = fx.fire_light_timer + 0.16f;
             // A light stays where it was made: lead it by half its life so a moving hull carries it.
-            fx_light(vent + fx.vel * (life * 0.5f), 3.0f * hull_scale, fx_rand(0.8f, 1.0f),
-                     static_cast<int>(life * 1000.0f));
+            fx_light(ep, vent + fx.vel * (life * 0.5f), 3.0f * hull_scale, fx_rand(0.8f, 1.0f),
+                     static_cast<int>(life * 1000.0f), true);
         }
     }
 

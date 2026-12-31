@@ -5,6 +5,7 @@
 #include <common/gr_d3d11/gr_d3d11_util.h>
 #include <common/gr_d3d11/gr_d3d11_liquid.h>
 #include <common/gr_d3d11/gr_d3d11_shader.h>
+#include <common/utils/math-utils.h>
 #include <gr_d3d11_engine.h>
 
 namespace gr::d3d11
@@ -22,22 +23,14 @@ namespace gr::d3d11
 
         constexpr UINT scene_depth_slot = 6;        // t6 Texture2D
 
-        // Same type group as the depth buffer's DXGI_FORMAT_D24_UNORM_S8_UINT, which is what
-        // CopyResource requires, and the only way to get a shader resource view on it.
+        // Same type group as the depth buffer, typeless or not, which is what CopyResource
+        // requires, and the only way to get a shader resource view on it.
         constexpr DXGI_FORMAT scene_depth_format = DXGI_FORMAT_R24G8_TYPELESS;
         constexpr DXGI_FORMAT scene_depth_srv_format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
         constexpr DXGI_FORMAT scene_depth_dsv_format = DXGI_FORMAT_D24_UNORM_S8_UINT;
 
         // Keeps the liquid surface polygon outside the volume, so a grazing ray cannot tint it
         constexpr float liquid_surface_epsilon = 0.01f;
-
-        float aabb_distance(const rf::Vector3& bbox_min, const rf::Vector3& bbox_max, const rf::Vector3& p)
-        {
-            float dx = std::max({bbox_min.x - p.x, 0.0f, p.x - bbox_max.x});
-            float dy = std::max({bbox_min.y - p.y, 0.0f, p.y - bbox_max.y});
-            float dz = std::max({bbox_min.z - p.z, 0.0f, p.z - bbox_max.z});
-            return std::sqrt(dx * dx + dy * dy + dz * dz);
-        }
 
         struct LiquidCandidate
         {
@@ -50,18 +43,19 @@ namespace gr::d3d11
                                   ID3D11Texture2D* depth_texture)
     {
         depth_texture_ = depth_texture;
+        captured_ = {};
         release_copy();
         copy_failed_ = false;
         multisampled_ = false;
-        resolve_capable_ = false;
+        readable_ = false;
         if (!depth_texture) {
             return;
         }
         depth_texture->GetDesc(&depth_desc_);
         multisampled_ = depth_desc_.SampleDesc.Count > 1;
         // The shader-resource bind flag is only requested where the feature level allows an SRV on
-        // a multisampled depth buffer, so it doubles as the resolve-path gate.
-        resolve_capable_ = multisampled_ && (depth_desc_.BindFlags & D3D11_BIND_SHADER_RESOURCE) != 0;
+        // the depth buffer, so it doubles as the gate of the drawn copy.
+        readable_ = (depth_desc_.BindFlags & D3D11_BIND_SHADER_RESOURCE) != 0;
 
         if (!stand_in_srv_) {
             D3D11_TEXTURE2D_DESC desc{};
@@ -95,6 +89,7 @@ namespace gr::d3d11
         depth_srv_.release();
         resolve_vs_.release();
         resolve_ps_.release();
+        resolve_farthest_ps_.release();
         resolve_depth_state_.release();
         resolve_rasterizer_state_.release();
     }
@@ -108,17 +103,21 @@ namespace gr::d3d11
             return false;
         }
 
-        D3D11_SHADER_RESOURCE_VIEW_DESC ms_srv_desc{};
-        ms_srv_desc.Format = scene_depth_srv_format;
-        ms_srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
-        if (FAILED(device->CreateShaderResourceView(depth_texture_, &ms_srv_desc, &depth_srv_))) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+        srv_desc.Format = scene_depth_srv_format;
+        srv_desc.ViewDimension = multisampled_ ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
+        srv_desc.Texture2D.MipLevels = 1; // unused by the multisampled one
+        if (FAILED(device->CreateShaderResourceView(depth_texture_, &srv_desc, &depth_srv_))) {
             return false;
         }
 
         resolve_vs_ = shader_manager.load_vertex_shader_only(
             get_vertex_shader_filename(VertexShaderId::gamma));
-        resolve_ps_ = shader_manager.get_pixel_shader(PixelShaderId::depth_resolve);
-        if (!resolve_vs_ || !resolve_ps_) {
+        resolve_ps_ = shader_manager.get_pixel_shader(
+            multisampled_ ? PixelShaderId::depth_resolve : PixelShaderId::depth_copy);
+        resolve_farthest_ps_ = shader_manager.get_pixel_shader(
+            multisampled_ ? PixelShaderId::depth_resolve_farthest : PixelShaderId::depth_copy);
+        if (!resolve_vs_ || !resolve_ps_ || !resolve_farthest_ps_) {
             return false;
         }
 
@@ -142,12 +141,12 @@ namespace gr::d3d11
         if (copy_srv_) {
             return true;
         }
-        if (!depth_texture_ || copy_failed_ || (multisampled_ && !resolve_capable_)) {
+        if (!depth_texture_ || copy_failed_ || (multisampled_ && !readable_)) {
             return false;
         }
         // Depth-stencil bindable as well as readable: the copy stays the same kind of resource as
-        // the depth buffer it is copied from, which is what CopyResource is happiest with. Under
-        // MSAA it is instead the target of the resolve pass, which needs the same bind flags.
+        // the depth buffer it is copied from, which is what CopyResource is happiest with. If that
+        // is readable, it is also the target of the copy or resolve pass, which needs both flags.
         D3D11_TEXTURE2D_DESC desc = depth_desc_;
         desc.Format = scene_depth_format;
         desc.SampleDesc = {1, 0};
@@ -161,7 +160,7 @@ namespace gr::d3d11
         srv_desc.Texture2D.MipLevels = 1;
         if (FAILED(device->CreateTexture2D(&desc, nullptr, &copy_texture_))
             || FAILED(device->CreateShaderResourceView(copy_texture_, &srv_desc, &copy_srv_))
-            || (multisampled_ && !create_resolve_objects(device, shader_manager))) {
+            || (readable_ && !create_resolve_objects(device, shader_manager))) {
             xlog::warn("Liquid: scene depth copy unavailable, surfaces keep their far-clip fade");
             release_copy();
             copy_failed_ = true;
@@ -171,25 +170,65 @@ namespace gr::d3d11
         return true;
     }
 
-    bool SceneDepthCapture::capture(ID3D11DeviceContext* device_context)
+    bool SceneDepthCapture::capture(ID3D11DeviceContext* device_context, bool farthest, const D3D11_RECT* area)
     {
         if (!copy_srv_) {
             return false;
         }
-        if (!multisampled_) {
+        captured_ = {};
+        const D3D11_RECT all{0, 0, static_cast<LONG>(depth_desc_.Width), static_cast<LONG>(depth_desc_.Height)};
+        // A depth buffer can only be copied whole, which still takes less time than drawing most of it
+        const auto num_pixels = [](const D3D11_RECT& r) { return (r.right - r.left) * (r.bottom - r.top); };
+        if (!multisampled_ && (!area || !readable_ || 2 * num_pixels(*area) > num_pixels(all))) {
             device_context->CopyResource(copy_texture_, depth_texture_);
+            captured_ = all;
             return false;
         }
+        return extend(device_context, farthest, area ? *area : all);
+    }
 
-        // The copy is about to become a depth target, so drop its own binding first; the MSAA
+    bool SceneDepthCapture::extend(ID3D11DeviceContext* device_context, bool farthest, const D3D11_RECT& area)
+    {
+        if (!copy_srv_) {
+            return false;
+        }
+        const D3D11_RECT old = captured_;
+        UnionRect(&captured_, &old, &area);
+        if (EqualRect(&captured_, &old)) {
+            return false;
+        }
+        const D3D11_RECT& now = captured_;
+        if (IsRectEmpty(&old)) {
+            draw_copy(device_context, farthest, now);
+            return true;
+        }
+        const D3D11_RECT added[] = {
+            {now.left, now.top, now.right, old.top},
+            {now.left, old.bottom, now.right, now.bottom},
+            {now.left, old.top, old.left, old.bottom},
+            {old.right, old.top, now.right, old.bottom},
+        };
+        for (const D3D11_RECT& part : added) {
+            if (!IsRectEmpty(&part)) {
+                draw_copy(device_context, farthest, part);
+            }
+        }
+        return true;
+    }
+
+    void SceneDepthCapture::draw_copy(ID3D11DeviceContext* device_context, bool farthest, const D3D11_RECT& area)
+    {
+        // The copy is about to become a depth target, so drop its own binding first; the
         // depth buffer likewise has to leave the OM before it can be read as an SRV.
         ID3D11ShaderResourceView* null_srv = nullptr;
         device_context->PSSetShaderResources(scene_depth_slot, 1, &null_srv);
         device_context->OMSetRenderTargets(0, nullptr, copy_dsv_);
 
         D3D11_VIEWPORT viewport{};
-        viewport.Width = static_cast<float>(depth_desc_.Width);
-        viewport.Height = static_cast<float>(depth_desc_.Height);
+        viewport.TopLeftX = static_cast<float>(area.left);
+        viewport.TopLeftY = static_cast<float>(area.top);
+        viewport.Width = static_cast<float>(area.right - area.left);
+        viewport.Height = static_cast<float>(area.bottom - area.top);
         viewport.MinDepth = 0.0f;
         viewport.MaxDepth = 1.0f;
         device_context->RSSetViewports(1, &viewport);
@@ -199,7 +238,7 @@ namespace gr::d3d11
         device_context->IASetInputLayout(nullptr);
         device_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         device_context->VSSetShader(resolve_vs_, nullptr, 0);
-        device_context->PSSetShader(resolve_ps_, nullptr, 0);
+        device_context->PSSetShader(farthest ? resolve_farthest_ps_ : resolve_ps_, nullptr, 0);
         ID3D11ShaderResourceView* depth_srv = depth_srv_;
         device_context->PSSetShaderResources(0, 1, &depth_srv);
 
@@ -208,7 +247,6 @@ namespace gr::d3d11
         device_context->PSSetShaderResources(0, 1, &null_srv);
         device_context->OMSetRenderTargets(0, nullptr, nullptr);
         bind(device_context);
-        return true;
     }
 
     void SceneDepthCapture::bind(ID3D11DeviceContext* device_context)
@@ -313,7 +351,7 @@ namespace gr::d3d11
                 if (!room || room->uid < 0 || !room->contains_liquid || room->liquid_type <= 0) {
                     continue;
                 }
-                float dist = aabb_distance(room->bbox_min, room->bbox_max, eye_pos);
+                float dist = distance_to_box(eye_pos, room->bbox_min, room->bbox_max);
                 if (dist <= dry_far_clip && dist < best_dist) {
                     best_dist = dist;
                     liquid_room = room;
@@ -464,7 +502,7 @@ namespace gr::d3d11
                     || room->liquid_type != state_.mode) {
                     continue;
                 }
-                float dist = aabb_distance(room->bbox_min, room->bbox_max, eye_pos);
+                float dist = distance_to_box(eye_pos, room->bbox_min, room->bbox_max);
                 if (dist > data.far_clip) {
                     continue;
                 }

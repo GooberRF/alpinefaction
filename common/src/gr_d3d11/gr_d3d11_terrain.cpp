@@ -51,7 +51,7 @@ namespace
         std::array<float, at::max_overlays> overlay_premultiplied;
         float fullbright;
         std::array<float, 3> pad;
-        // texels per repeat (0: none), strength, 1 / mean
+        // texels per repeat (0: none), strength, 1 / mean, normal map strength (0: none, below 0: automatic)
         std::array<std::array<float, 4>, num_detail_textures> detail;
     };
     static_assert(offsetof(TerrainBufferData, extent) == 16);
@@ -84,6 +84,8 @@ namespace
     constexpr UINT num_overlay_srvs = at::max_overlays + 1;
     constexpr UINT detail_srv_slot = overlay_srv_slot + num_overlay_srvs;
     constexpr UINT num_srvs = num_base_srvs + num_overlay_srvs + num_detail_textures;
+    // Past normal_tex, which craters use
+    constexpr UINT normal_srv_slot = 42;
     static_assert(overlay_srv_slot == 20 && detail_srv_slot == 25 && first_srv_slot + num_srvs - 1 == 33);
 
     // `out_tex`, when given, receives the texture and makes it updatable (UpdateSubresource)
@@ -540,13 +542,24 @@ namespace gr::d3d11
         }
         data.underside_uv_scale = data.layer_uv_scale[0];
         ID3D11ShaderResourceView* detail_srvs[num_detail_textures] = {};
+        ID3D11ShaderResourceView* normal_srvs[num_detail_textures] = {};
         for (std::size_t d = 0; d < num_detail_textures; d++) {
             const int bm = d < at::max_layers ? gpu.layer_bm[d] : gpu.underside_bm;
-            const std::optional<engine::DetailTexture> detail = engine::detail_texture(
-                bm, engine::detail_material(engine::DetailDraw::terrain, rf::gr::ALPHA_BLEND_NONE, bm));
+            const int detail_material =
+                engine::detail_material(engine::DetailDraw::terrain, rf::gr::ALPHA_BLEND_NONE, bm);
+            const std::optional<engine::DetailTexture> detail = engine::detail_texture(bm, detail_material);
             detail_srvs[d] = detail ? render_context.detail_texture_view(detail->bm) : nullptr;
             if (detail_srvs[d]) {
                 data.detail[d] = {detail->texels_per_repeat, detail->strength, detail->inv_mean, 0.0f};
+            }
+            const std::optional<engine::NormalMap> normal_map = engine::normal_map(bm, detail_material);
+            normal_srvs[d] = normal_map && normal_map->bm >= 0 ? render_context.detail_texture_view(normal_map->bm)
+                                                               : nullptr;
+            if (normal_srvs[d]) {
+                data.detail[d][3] = normal_map->strength;
+            }
+            else if (normal_map && normal_map->bm < 0) {
+                data.detail[d][3] = -normal_map->strength;
             }
         }
         ID3D11ShaderResourceView* overlay_srvs[num_overlay_srvs] = {};
@@ -595,6 +608,7 @@ namespace gr::d3d11
         context->PSSetShaderResources(first_srv_slot, num_base_srvs - 1, srvs);
         context->PSSetShaderResources(overlay_srv_slot, num_overlay_srvs, overlay_srvs);
         context->PSSetShaderResources(detail_srv_slot, num_detail_textures, detail_srvs);
+        context->PSSetShaderResources(normal_srv_slot, num_detail_textures, normal_srvs);
 
         ID3D11SamplerState* samplers[] = {render_context.wrap_sampler_state(), map_sampler_};
         context->PSSetSamplers(first_sampler_slot, 2, samplers);
@@ -614,6 +628,7 @@ namespace gr::d3d11
     {
         ID3D11ShaderResourceView* srvs[num_srvs] = {};
         context->PSSetShaderResources(first_srv_slot, num_srvs, srvs);
+        context->PSSetShaderResources(normal_srv_slot, num_detail_textures, srvs);
     }
 
     void TerrainRenderer::release()

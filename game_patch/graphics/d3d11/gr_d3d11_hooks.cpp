@@ -34,11 +34,13 @@
 #include "../../os/console.h"
 #include "../detail_texture.h"
 #include "../gr.h"
+#include "../planar_reflections.h"
 #include "gr_d3d11.h"
 #include "gr_d3d11_hooks.h"
 #include "../gr_ghost_mesh.h"
 #include "../../misc/settings_registry.h"
 #include "../../object/object.h"
+#include <common/gr_d3d11/gr_d3d11_context.h>
 #include <common/gr_d3d11/gr_d3d11_terrain.h>
 #include <common/gr_d3d11/gr_d3d11_liquid.h>
 #include <common/gr_d3d11/gr_d3d11_mesh.h>
@@ -80,6 +82,16 @@ namespace gr::d3d11
     // When true, render_v3d_vif/render_character_vif skip automatic light gathering: for sky room meshes, which
     // pre-gather lights at the untransformed position, and menu previews, which bring their own.
     static bool skip_mesh_light_gather = false;
+
+    static PointLights mesh_point_lights(const rf::MeshRenderParams& params)
+    {
+        // The first-person weapon has a view of its own, whose light grid would cost more than gathering its lights
+        if (!rf::level.geometry || skip_mesh_light_gather || (params.flags & rf::MRF_FIRST_PERSON) != 0) {
+            return PointLights::gathered;
+        }
+        // Baked vertex colors have the static lights
+        return level_uses_vertex_lighting() ? PointLights::dynamic : PointLights::all;
+    }
 
     static void update_static_mesh_lights()
     {
@@ -152,6 +164,20 @@ namespace gr::d3d11
         // Write results back to the global arrays for the GPU upload to read
         std::memcpy(rf::gr::relevant_lights, gathered_lights, total * sizeof(rf::gr::Light*));
         rf::gr::num_relevant_lights = total;
+    }
+
+    // The headlamp shines from behind the first-person weapon, which would be too bright
+    static void drop_headlamp_light()
+    {
+        if (!rf::local_player_entity) {
+            return;
+        }
+        rf::gr::Light** const lights = rf::gr::relevant_lights;
+        const int count = std::min(rf::gr::num_relevant_lights, rf::gr::max_relevant_lights);
+        rf::gr::num_relevant_lights = static_cast<int>(std::remove_if(lights, lights + count, [](rf::gr::Light* light) {
+            return gr_light_get_owner(light) == rf::local_player_entity->handle && !gr_light_is_effect(light)
+                && !gr_light_is_glow(light);
+        }) - lights);
     }
 
     static std::optional<Renderer> renderer;
@@ -338,58 +364,6 @@ namespace gr::d3d11
         renderer->render_solid(solid, rooms, num_rooms);
     }
 
-    // Stock gr_d3d_render_movable_solid (0x00553C60) gathers only dynamic lights
-    // using the mover's own GSolid (not level.geometry). Static lights are already
-    // baked into the mover's lightmap, so we must not add them as point lights.
-    // The stock engine also temporarily transforms the solid's bbox to world space
-    // before calling light_filter_set_solid, since it uses bbox for sphere overlap tests.
-    class ScopedMovableSolidLights
-    {
-    public:
-        ScopedMovableSolidLights(rf::GSolid* solid, const rf::Vector3& pos, const rf::Matrix3& orient)
-        {
-            if (!solid) {
-                return;
-            }
-            // Save local-space bbox
-            rf::Vector3 saved_min = solid->bbox_min;
-            rf::Vector3 saved_max = solid->bbox_max;
-
-            // Transform local bbox to world-space AABB (replicates stock FUN_00539a40)
-            rf::Vector3 local_center = (saved_min + saved_max) * 0.5f;
-            rf::Vector3 half = (saved_max - saved_min) * 0.5f;
-            rf::Vector3 world_center = pos + orient.transform_vector(local_center);
-            // Compute world-space half-extents from oriented local half-extents
-            rf::Vector3 world_half{
-                std::abs(orient.rvec.x) * half.x + std::abs(orient.uvec.x) * half.y + std::abs(orient.fvec.x) * half.z,
-                std::abs(orient.rvec.y) * half.x + std::abs(orient.uvec.y) * half.y + std::abs(orient.fvec.y) * half.z,
-                std::abs(orient.rvec.z) * half.x + std::abs(orient.uvec.z) * half.y + std::abs(orient.fvec.z) * half.z,
-            };
-            solid->bbox_min = world_center - world_half;
-            solid->bbox_max = world_center + world_half;
-
-            rf::gr::light_filter_set_solid(solid, true, false);
-            lights_gathered_ = true;
-
-            // Restore local-space bbox
-            solid->bbox_min = saved_min;
-            solid->bbox_max = saved_max;
-        }
-
-        ~ScopedMovableSolidLights()
-        {
-            if (lights_gathered_) {
-                rf::gr::light_filter_reset();
-                renderer->clear_mesh_lights();
-            }
-        }
-
-        ScopedMovableSolidLights(const ScopedMovableSolidLights&) = delete;
-        ScopedMovableSolidLights& operator=(const ScopedMovableSolidLights&) = delete;
-    private:
-        bool lights_gathered_ = false;
-    };
-
     static rf::MoverBrush* find_mover_brush(rf::GSolid* solid)
     {
         for (auto& mb : DoublyLinkedList{rf::mover_brush_list}) {
@@ -407,7 +381,6 @@ namespace gr::d3d11
         if (!mb || !mb->geometry) {
             return;
         }
-        ScopedMovableSolidLights light_scope{mb->geometry, mb->pos, mb->orient};
         renderer->render_movable_solid_alpha(mb->geometry, mb->pos, mb->orient);
     }
 
@@ -419,7 +392,6 @@ namespace gr::d3d11
         rf::MoverBrush* mb = find_mover_brush(solid);
         bool include_alpha = !mb || (mb->obj_flags & rf::OF_HAS_ALPHA);
 
-        ScopedMovableSolidLights light_scope{solid, pos, orient};
         renderer->render_movable_solid(solid, pos, orient, include_alpha);
     }
 
@@ -508,6 +480,8 @@ namespace gr::d3d11
             renderer->clear_mesh_lights();
         }
 
+        // Its lights go out of scope here
+        rf::gr::light_filter_reset();
         // Covers the meshes above as well as the sky solid; the world pass clears it again
         renderer->set_sky_room(false);
         renderer->set_draw_room_uid(-1);
@@ -515,15 +489,22 @@ namespace gr::d3d11
 
     void render_v3d_vif(rf::VifLodMesh *lod_mesh, [[maybe_unused]] rf::VifMesh *mesh, const rf::Vector3& pos, const rf::Matrix3& orient, int lod_index, const rf::MeshRenderParams& params)
     {
+        const bool is_first_person = (params.flags & rf::MRF_FIRST_PERSON) != 0;
         if (lod_mesh && lod_index >= 0 && lod_index < lod_mesh->num_levels && !level_uses_vertex_lighting()) {
+            const PointLights point_lights = mesh_point_lights(params);
             bool lights_gathered = false;
             if (rf::level.geometry && !skip_mesh_light_gather) {
                 // A scaled orient scales the mesh's extent too. `pos` is already the mesh centre: the stock
                 // caller adds orient * lod_mesh->center.
                 const float radius = lod_mesh->radius * orient.rvec.len();
-                gather_mesh_lights(pos, radius);
+                if (point_lights == PointLights::gathered) {
+                    gather_mesh_lights(pos, radius);
+                }
                 renderer->set_mesh_bounds(pos, radius);
                 lights_gathered = true;
+            }
+            if (is_first_person) {
+                drop_headlamp_light();
             }
 
             // Ensure render cache exists before setting self-illumination.
@@ -542,7 +523,7 @@ namespace gr::d3d11
             rf::MeshRenderParams params_no_cpu_lighting = params;
             params_no_cpu_lighting.vertex_colors = nullptr;
 
-            renderer->render_v3d_vif(lod_mesh, lod_index, pos, orient, params_no_cpu_lighting, true);
+            renderer->render_v3d_vif(lod_mesh, lod_index, pos, orient, params_no_cpu_lighting, point_lights, true);
 
             if (lights_gathered) {
                 rf::gr::light_filter_reset();
@@ -551,7 +532,11 @@ namespace gr::d3d11
             return;
         }
 
-        renderer->render_v3d_vif(lod_mesh, lod_index, pos, orient, params);
+        if (is_first_person) {
+            drop_headlamp_light();
+        }
+        renderer->render_v3d_vif(lod_mesh, lod_index, pos, orient, params, mesh_point_lights(params));
+        renderer->clear_mesh_lights();
     }
 
     static rf::Color vertex_mode_mesh_ambient(const rf::Color& ambient)
@@ -595,12 +580,18 @@ namespace gr::d3d11
             // compute per-pixel N·L lighting for this character mesh.
             // Skip when using vertex lighting — the old path doesn't need gathered lights.
             bool is_first_person = (params.flags & rf::MeshRenderFlags::MRF_FIRST_PERSON) != 0;
+            const PointLights point_lights = mesh_point_lights(params);
             bool lights_gathered = false;
             if (!use_vertex_lighting && rf::level.geometry && !skip_mesh_light_gather) {
                 const float radius = lod_mesh->radius * orient.rvec.len();
-                gather_mesh_lights(pos, radius);
+                if (point_lights == PointLights::gathered) {
+                    gather_mesh_lights(pos, radius);
+                }
                 renderer->set_mesh_bounds(pos, radius);
                 lights_gathered = true;
+            }
+            if (is_first_person) {
+                drop_headlamp_light();
             }
 
             bool fullbright_character = g_character_meshes_are_fullbright && !is_first_person;
@@ -650,25 +641,26 @@ namespace gr::d3d11
                 }
 
                 params_with_vertex_colors.vertex_colors = scratch_vertex_colors.data.data();
-                renderer->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params_with_vertex_colors, !use_vertex_lighting);
+                renderer->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params_with_vertex_colors, point_lights, !use_vertex_lighting);
 
                 if (lights_gathered) {
                     rf::gr::light_filter_reset();
-                    renderer->clear_mesh_lights();
                 }
+                renderer->clear_mesh_lights();
                 return;
             }
 
-            renderer->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params);
+            renderer->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params, point_lights);
 
             if (lights_gathered) {
                 rf::gr::light_filter_reset();
-                renderer->clear_mesh_lights();
             }
+            renderer->clear_mesh_lights();
             return;
         }
 
-        renderer->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params);
+        renderer->render_character_vif(lod_mesh, lod_index, pos, orient, ci, params, mesh_point_lights(params));
+        renderer->clear_mesh_lights();
     }
 
     static bool g_vfx_gpu = true;
@@ -684,14 +676,15 @@ namespace gr::d3d11
             }
             bool lights_gathered = rf::level.geometry && !skip_mesh_light_gather && !level_uses_vertex_lighting();
             if (lights_gathered) {
+                // The CPU specular pass reads them too
                 gather_mesh_lights(obj->render_pos, radius);
                 renderer->set_mesh_bounds(obj->render_pos, radius);
             }
-            renderer->render_vfx(obj, frame);
+            renderer->render_vfx(obj, frame, lights_gathered ? PointLights::all : PointLights::gathered);
             if (lights_gathered) {
                 rf::gr::light_filter_reset();
-                renderer->clear_mesh_lights();
             }
+            renderer->clear_mesh_lights();
         },
     };
 
@@ -798,6 +791,60 @@ namespace gr::d3d11
         return renderer && renderer->set_render_target(bm_handle);
     }
 
+    void begin_mirror_pass(const rf::Plane& plane, const rf::Vector3& main_eye_pos)
+    {
+        if (renderer) {
+            renderer->begin_mirror_pass(plane, main_eye_pos);
+        }
+    }
+
+    void end_mirror_pass()
+    {
+        if (renderer) {
+            renderer->end_mirror_pass();
+        }
+    }
+
+    void set_plane_reflections(std::span<const PlaneReflection> reflections)
+    {
+        if (renderer) {
+            renderer->set_plane_reflections(reflections);
+        }
+    }
+
+    void begin_probe_capture()
+    {
+        if (renderer) {
+            renderer->begin_probe_capture();
+        }
+    }
+
+    void end_probe_capture()
+    {
+        if (renderer) {
+            renderer->end_probe_capture();
+        }
+    }
+
+    bool store_probe_face(int cube, int face, int bm_handle)
+    {
+        return renderer && renderer->store_probe_face(cube, face, bm_handle);
+    }
+
+    void finish_probe_cube(int cube)
+    {
+        if (renderer) {
+            renderer->finish_probe_cube(cube);
+        }
+    }
+
+    void release_probe_cubes()
+    {
+        if (renderer) {
+            renderer->release_probe_cubes();
+        }
+    }
+
     void clear_mesh_lights()
     {
         if (renderer) {
@@ -873,6 +920,7 @@ namespace gr::d3d11
         if (renderer) {
             renderer->clear_solid_cache();
         }
+        planar_reflections_geometry_changed();
     }
 
     void release_detail_room_render_cache(rf::GRoom* room)
@@ -880,6 +928,7 @@ namespace gr::d3d11
         if (renderer) {
             renderer->release_detail_room_cache(room);
         }
+        planar_reflections_geometry_changed();
     }
 
     void release_terrain_gpu()
@@ -918,6 +967,7 @@ namespace gr::d3d11
         if (renderer) {
             renderer->reset_solid_cache_after_boolean();
         }
+        planar_reflections_geometry_changed();
     }
 
     void delete_texture(int bm_handle)
@@ -1099,11 +1149,34 @@ namespace gr::d3d11
         },
     };
 
+    // Mirrors show objects and see-through faces, not particles, sprites and other effects
+    static bool shown_in_mirrors(rf::GRoomRenderItemFn render_fn)
+    {
+        return render_fn == rf::obj_render_item || render_fn == rf::room_render_alpha_detail
+            || render_fn == render_mover_brush_alpha;
+    }
+
+    // Reflection probes hold what belongs to the level itself: movers, clutter and see-through faces
+    static bool shown_in_probes(rf::GRoomRenderItemFn render_fn, void* user)
+    {
+        if (render_fn == rf::obj_render_item) {
+            const rf::Object* const obj = rf::obj_from_handle(static_cast<int>(reinterpret_cast<intptr_t>(user)));
+            return obj && (obj->type == rf::OT_CLUTTER || obj->type == rf::OT_MOVER_BRUSH);
+        }
+        return render_fn == rf::room_render_alpha_detail || render_fn == render_mover_brush_alpha;
+    }
+
     // Draws one item of the room's render list. Particles no emitter owns stay batched from one item to
     // the next (batched_particle), so any other item has to find them in the framebuffer first.
     static FunHook<void __fastcall(rf::GRoomRenderItem*, int, void*, rf::GSolid*)> g_room_render_item_render_hook{
         0x004D3460,
         [](rf::GRoomRenderItem* item, int edx, void* user, rf::GSolid* solid) FASTCALL_LAMBDA {
+            if (renderer && renderer->in_mirror_pass() && !shown_in_mirrors(item->render_fn)) {
+                return;
+            }
+            if (renderer && renderer->in_probe_capture() && !shown_in_probes(item->render_fn, user)) {
+                return;
+            }
             if (renderer && item->render_fn != reinterpret_cast<rf::GRoomRenderItemFn>(&rf::particle_render_item)) {
                 renderer->flush_batched_quads();
             }
@@ -1235,6 +1308,25 @@ namespace gr::d3d11
         },
     };
 
+    // Geomod rocks and glass shards are temporary, and aren't among the room's render items.
+    static FunHook<void(rf::GRoom*)> geomod_debris_render_room_hook{
+        0x0048FE00,
+        [](rf::GRoom* const room) {
+            if (!renderer || !renderer->in_probe_capture()) {
+                geomod_debris_render_room_hook.call_target(room);
+            }
+        },
+    };
+
+    static FunHook<void(rf::GRoom*)> glass_shard_render_room_hook{
+        0x00491E80,
+        [](rf::GRoom* const room) {
+            if (!renderer || !renderer->in_probe_capture()) {
+                glass_shard_render_room_hook.call_target(room);
+            }
+        },
+    };
+
     void set_pow2_tex_active(bool active)
     {
         if (renderer) {
@@ -1283,7 +1375,11 @@ namespace gr::d3d11
         0x00488B20,
         [](rf::Object* const obj) {
             ScopedMeshObjectMaterial material{obj->material};
+            const rf::Vector3* const outer_pos = renderer ? renderer->set_object_pos(&obj->pos) : nullptr;
             obj_render_hook.call_target(obj);
+            if (renderer) {
+                renderer->set_object_pos(outer_pos);
+            }
         },
     };
 
@@ -1441,6 +1537,8 @@ void gr_d3d11_apply_patch()
     g_render_room_objects_hook.install();
     g_room_render_item_render_hook.install();
     obj_render_all_hook.install();
+    geomod_debris_render_room_hook.install();
+    glass_shard_render_room_hook.install();
     g_render_room_objects_render_liquid_injection.install();
     g_render_room_objects_decoration_edges_injection.install();
     gr_d3d_setup_3d_injection.install();

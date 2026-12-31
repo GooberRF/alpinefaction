@@ -327,6 +327,8 @@ namespace rf
     static auto& obj_collision_pair_active_list = addr_as_ref<ObjCollisionPairList>(0x0073DB28);
     static auto& obj_lookup_from_uid = addr_as_ref<Object*(int uid)>(0x0048A4A0);
     static auto& obj_from_handle = addr_as_ref<Object*(int handle)>(0x0040A0E0);
+    // Render item callback of an object: obj_render 0x00488B20 of the handle in user
+    static auto& obj_render_item = addr_as_ref<void(void* user, GSolid* solid)>(0x00488B00);
     static auto& obj_reset_render_flags = addr_as_ref<void()>(0x00488200);
     static auto& obj_shadow_render_all = addr_as_ref<void()>(0x004CB4D0);
     static auto& obj_should_render_in_room = addr_as_ref<bool(Object* obj, GRoom* room, bool include_player_mover)>(0x00488D10);

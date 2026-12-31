@@ -126,6 +126,14 @@ namespace rf::gr
         float intensity, float r, float g, float b, bool dynamic, rf::gr::LightShadowcastCondition shadow_condition, float atten,
         int atten_algo, bool sq_fov_falloff)>(0x004D8F80);
 
+    // Heads of the circular lists of allocated lights
+    static auto& dynamic_light_list = addr_as_ref<Light>(0x00C4E6B8);
+    static auto& static_light_list = addr_as_ref<Light>(0x00C96768);
+    // What gr_light_filter_set_solid (0x004D9DD0) checks before it finds any light
+    static auto& lights_suspended = addr_as_ref<int>(0x005A38C4);
+    static auto& dynamic_lights_enabled = addr_as_ref<bool>(0x005A38C8);
+    static auto& lights_enabled = addr_as_ref<int>(0x005A38CC);
+
     static auto& num_relevant_lights = addr_as_ref<int>(0x00C9687C);
 
     // Radius of the multiplayer Damage Amp and Invulnerability holder lights.

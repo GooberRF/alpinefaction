@@ -368,6 +368,7 @@ struct AlpineGameSettings
 
     bool vehicle_tracers = true;
     bool vehicle_effects = true;
+    bool vehicle_headlights = true;
     bool vehicle_hit_flash = true;
     bool vehicle_debris = true;
     bool vehicle_debris_flames = true;
@@ -848,6 +849,17 @@ struct AlpineGameSettings
         detail_textures = std::clamp(value, detail_textures_off, detail_textures_auto);
     }
 
+    static constexpr int normal_maps_off = 0;
+    static constexpr int normal_maps_atx = 1;
+    static constexpr int normal_maps_auto = 2;
+    int normal_maps = normal_maps_atx; // d3d11 only
+    void set_normal_maps(int value)
+    {
+        normal_maps = std::clamp(value, normal_maps_off, normal_maps_auto);
+    }
+
+    bool parallax = true; // d3d11 only
+
     static constexpr int min_colorblind_mode = 0;
     static constexpr int max_colorblind_mode = 3;
     int colorblind_mode = 0;    // 0=off,1=protanopia,2=deuteranopia,3=tritanopia (d3d11 only)
@@ -857,6 +869,43 @@ struct AlpineGameSettings
     }
 
     bool precache_rooms = true; // d3d11 only
+
+    static constexpr int light_shadows_off = 0;
+    static constexpr int light_shadows_lights = 1;  // level lights set up for them, the headlamp, vehicle headlights
+    static constexpr int light_shadows_effects = 2; // also the short-lived lights of shots, explosions and fires
+    static constexpr int light_shadows_glows = 3;   // also the lasting glows of carriers, objectives and ropes
+    int light_shadows = light_shadows_effects;      // d3d11 only
+    void set_light_shadows(int value)
+    {
+        light_shadows = std::clamp(value, light_shadows_off, light_shadows_glows);
+    }
+
+    static constexpr int min_reflections = 0; // off
+    static constexpr int max_reflections = 16;
+    int reflections = 4; // planes of mirrored faces drawn at once (d3d11 only)
+    void set_reflections(int value)
+    {
+        reflections = std::clamp(value, min_reflections, max_reflections);
+    }
+    bool liquid_reflections = true; // d3d11 only
+    bool liquid_reflections_legacy = true; // d3d11 only
+    static constexpr float max_liquid_ripples = 2.0f;
+    float liquid_ripples = 1.0f; // in liquid reflections (d3d11 only)
+    void set_liquid_ripples(float value)
+    {
+        liquid_ripples = std::clamp(value, 0.0f, max_liquid_ripples);
+    }
+    bool liquid_shoreline = true;   // d3d11 only
+    bool liquid_choppy_legacy = false; // d3d11 only
+
+    static constexpr int reflection_probes_off = 0;
+    static constexpr int reflection_probes_placed = 1; // the level's own
+    static constexpr int reflection_probes_rooms = 2;  // also one for each room without
+    int reflection_probes = reflection_probes_rooms;   // d3d11 only
+    void set_reflection_probes(int value)
+    {
+        reflection_probes = std::clamp(value, reflection_probes_off, reflection_probes_rooms);
+    }
 
     // outline rendering (d3d11 multiplayer)
     bool try_outlines = false;

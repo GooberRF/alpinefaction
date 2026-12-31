@@ -9,6 +9,7 @@
 #include <vector>
 #include <xlog/xlog.h>
 #include <common/alpine_weather_region.h>
+#include <common/utils/math-utils.h>
 #include <patch_common/CallHook.h>
 #include <patch_common/FunHook.h>
 #include <patch_common/MemUtils.h>
@@ -319,13 +320,7 @@ void weather_region_bounds(const WeatherRegion& region, rf::Vector3& out_min, rf
         case WeatherRegionShape::box: {
             // Envelope of the oriented box: each basis vector projects its own half dim onto every
             // world axis. An identity box fills its envelope exactly; a rotated one does not.
-            const rf::Matrix3& o = region.orient;
-            const rf::Vector3& h = region.half_extents;
-            extents = rf::Vector3{
-                std::fabs(o.rvec.x) * h.x + std::fabs(o.uvec.x) * h.y + std::fabs(o.fvec.x) * h.z,
-                std::fabs(o.rvec.y) * h.x + std::fabs(o.uvec.y) * h.y + std::fabs(o.fvec.y) * h.z,
-                std::fabs(o.rvec.z) * h.x + std::fabs(o.uvec.z) * h.y + std::fabs(o.fvec.z) * h.z,
-            };
+            extents = oriented_box_envelope(region.orient, region.half_extents);
             break;
         }
         case WeatherRegionShape::sphere:
@@ -334,14 +329,6 @@ void weather_region_bounds(const WeatherRegion& region, rf::Vector3& out_min, rf
     }
     out_min = region.center - extents;
     out_max = region.center + extents;
-}
-
-float weather_aabb_dist_sq(const rf::Vector3& pos, const rf::Vector3& bb_min, const rf::Vector3& bb_max)
-{
-    const float dx = std::max({bb_min.x - pos.x, 0.0f, pos.x - bb_max.x});
-    const float dy = std::max({bb_min.y - pos.y, 0.0f, pos.y - bb_max.y});
-    const float dz = std::max({bb_min.z - pos.z, 0.0f, pos.z - bb_max.z});
-    return dx * dx + dy * dy + dz * dz;
 }
 
 bool weather_aabb_overlap(const rf::Vector3& a_min, const rf::Vector3& a_max, const rf::Vector3& b_min,
@@ -469,7 +456,7 @@ void weather_update_states(const rf::Vector3& camera_pos)
 
         const float activity = region.active_distance > 0.0f ? region.active_distance
                                                              : half_x + weather_activity_margin;
-        if (weather_aabb_dist_sq(camera_pos, region_min, region_max) > activity * activity) {
+        if (distance_sq_to_box(camera_pos, region_min, region_max) > activity * activity) {
             continue;
         }
         if (!weather_region_visible(region_min, region_max, rooms, num_rooms)) {

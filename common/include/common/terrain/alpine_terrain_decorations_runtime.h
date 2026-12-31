@@ -10,6 +10,7 @@
 #include <iterator>
 #include <vector>
 #include <common/terrain/alpine_terrain.h>
+#include <common/utils/math-utils.h>
 
 namespace rf
 {
@@ -39,9 +40,7 @@ struct DecorationChunk
     // Squared distance from `p` to the box, 0 inside
     float dist_sq(const rf::Vector3& p) const
     {
-        const float d[3] = {std::max({lo[0] - p.x, 0.0f, p.x - hi[0]}), std::max({lo[1] - p.y, 0.0f, p.y - hi[1]}),
-                            std::max({lo[2] - p.z, 0.0f, p.z - hi[2]})};
-        return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        return distance_sq_to_box(p, lo_vec(), hi_vec());
     }
 
     rf::Vector3 lo_vec() const

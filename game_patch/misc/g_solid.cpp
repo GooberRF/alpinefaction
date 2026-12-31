@@ -37,6 +37,7 @@
 #include "../misc/settings_registry.h"
 #include "alpine_terrain.h"
 #include "../graphics/af_lightmap.h"
+#include "../graphics/gr.h"
 
 constexpr auto reference_fps = 30.0f;
 constexpr auto reference_frametime = 1.0f / reference_fps;
@@ -497,9 +498,14 @@ CodeInjection g_proctex_update_water_speed_fix{
     0x004E68A0,
     [](auto& regs) {
         auto& pt = *static_cast<rf::GProceduralTexture*>(regs.esi);
-        pt.slide_pos_xt += 12.8f * rf::frametime / reference_frametime;
-        pt.slide_pos_yc += 4.27f * rf::frametime / reference_frametime;
-        pt.slide_pos_yt += 3.878788f * rf::frametime / reference_frametime;
+        const float frametime = FrametimeGuard::frame_time();
+        // The waves repeat after 256 steps. Left to grow, the positions run out of precision in a few hours.
+        const auto slide = [=](float& pos, float speed) {
+            pos = std::fmod(pos + speed * frametime / reference_frametime, 256.0f);
+        };
+        slide(pt.slide_pos_xt, 12.8f);
+        slide(pt.slide_pos_yc, 4.27f);
+        slide(pt.slide_pos_yt, 3.878788f);
     },
 };
 

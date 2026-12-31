@@ -460,6 +460,10 @@ namespace
         auto spec = parse_atx(content, atx_filename);
         if (!spec || spec->frames.empty()) return std::nullopt;
         AtxPreview preview{.spec = std::move(*spec)};
+        // Not shown here, like the normal and glow maps
+        if (preview.spec.render) {
+            preview.spec.render->color = AtxSpec::Render{}.color;
+        }
         preview.playback.start(preview.spec.header, static_cast<int>(preview.spec.frames.size()), g_atx_rng);
         // Nothing replays it here, so it would only be seen once
         if (preview.playback.animation_mode == AtxSpec::AnimationMode::PlayOnce) {
@@ -918,9 +922,21 @@ std::vector<std::string> parse_atx_dependencies(const char* atx_filename)
     for (auto& f : spec->frames) {
         deps.push_back(std::move(f.filename));
     }
-    // [detail].texture; the parser keeps it only when enabled and valid
+    // The textures of the map sections; the parser keeps them only when enabled and valid
     if (spec->detail && spec->detail->enabled) {
         deps.push_back(std::move(spec->detail->texture));
+    }
+    if (spec->normal && spec->normal->enabled) {
+        deps.push_back(std::move(spec->normal->texture));
+    }
+    if (spec->glow && spec->glow->enabled) {
+        deps.push_back(std::move(spec->glow->texture));
+    }
+    if (spec->specular && !spec->specular->texture.empty()) {
+        deps.push_back(std::move(spec->specular->texture));
+    }
+    if (spec->height && spec->height->enabled) {
+        deps.push_back(std::move(spec->height->texture));
     }
     return deps;
 }

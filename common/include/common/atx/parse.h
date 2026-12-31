@@ -9,8 +9,11 @@
 //   - Frame `file` and `alpha_mask` are at most ATX_MAX_FILENAME_LEN characters
 //   - animation_mode is in range (0–4); out-of-range warns and falls back to default
 //   - Numeric fields clamped to ATX_MIN_FRAME_TIME_MS
-//   - [detail]: an enabled section names a non-.atx texture; scale and strength are clamped to their limits
+//   - [detail], [normal], [glow], [specular], [height]: an enabled section names a non-.atx texture, which only
+//     [specular] can leave out; numbers are clamped to their limits
+//   - [reflect]: numbers are clamped to their limits
 //   - [render]: unknown wrap and filter values warn and keep the default; numbers are clamped to their limits
+//   - Colors that aren't RRGGBB warn and keep the default
 //
 // What this does NOT do (caller's responsibility):
 //   - File IO (caller supplies the bytes)
@@ -87,7 +90,40 @@ inline std::optional<AtxSpec> parse_atx(std::string_view toml_bytes, std::string
         }
     }
 
-    // A malformed [detail] is dropped; it must not fail the texture
+    // For [detail], [normal], [glow], [specular] and [height], whose name is also `table`'s
+    const auto names_texture = [&](std::string_view table, const std::string& texture) {
+        if (texture.empty()) {
+            xlog::warn("ATX '{}': [{}] has no 'texture', ignoring it", source_name, table);
+            return false;
+        }
+        if (string_iends_with(texture, ".atx")) {
+            xlog::warn("ATX '{}': nested .atx is not allowed ({} texture '{}'), ignoring it",
+                       source_name, table, texture);
+            return false;
+        }
+        if (texture.size() > ATX_MAX_FILENAME_LEN) {
+            xlog::warn("ATX '{}': {} texture '{}' longer than {} characters, ignoring it",
+                       source_name, table, texture, ATX_MAX_FILENAME_LEN);
+            return false;
+        }
+        return true;
+    };
+    const auto read_color = [&](std::string_view table, const toml::table& from, std::string_view key,
+                                AtxSpec::Color& out) {
+        if (auto v = from[key].value<std::string>()) {
+            if (auto color = atx_parse_color_token(*v)) {
+                out = *color;
+            }
+            else {
+                xlog::warn("ATX '{}': {} '{}' in [{}] is not an RRGGBB color, ignoring it", source_name, key, *v, table);
+            }
+        }
+        else if (from.contains(key)) {
+            xlog::warn("ATX '{}': {} in [{}] is not a quoted RRGGBB color, ignoring it", source_name, key, table);
+        }
+    };
+
+    // A malformed one of these sections is dropped; it must not fail the texture
     if (const auto* det = tbl.get_as<toml::table>(ATX_TABLE_DETAIL)) {
         AtxSpec::Detail d;
         if (auto v = (*det)[ATX_KEY_DETAIL_ENABLED].value<bool>()) {
@@ -106,20 +142,112 @@ inline std::optional<AtxSpec> parse_atx(std::string_view toml_bytes, std::string
             d.texture.clear();
             spec.detail = std::move(d);
         }
-        else if (d.texture.empty()) {
-            xlog::warn("ATX '{}': [detail] has no 'texture', ignoring it", source_name);
-        }
-        else if (string_iends_with(d.texture, ".atx")) {
-            xlog::warn("ATX '{}': nested .atx is not allowed (detail texture '{}'), ignoring it",
-                       source_name, d.texture);
-        }
-        else if (d.texture.size() > ATX_MAX_FILENAME_LEN) {
-            xlog::warn("ATX '{}': detail texture '{}' longer than {} characters, ignoring it",
-                       source_name, d.texture, ATX_MAX_FILENAME_LEN);
-        }
-        else {
+        else if (names_texture(ATX_TABLE_DETAIL, d.texture)) {
             spec.detail = std::move(d);
         }
+    }
+
+    if (const auto* nor = tbl.get_as<toml::table>(ATX_TABLE_NORMAL)) {
+        AtxSpec::Normal n;
+        if (auto v = (*nor)[ATX_KEY_NORMAL_ENABLED].value<bool>()) {
+            n.enabled = *v;
+        }
+        if (auto v = (*nor)[ATX_KEY_NORMAL_TEXTURE].value<std::string>()) {
+            n.texture = *v;
+        }
+        if (auto v = (*nor)[ATX_KEY_NORMAL_STRENGTH].value<double>(); v && std::isfinite(*v)) {
+            n.strength = static_cast<float>(std::clamp(*v, 0.0, double{ATX_MAX_NORMAL_STRENGTH}));
+        }
+        if (!n.enabled) {
+            n.texture.clear();
+            spec.normal = std::move(n);
+        }
+        else if (names_texture(ATX_TABLE_NORMAL, n.texture)) {
+            spec.normal = std::move(n);
+        }
+    }
+
+    if (const auto* glo = tbl.get_as<toml::table>(ATX_TABLE_GLOW)) {
+        AtxSpec::Glow g;
+        if (auto v = (*glo)[ATX_KEY_GLOW_ENABLED].value<bool>()) {
+            g.enabled = *v;
+        }
+        if (auto v = (*glo)[ATX_KEY_GLOW_TEXTURE].value<std::string>()) {
+            g.texture = *v;
+        }
+        if (auto v = (*glo)[ATX_KEY_GLOW_STRENGTH].value<double>(); v && std::isfinite(*v)) {
+            g.strength = static_cast<float>(std::clamp(*v, 0.0, double{ATX_MAX_GLOW_STRENGTH}));
+        }
+        if (auto v = (*glo)[ATX_KEY_GLOW_PULSE_SPEED].value<double>(); v && std::isfinite(*v)) {
+            g.pulse_speed = static_cast<float>(std::clamp(*v, 0.0, double{ATX_MAX_GLOW_PULSE_SPEED}));
+        }
+        read_color(ATX_TABLE_GLOW, *glo, ATX_KEY_GLOW_COLOR, g.color);
+        read_color(ATX_TABLE_GLOW, *glo, ATX_KEY_GLOW_PULSE_COLOR, g.pulse_color);
+        if (!g.enabled) {
+            g.texture.clear();
+            spec.glow = std::move(g);
+        }
+        else if (names_texture(ATX_TABLE_GLOW, g.texture)) {
+            spec.glow = std::move(g);
+        }
+    }
+
+    if (const auto* spe = tbl.get_as<toml::table>(ATX_TABLE_SPECULAR)) {
+        AtxSpec::Specular s;
+        if (auto v = (*spe)[ATX_KEY_SPECULAR_ENABLED].value<bool>()) {
+            s.enabled = *v;
+        }
+        if (auto v = (*spe)[ATX_KEY_SPECULAR_TEXTURE].value<std::string>()) {
+            s.texture = *v;
+        }
+        if (auto v = (*spe)[ATX_KEY_SPECULAR_STRENGTH].value<double>(); v && std::isfinite(*v)) {
+            s.strength = static_cast<float>(std::clamp(*v, 0.0, double{ATX_MAX_SPECULAR_STRENGTH}));
+        }
+        if (auto v = (*spe)[ATX_KEY_SPECULAR_GLOSS].value<double>(); v && std::isfinite(*v)) {
+            s.gloss = static_cast<float>(
+                std::clamp(*v, double{ATX_MIN_SPECULAR_GLOSS}, double{ATX_MAX_SPECULAR_GLOSS}));
+        }
+        if (!s.enabled) {
+            s.texture.clear();
+            spec.specular = std::move(s);
+        }
+        else if (!spe->contains(ATX_KEY_SPECULAR_TEXTURE) || names_texture(ATX_TABLE_SPECULAR, s.texture)) {
+            spec.specular = std::move(s);
+        }
+    }
+
+    if (const auto* hei = tbl.get_as<toml::table>(ATX_TABLE_HEIGHT)) {
+        AtxSpec::Height h;
+        if (auto v = (*hei)[ATX_KEY_HEIGHT_ENABLED].value<bool>()) {
+            h.enabled = *v;
+        }
+        if (auto v = (*hei)[ATX_KEY_HEIGHT_TEXTURE].value<std::string>()) {
+            h.texture = *v;
+        }
+        if (auto v = (*hei)[ATX_KEY_HEIGHT_SCALE].value<double>(); v && std::isfinite(*v)) {
+            h.scale = static_cast<float>(std::clamp(*v, 0.0, double{ATX_MAX_HEIGHT_SCALE}));
+        }
+        if (!h.enabled) {
+            h.texture.clear();
+            spec.height = std::move(h);
+        }
+        else if (names_texture(ATX_TABLE_HEIGHT, h.texture)) {
+            spec.height = std::move(h);
+        }
+    }
+
+    if (const auto* ref = tbl.get_as<toml::table>(ATX_TABLE_REFLECT)) {
+        AtxSpec::Reflect r;
+        if (auto v = (*ref)[ATX_KEY_REFLECT_ENABLED].value<bool>()) {
+            r.enabled = *v;
+        }
+        if (auto v = (*ref)[ATX_KEY_REFLECT_STRENGTH].value<double>(); v && std::isfinite(*v)) {
+            r.strength = static_cast<float>(std::clamp(*v, 0.0, double{ATX_MAX_REFLECT_STRENGTH}));
+        }
+        if (auto v = (*ref)[ATX_KEY_REFLECT_METALLIC].value<double>(); v && std::isfinite(*v)) {
+            r.metallic = static_cast<float>(std::clamp(*v, 0.0, 1.0));
+        }
+        spec.reflect = r;
     }
 
     // Like [detail], a bad value must not fail the texture
@@ -152,6 +280,7 @@ inline std::optional<AtxSpec> parse_atx(std::string_view toml_bytes, std::string
         read_float(ATX_KEY_RENDER_SCROLL_V, -ATX_MAX_SCROLL_SPEED, ATX_MAX_SCROLL_SPEED, r.scroll_v);
         read_float(ATX_KEY_RENDER_SELF_ILLUM, 0.0f, 1.0f, r.self_illumination);
         read_float(ATX_KEY_RENDER_ALPHA_TEST, 0.0f, 1.0f, r.alpha_test);
+        read_color(ATX_TABLE_RENDER, *ren, ATX_KEY_RENDER_COLOR, r.color);
         spec.render = r;
     }
 

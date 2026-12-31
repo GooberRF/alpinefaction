@@ -36,6 +36,8 @@ struct ExplosionFlashLight
     int duration_ms = 1000;
     float elapsed_ms = 0.0f;
     bool fade_only = false;
+    bool fire = false;
+    int owner_handle = -1;
     rf::gr::LightShadowcastCondition shadow_condition = rf::gr::SHADOWCAST_EDITOR;
     int attenuation_algorithm = 0;
     int light_handle = -1;

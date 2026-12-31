@@ -26,11 +26,35 @@ Version 1.6.0 (TBD): Not yet released
 - Restore level editor `Light Properties` controls such as initial light state and light on/off times
 - Make static lights with an alternating initial state bake at their on intensity in the level editor
 - Add `Select All` and `Select None` to the level editor `Tools` menu
-- Add `[render]` section to ATX textures to set their edge wrapping, filtering, scrolling, self-illumination and alpha testing (Direct3D 11 renderer only)
+- Add `[render]` section to ATX textures to set their edge wrapping, filtering, scrolling, self-illumination, alpha testing and color tint (Direct3D 11 renderer only)
 - Add a random `animation_mode` and a `random_start` option to ATX textures
 - Play animated textures continuously in the level editor's 3D view, including ATX ones (`Animate Textures` on the `View` menu, on by default, Direct3D 11 renderer only)
 - Generate mipmaps for `png` and `jpg` textures so they no longer shimmer in the distance (Direct3D 11 renderer only)
 - Raise the level editor's particle emitter limit from 128 to 8192
+- Remove the limit of 32 dynamic lights on level geometry and 32 lights on each mesh (Direct3D 11 renderer only)
+- Bump RFL version to 307
+- Restore the `Runtime Shadows` option in level editor `Light Properties`, which makes a dynamic point light or spotlight cast shadows (RFL v307+, Direct3D 11 renderer only)
+- Add `Light shadows` option and `r_lightshadows` console command to set which dynamic lights cast shadows (Direct3D 11 renderer only)
+- Make the player headlamp a spotlight that casts shadows, shines from beside the view and no longer uses `$Player Headlamp Radius` (Direct3D 11 renderer only)
+- Add `$Player Headlamp Cone Angle` and `$Player Headlamp Cone Softness` options to `af_game.tbl` and `mapname_info.tbl` (Direct3D 11 renderer only)
+- Add headlights to driven vehicles in multiplayer, with a `Vehicle headlights` option and `cl_vehicleheadlights` console command to turn them off (Direct3D 11 renderer only)
+- Add `[normal]` section to ATX textures to give level geometry, meshes and terrain a normal map (Direct3D 11 renderer only)
+- Add `Normal maps` option and `r_normalmaps` console command to turn normal maps off or make automatic ones for other textures (Direct3D 11 renderer only)
+- Add `[glow]` section to ATX textures to give them a glow map that can pulse (Direct3D 11 renderer only)
+- Add `[specular]` section to ATX textures to make them shiny (Direct3D 11 renderer only)
+- Add `[height]` section to ATX textures to give them depth, with a `Parallax` option and `r_parallax` console command to turn it off (Direct3D 11 renderer only)
+- Make level faces with the `Mirrored` option in level editor `Face Properties` reflect their surroundings, with a `Reflections` option and `r_reflections` console command to set how many surfaces do at once (RFL v307+, Direct3D 11 renderer only)
+- Add `[reflect]` section to ATX textures to set how strongly they reflect (Direct3D 11 renderer only)
+- Make textures with a `[specular]` or `[reflect]` section reflect the room around them, with a `Reflection probes` option and `r_reflectionprobes` console command to limit it to placed probes or turn it off (Direct3D 11 renderer only)
+- Add `Reflection Probe` object to the level editor that sets the point and box a room's reflections are made from (Direct3D 11 renderer only)
+- Make water and acid surfaces reflect their surroundings, with a `Liquid reflections` option and `r_liquidreflections` console command to turn it off (Direct3D 11 renderer only)
+- Add `Reflection` setting to `Liquid Room` room effects in level editor to set whether the liquid's surface reflects (Direct3D 11 renderer only)
+- Fade liquid surfaces out where they meet the level or objects and add foam around them, with a `Liquid shorelines` option and `r_liquidshoreline` console command to turn it off (Direct3D 11 renderer only)
+- Make the waveform motion of liquid surfaces smooth (Direct3D 11 renderer only)
+- Make the `Choppy` waveform of `Liquid Room` room effects look rougher than `Calm` (RFL v307+, Direct3D 11 renderer only)
+- Add `Choppy liquids in older levels` option and `r_liquidchoppylegacy` console command to also use the rougher `Choppy` waveform in levels older than RFL v307 (Direct3D 11 renderer only)
+- Add `Liquid reflections in older levels` option and `r_liquidreflectionslegacy` console command to turn liquid reflections off in levels older than RFL v307 (Direct3D 11 renderer only)
+- Add `Liquid reflection ripples` option and `r_liquidripples` console command to set how strongly waves ripple liquid reflections (Direct3D 11 renderer only)
 
 [@is-this-c](https://github.com/is-this-c)
 - Speed up drawing levels with many solid detail brushes in the game and the level editor (Direct3D 11 renderer only)
@@ -66,6 +90,7 @@ Version 1.6.0 (TBD): Not yet released
 - Fix solid detail brushes appearing too bright in the level editor's see-through view (Direct3D 11 renderer only)
 - Fix level editor sometimes crashing when moving vertices after using `Collapse` in vertex mode
 - Fix level editor crashing when moving or deleting particle emitters in levels with more than 128 of them
+- Fix liquid surfaces standing still while a security monitor or `Projection Camera` shows them
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

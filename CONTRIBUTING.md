@@ -17,6 +17,9 @@ Thanks for contributing to Alpine Faction! A few basics:
 - If you add, remove, or change a console command, command line switch, or
   dedicated server config option, update the matching file in
   [docs/reference/](docs/reference/).
+- If you change the level editor, the level format, or material/ATX features,
+  update the matching file in
+  [docs/reference/editing/](docs/reference/editing/).
 
 ## Before you start
 

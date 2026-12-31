@@ -74,6 +74,9 @@ namespace gr::d3d11::engine
     const std::vector<AlpineDirLight>& dir_lights();
     uint32_t dir_light_generation();
 
+    // Appends the lights in the scene, without the kinds the game or its settings leave out
+    void scene_lights(std::vector<const rf::gr::Light*>& out);
+
     // Alpine lightmap atlas charts
     AfLightmapConstants af_lightmap_constants();
     int af_lightmap_synthesized_page_bm();
@@ -138,6 +141,71 @@ namespace gr::d3d11::engine
     bool detail_textures_enabled();
     int detail_material(DetailDraw draw, rf::gr::AlphaBlend blend, int bm_handle);
     std::optional<DetailTexture> detail_texture(int bm_handle, int detail_material);
+
+    struct NormalMap
+    {
+        int bm; // -1: taken from the texture's own brightness
+        float strength;
+    };
+    std::optional<NormalMap> normal_map(int bm_handle, int detail_material);
+
+    struct GlowMap
+    {
+        int bm;
+        // Scaled by the strength
+        AtxSpec::Color color;
+        AtxSpec::Color pulse_color;
+        float pulse_speed; // pulses per second, 0 = steady
+    };
+    std::optional<GlowMap> glow_map(int bm_handle);
+
+    struct SpecularMap
+    {
+        int bm; // -1: the texture shines evenly
+        float strength;
+        float gloss;
+    };
+    std::optional<SpecularMap> specular_map(int bm_handle);
+
+    struct HeightMap
+    {
+        int bm;
+        float scale; // depth of black, in repeats of the texture
+    };
+    std::optional<HeightMap> height_map(int bm_handle);
+
+    // The plane a level face mirrors the scene in, -1 for a face that doesn't. Faces on one plane share its number,
+    // which stays the plane's for the whole level.
+    int reflection_plane(const rf::GFace& face);
+    // How strongly a texture shows the mirror image, 0 = not
+    float reflection_strength(int bm_handle);
+    // The plane the room's liquid surface mirrors the scene in, -1 for none
+    int liquid_reflection_plane(const rf::GRoom* room);
+
+    // How a texture shows a reflection probe
+    struct ProbeMaterial
+    {
+        float strength; // 0..1, seen straight on
+        float metallic; // 0..1, how much the texture's color tints it
+        float gloss;    // Blinn-Phong exponent, the lower the more blurred
+    };
+    std::optional<ProbeMaterial> probe_material(int bm_handle);
+
+    // A cube map of the scene around pos, shown as if it all were on the box. Both are given along the box's axes.
+    struct ReflectionProbe
+    {
+        int cube; // of ReflectionProbeRenderer
+        rf::Matrix3 axes;
+        rf::Vector3 pos;
+        rf::Vector3 box_min;
+        rf::Vector3 box_max;
+        float fade; // 0..1
+
+        bool operator==(const ReflectionProbe&) const = default;
+    };
+    // What the level itself shows in a room, or with object_pos an object that is there. nullopt for nothing. Asking is
+    // what gets a probe captured, so only draws that show it may.
+    std::optional<ReflectionProbe> reflection_probe(int room_uid, const std::optional<rf::Vector3>& object_pos);
 
     // Reads a whole packfile or loose file; false when it cannot be opened
     bool read_file(const char* filename, std::vector<std::byte>& out);

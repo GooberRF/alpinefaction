@@ -160,6 +160,8 @@ FONT 8, "MS Sans Serif", 0, 0, 1
     CONTROL         "Alpha:", -1, "Static", 0x50020000, 183, 246, 21, 8, 0x00000000
     CONTROL         "", 1590, "Static", 0x50020000, 209, 243, 50, 14, 0x00000200
     CONTROL         "Contains Plankton", 1217, "Button", 0x50010006, 21, 263, 73, 10, 0x00000000
+    LTEXT           "Reflection:", IDC_LIQUID_REFLECT_LABEL, 147, 264, 40, 8
+    COMBOBOX        IDC_LIQUID_REFLECT, 188, 261, 74, 64, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     GROUPBOX        "Baked Light Emission", IDC_LIQUID_EMIT_GROUP, 14, 277, 247, 64
     LTEXT           "Emits light:", IDC_LIQUID_EMIT_MODE_LABEL, 21, 292, 40, 8
     COMBOBOX        IDC_LIQUID_EMIT_MODE, 64, 290, 80, 64, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
@@ -185,7 +187,7 @@ FONT 8, "MS Sans Serif", 0, 0, 1
     CONTROL         "Cancel", 2, "Button", 0x50010000, 220, 25, 50, 14, 0x00000000
 }
 
-// Stock dialog rearranged to show the controls RED 1.20 hid. Runtime Shadows stays hidden.
+// Stock dialog rearranged to show the controls RED 1.20 hid.
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 IDD_LIGHT_PROPERTIES DIALOGEX 0, 0, 263, 278
 STYLE DS_MODALFRAME | DS_SETFONT | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU
@@ -218,7 +220,7 @@ FONT 8, "MS Sans Serif", 0, 0, 1
     CONTROL         "Is Enabled", 1215, "Button", 0x50010006, 149, 118, 49, 10, 0x00000000
     CONTROL         "Always Show Range", 1128, "Button", 0x50010006, 149, 130, 81, 10, 0x00000000
     CONTROL         "Editor only", 1669, "Button", 0x50010003, 149, 142, 49, 10, 0x00000000
-    CONTROL         "Runtime Shadows", 1097, "Button", 0x40010006 | NOT WS_VISIBLE, 149, 152, 66, 10, 0x00000000
+    CONTROL         "Runtime Shadows", 1097, "Button", 0x50010006, 149, 153, 81, 10, 0x00000000
     CONTROL         "Tube Light Size", -1, "Button", 0x50000007, 139, 168, 117, 32, 0x00000000
     CONTROL         "Width:", -1, "Static", 0x50020000, 149, 181, 22, 8, 0x00000000
     CONTROL         "Static", 1526, "Static", 0x50020000, 175, 179, 37, 14, 0x00000200
@@ -1179,6 +1181,33 @@ FONT 8, "MS Sans Serif", 0, 0, 0
 
     DEFPUSHBUTTON   "OK", IDOK, 162, 190, 50, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 217, 190, 50, 14
+}
+
+// Alpine Reflection Probe Properties dialog
+LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+IDD_ALPINE_REFLECTION_PROBE_PROPERTIES DIALOGEX 0, 0, 274, 111
+STYLE DS_MODALFRAME | WS_CAPTION | WS_VISIBLE | WS_POPUP | WS_SYSMENU
+CAPTION "Reflection Probe Properties"
+FONT 8, "MS Sans Serif", 0, 0, 0
+{
+    LTEXT           "Script Name:", -1, 7, 11, 44, 8
+    EDITTEXT        IDC_REFLECTION_PROBE_SCRIPT_NAME, 60, 9, 130, 14, ES_AUTOHSCROLL
+
+    AUTOCHECKBOX    "Always show range", IDC_REFLECTION_PROBE_ALWAYS_SHOW_RANGE, 7, 31, 80, 10
+
+    GROUPBOX        "Box Size", -1, 7, 48, 260, 35
+    LTEXT           "Width:", -1, 14, 64, 27, 8
+    EDITTEXT        IDC_REFLECTION_PROBE_WIDTH, 43, 62, 40, 14, ES_AUTOHSCROLL
+    CONTROL         "Spin1", IDC_REFLECTION_PROBE_WIDTH_SPIN, UPDOWN_CLASS, UDS_ARROWKEYS, 83, 62, 11, 14
+    LTEXT           "Depth:", -1, 97, 64, 27, 8
+    EDITTEXT        IDC_REFLECTION_PROBE_DEPTH, 126, 62, 40, 14, ES_AUTOHSCROLL
+    CONTROL         "Spin2", IDC_REFLECTION_PROBE_DEPTH_SPIN, UPDOWN_CLASS, UDS_ARROWKEYS, 166, 62, 11, 14
+    LTEXT           "Height:", -1, 180, 64, 27, 8
+    EDITTEXT        IDC_REFLECTION_PROBE_HEIGHT, 209, 62, 40, 14, ES_AUTOHSCROLL
+    CONTROL         "Spin3", IDC_REFLECTION_PROBE_HEIGHT_SPIN, UPDOWN_CLASS, UDS_ARROWKEYS, 249, 62, 11, 14
+
+    DEFPUSHBUTTON   "OK", IDOK, 162, 90, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 217, 90, 50, 14
 }
 
 // Alpine Rope Emitter Properties dialog
@@ -2241,7 +2270,7 @@ CAPTION "Select Objects"
 FONT 8, "MS Sans Serif"
 {
     CONTROL         "", IDC_TYPE_FILTER_LIST, "SysListView32", LVS_REPORT | LVS_NOSORTHEADER | LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP, 7, 7, 207, 339
-    GROUPBOX        "Show In List", -1, 222, 0, 126, 312
+    GROUPBOX        "Show In List", -1, 222, 0, 126, 321
     DEFPUSHBUTTON   "OK", IDOK, 350, 7, 55, 14
     PUSHBUTTON      "Cancel", IDCANCEL, 350, 25, 55, 14
     PUSHBUTTON      "Select All", IDC_TYPE_FILTER_ALL, 350, 50, 55, 14

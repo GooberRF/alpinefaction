@@ -466,9 +466,6 @@ namespace gr::d3d11
         if (it == texture_cache_.end()) {
             return;
         }
-        if (it->second.render_target_view) {
-            ++render_target_generation_;
-        }
         texture_cache_.erase(it);
     }
 

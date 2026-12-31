@@ -36,6 +36,14 @@ std::optional<uint8_t> atx_material_override(const rf::bm::BitmapEntry& bm_entry
 
 // Null when none. Valid until atx_level_reset.
 const AtxSpec::Detail* atx_detail_texture(const rf::bm::BitmapEntry& bm_entry);
+const AtxSpec::Normal* atx_normal_map(const rf::bm::BitmapEntry& bm_entry);
+const AtxSpec::Glow* atx_glow_map(const rf::bm::BitmapEntry& bm_entry);
+const AtxSpec::Specular* atx_specular_map(const rf::bm::BitmapEntry& bm_entry);
+const AtxSpec::Height* atx_height_map(const rf::bm::BitmapEntry& bm_entry);
+const AtxSpec::Reflect* atx_reflect(const rf::bm::BitmapEntry& bm_entry);
+
+// Loads the texture a [detail], [normal], [glow], [specular] or [height] section names. -1 if it can't be used as one.
+int atx_load_companion_texture(const char* filename);
 
 // The [render] options of an ATX bitmap, null for any other bitmap or when it has none. Called per texture change
 // from the D3D11 renderer. Valid until atx_level_reset.

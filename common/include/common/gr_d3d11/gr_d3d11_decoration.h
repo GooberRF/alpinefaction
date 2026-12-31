@@ -22,7 +22,7 @@ namespace gr::d3d11
         DecorationRenderer(ComPtr<ID3D11Device> device, ShaderManager& shader_manager, RenderContext& render_context,
                            MeshRenderer& mesh_renderer);
         // alpha_to_coverage: the target is multisampled, so hard edges can be anti-aliased
-        void render(rf::GSolid* solid, const std::vector<AlpineTerrainRoomRef>& chunks, DecorationPass pass,
+        void render(const std::vector<AlpineTerrainRoomRef>& chunks, DecorationPass pass,
                     bool alpha_to_coverage = false);
         // Whether any of `chunks` has a layer with soft edges, which the edge pass draws
         bool has_soft_edges(const std::vector<AlpineTerrainRoomRef>& chunks) const;

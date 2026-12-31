@@ -43,9 +43,14 @@
 #include "weather.h"
 #include "scene_capture.h"
 #include "detail_texture.h"
+#include "height_map.h"
+#include "normal_map.h"
+#include "planar_reflections.h"
+#include "reflection_probes.h"
 #include "../misc/alpine_options.h"
 #include "../hud/multi_spectate.h"
 #include "../multi/demo/demo.h"
+#include "../multi/vehicles/vehicle_headlights.h"
 #include "../multi/vehicles/vehicle_view.h"
 #include "legacy/gr_d3d.h"
 #include "d3d11/gr_d3d11_hooks.h"
@@ -420,6 +425,21 @@ ConsoleCommand2 precache_rooms_cmd{
     "r_precache_rooms",
 };
 
+ConsoleCommand2 light_shadows_cmd{
+    "r_lightshadows",
+    [](std::optional<int> level) {
+        if (level) {
+            setting_console_set("light_shadows", std::to_string(level.value()));
+        }
+        rf::console::print("Light shadows level is {} (0 = off, 1 = level lights, headlamp and vehicle headlights, "
+                           "2 = also shots, explosions and fires, 3 = also glows of carriers, objectives and ropes) "
+                           "(Direct3D 11 renderer only)",
+                           g_alpine_game_config.light_shadows);
+    },
+    "Sets which dynamic lights cast shadows (Direct3D 11 renderer only)",
+    "r_lightshadows [0|1|2|3]",
+};
+
 void evaluate_lightmaps_only()
 {
     bool server_side_restrict_lightmaps_only =
@@ -481,6 +501,7 @@ FunHook<void()> gameplay_render_frame_pre_hook{
             return;
         }
 
+        vehicle_headlights_follow_hulls();
         gameplay_render_frame_pre_hook.call_target();
     },
 };
@@ -806,6 +827,28 @@ ConsoleCommand2 underwater_fx_cmd{
     "r_underwater <0-3>",
 };
 
+static ConsoleCommand2 liquid_shoreline_cmd{
+    "r_liquidshoreline",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("liquid_shoreline", enabled);
+        rf::console::print("Soft liquid edges and foam are {} (Direct3D 11 renderer only)",
+                           g_alpine_game_config.liquid_shoreline ? "enabled" : "disabled");
+    },
+    "Toggles soft edges of liquid surfaces and the foam around them (Direct3D 11 renderer only)",
+    "r_liquidshoreline [0|1]",
+};
+
+static ConsoleCommand2 liquid_choppy_legacy_cmd{
+    "r_liquidchoppylegacy",
+    [](std::optional<bool> enabled) {
+        setting_console_set_bool("liquid_choppy_legacy", enabled);
+        rf::console::print("Choppy liquids in levels older than RFL v307 are {} (Direct3D 11 renderer only)",
+                           g_alpine_game_config.liquid_choppy_legacy ? "enabled" : "disabled");
+    },
+    "Toggles rougher waves on liquids set to Choppy in levels older than RFL v307 (Direct3D 11 renderer only)",
+    "r_liquidchoppylegacy [0|1]",
+};
+
 ConsoleCommand2 ignore_tbl_caustics_cmd{
     "cl_ignore_tbl_caustics",
     []() {
@@ -1040,6 +1083,7 @@ void gr_apply_patch()
 
     // Display_Projection scene capture
     scene_capture_apply_patch();
+    planar_reflections_apply_patch();
 
     if (!headless_bot_graphics_bypass) {
         const bool use_d3d11_renderer =
@@ -1131,11 +1175,17 @@ void gr_apply_patch()
     lod_distance_scale_cmd.register_cmd();
     picmip_cmd.register_cmd();
     detail_texture_register_commands();
+    normal_map_register_commands();
+    height_map_register_commands();
+    reflection_probes_register_commands();
     colorblind_cmd.register_cmd();
     precache_rooms_cmd.register_cmd();
+    light_shadows_cmd.register_cmd();
     disable_rendering_cmd.register_cmd();
     pow2_tex_cmd.register_cmd();
     underwater_fx_cmd.register_cmd();
+    liquid_shoreline_cmd.register_cmd();
+    liquid_choppy_legacy_cmd.register_cmd();
     ignore_tbl_caustics_cmd.register_cmd();
     ignore_tbl_underwater_fog_cmd.register_cmd();
     scope_glass_cmd.register_cmd();

@@ -32,6 +32,7 @@
 #include "projection_camera.h"
 #include "waypoint_helper.h"
 #include "ambience_region.h"
+#include "reflection_probe.h"
 #include "rope_emitter.h"
 #include "alpine_obj.h"
 #include "alpine_spinner.h"
@@ -413,6 +414,14 @@ CodeInjection CDedLevel_LoadLevel_patch2{
                 }
                 if (chunk_id == alpine_liquid_emission_chunk_id) {
                     liquid_emission_deserialize_chunk(file, chunk_size);
+                    regs.eip = 0x0043090C;
+                }
+                if (chunk_id == alpine_liquid_reflection_chunk_id) {
+                    liquid_reflection_deserialize_chunk(file, chunk_size);
+                    regs.eip = 0x0043090C;
+                }
+                if (chunk_id == alpine_reflection_probe_chunk_id) {
+                    reflection_probe_deserialize_chunk(level, file, chunk_size);
                     regs.eip = 0x0043090C;
                 }
             }
@@ -1248,7 +1257,8 @@ CodeInjection skip_alpine_objects_bounds_check{
             obj->type == DedObjectType::DED_TERRAIN ||
             obj->type == DedObjectType::DED_DIRECTIONAL_LIGHT ||
             obj->type == DedObjectType::DED_WAYPOINT_HELPER ||
-            obj->type == DedObjectType::DED_AMBIENCE_REGION) {
+            obj->type == DedObjectType::DED_AMBIENCE_REGION ||
+            obj->type == DedObjectType::DED_REFLECTION_PROBE) {
             regs.eip = 0x0041dcfa;
         }
     },
@@ -1376,6 +1386,10 @@ CodeInjection CDedLevel_SaveLevel_patch{
         mover_path_serialize_chunk(level, file);
 
         liquid_emission_serialize_chunk(level, file);
+
+        liquid_reflection_serialize_chunk(level, file);
+
+        reflection_probe_serialize_chunk(level, file);
 
         // Re-write any foreign-editor chunks
         retained_chunks_serialize(level, file);

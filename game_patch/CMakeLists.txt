@@ -60,6 +60,19 @@ set(SRCS
     graphics/gr.cpp
     graphics/gr.h
     graphics/gr_ghost_mesh.h
+    graphics/glow_map.cpp
+    graphics/glow_map.h
+    graphics/height_map.cpp
+    graphics/height_map.h
+    graphics/material_map_cache.h
+    graphics/normal_map.cpp
+    graphics/normal_map.h
+    graphics/planar_reflections.cpp
+    graphics/planar_reflections.h
+    graphics/reflection_probes.cpp
+    graphics/reflection_probes.h
+    graphics/specular_map.cpp
+    graphics/specular_map.h
     graphics/gr_light.cpp
     graphics/svg_cache.cpp
     graphics/svg_cache.h
@@ -90,6 +103,8 @@ set(SRCS
     graphics/d3d11/gr_d3d11_outline.cpp
     graphics/d3d11/gr_d3d11_scenefx.h
     graphics/d3d11/gr_d3d11_scenefx.cpp
+    graphics/d3d11/gr_d3d11_light_shadow.h
+    graphics/d3d11/gr_d3d11_light_shadow.cpp
     graphics/d3d11/engine/gr_d3d11_engine.h
     input/input.h
     input/bind_context.h
@@ -198,6 +213,8 @@ set(SRCS
     multi/vehicles/vehicle_fx.h
     multi/vehicles/vehicle_trails.cpp
     multi/vehicles/vehicle_trails.h
+    multi/vehicles/vehicle_headlights.cpp
+    multi/vehicles/vehicle_headlights.h
     multi/vehicles/vehicle_debris.cpp
     multi/vehicles/vehicle_debris.h
     multi/vehicles/vehicle_horn.h
