@@ -13,10 +13,14 @@ cbuffer SceneFxBuffer : register(b0)
     float4 viewport_rect;                    // min.xy, max.xy in render-target pixels
     float4 scope_glass;                      // distortion, rim distortion, dispersion, vignette strength
     float4 scope_rim;                        // rim start, rim end, vignette start, fringe
+    float  depth_sz;     float depth_tz;     // view z = tz / (device depth - sz)
+    float  has_depth;    float liquid_sigma; // extinction per unit
 };
 
 Texture2D scene_texture : register(t0);
 SamplerState scene_sampler : register(s0);
+// Copy of the scene depth buffer, for the liquid tint
+Texture2D<float> scene_depth : register(t6);
 
 static const uint FLAG_DISTORT = 1u;
 static const uint FLAG_LIQUID_TINT = 2u;
@@ -66,6 +70,25 @@ float3 scope_glass_color(float2 pos)
     return col * (1.0f - scope_glass.w * falloff * falloff);
 }
 
+// How much of the liquid's tint a pixel gets: all where it shows something in the liquid, else as much as the liquid
+// before it takes of its light. `ray` has a view depth of 1, `under` tells which pixels start out in the liquid.
+float liquid_tint_amount(float2 pos, float3 ray, float under)
+{
+    float seen_y = ray.y > 0.0f ? 1e9f : -1e9f;
+    [branch] if (has_depth > 0.5f) {
+        // Reversed-Z: an untouched pixel reads 0 and unprojects to the far plane
+        float view_z = depth_tz / max(scene_depth.Load(int3(int2(pos), 0)) - depth_sz, 1e-6f);
+        seen_y = eye_pos.y + ray.y * view_z;
+    }
+    float seen_in_liquid = smoothstep(surface_y + waterline_band, surface_y - waterline_band, seen_y);
+    float eye_depth = surface_y - eye_pos.y;
+    if (eye_depth <= 0.0f) {
+        return under * seen_in_liquid;
+    }
+    float liquid_len = eye_depth * length(ray) / max(ray.y, 1e-4f);
+    return max(seen_in_liquid, 1.0f - exp(-liquid_len * liquid_sigma));
+}
+
 float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET
 {
     uint fl = (uint)flags;
@@ -75,11 +98,14 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET
     }
 
     // Near-plane point of this pixel's view ray, same reconstruction the standard PS uses.
-    // The split it produces matches the fog split, so the waterline is continuous.
     float2 ndc = float2(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f);
     float3 ray = cam_fwd + cam_right * (ndc.x / proj_sx) + cam_up * (ndc.y / proj_sy);
     float3 near_point = eye_pos + ray * near_dist;
     float under = smoothstep(surface_y + waterline_band, surface_y - waterline_band, near_point.y);
+    float tinted = 0.0f;
+    if ((fl & (FLAG_LIQUID_TINT | FLAG_LIQUID_VIGNETTE)) != 0u) {
+        tinted = liquid_tint_amount(pos.xy, ray, under);
+    }
 
     // Distance from screen center, normalised so the corners are 1
     float2 centered = (uv - 0.5f) * 2.0f;
@@ -107,10 +133,10 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET
         float2 sample_px = clamp(pos.xy + offset * vp_size, viewport_rect.xy, viewport_rect.zw);
         float3 col = scene_texture.Sample(scene_sampler, sample_px / rt_size).rgb;
         if ((fl & FLAG_LIQUID_TINT) != 0u) {
-            col = lerp(col, tint.rgb, tint.a * under);
+            col = lerp(col, tint.rgb, tint.a * tinted);
         }
         if ((fl & FLAG_LIQUID_VIGNETTE) != 0u) {
-            col = lerp(col, vignette.rgb, vignette.a * under * radial);
+            col = lerp(col, vignette.rgb, vignette.a * tinted * radial);
         }
         col = lerp(col, damage.rgb, damage_mask);
         return float4(col, 1.0f);
@@ -119,10 +145,10 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET
     float3 acc_rgb = float3(0.0f, 0.0f, 0.0f);
     float acc_a = 0.0f;
     if ((fl & FLAG_LIQUID_TINT) != 0u) {
-        blend_over(acc_rgb, acc_a, tint.rgb, tint.a * under);
+        blend_over(acc_rgb, acc_a, tint.rgb, tint.a * tinted);
     }
     if ((fl & FLAG_LIQUID_VIGNETTE) != 0u) {
-        blend_over(acc_rgb, acc_a, vignette.rgb, vignette.a * under * radial);
+        blend_over(acc_rgb, acc_a, vignette.rgb, vignette.a * tinted * radial);
     }
     blend_over(acc_rgb, acc_a, damage.rgb, damage_mask);
     return float4(acc_rgb, acc_a);

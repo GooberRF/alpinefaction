@@ -168,14 +168,27 @@ namespace gr::d3d11
             }
         }
 
+        // Each frame in red with the one after it in green, so that one sample has both frames the shader blends
+        std::vector<std::vector<rf::ubyte>> frame_pairs;
+        frame_pairs.resize(subresources.size());
+        for (size_t i = 0; i < subresources.size(); ++i) {
+            const auto& frame = subresources[i];
+            const auto& next_frame = subresources[(i + mip_levels) % subresources.size()];
+            frame_pairs[i].resize(frame.size() * 2);
+            for (size_t j = 0; j < frame.size(); ++j) {
+                frame_pairs[i][j * 2] = frame[j];
+                frame_pairs[i][j * 2 + 1] = next_frame[j];
+            }
+        }
+
         std::vector<D3D11_SUBRESOURCE_DATA> init_data;
-        init_data.resize(subresources.size());
+        init_data.resize(frame_pairs.size());
         for (int frame = 0; frame < num_frames; ++frame) {
             int size = frame_size;
             for (int mip = 0; mip < mip_levels; ++mip) {
                 size_t idx = static_cast<size_t>(frame) * mip_levels + mip;
-                init_data[idx].pSysMem = subresources[idx].data();
-                init_data[idx].SysMemPitch = static_cast<UINT>(size);
+                init_data[idx].pSysMem = frame_pairs[idx].data();
+                init_data[idx].SysMemPitch = static_cast<UINT>(size * 2);
                 init_data[idx].SysMemSlicePitch = 0;
                 size /= 2;
             }
@@ -186,7 +199,7 @@ namespace gr::d3d11
         tex_desc.Height = frame_size;
         tex_desc.MipLevels = mip_levels;
         tex_desc.ArraySize = num_frames;
-        tex_desc.Format = DXGI_FORMAT_R8_UNORM;
+        tex_desc.Format = DXGI_FORMAT_R8G8_UNORM;
         tex_desc.SampleDesc.Count = 1;
         tex_desc.Usage = D3D11_USAGE_IMMUTABLE;
         tex_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -197,7 +210,7 @@ namespace gr::d3d11
         }
 
         D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
-        srv_desc.Format = DXGI_FORMAT_R8_UNORM;
+        srv_desc.Format = DXGI_FORMAT_R8G8_UNORM;
         srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
         srv_desc.Texture2DArray.MostDetailedMip = 0;
         srv_desc.Texture2DArray.MipLevels = mip_levels;
@@ -211,8 +224,7 @@ namespace gr::d3d11
         }
 
         D3D11_SAMPLER_DESC samp_desc{};
-        samp_desc.Filter = D3D11_FILTER_ANISOTROPIC;
-        samp_desc.MaxAnisotropy = 4;
+        samp_desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         samp_desc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
         samp_desc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
         samp_desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;

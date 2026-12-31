@@ -474,6 +474,8 @@ add_packfile(alpinefaction.vpp
     outline_standard_vs:${CMAKE_BINARY_DIR}/shaders/outline_standard_vs.bin
     standard_ps:${CMAKE_BINARY_DIR}/shaders/standard_ps.bin
     standard_nogas_ps:${CMAKE_BINARY_DIR}/shaders/standard_nogas_ps.bin
+    particle_ps:${CMAKE_BINARY_DIR}/shaders/particle_ps.bin
+    particle_nogas_ps:${CMAKE_BINARY_DIR}/shaders/particle_nogas_ps.bin
     terrain_ps:${CMAKE_BINARY_DIR}/shaders/terrain_ps.bin
     terrain_nogas_ps:${CMAKE_BINARY_DIR}/shaders/terrain_nogas_ps.bin
     decoration_vs:${CMAKE_BINARY_DIR}/shaders/decoration_vs.bin

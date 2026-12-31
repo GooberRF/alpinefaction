@@ -31,7 +31,13 @@ struct VsOutput
     float2 uv0 : TEXCOORD0;
     float3 uv1 : TEXCOORD1;
     float4 world_pos_and_depth : TEXCOORD2;
+    // How much of the way from the eye lies in liquid
+    float liquid_part : TEXCOORD3;
 };
+
+// b6 is the weather's
+#define LIQUID_BUFFER_SLOT b7
+#include "liquid_volumes.hlsli"
 
 // rotate_vertex 0x00518BF0
 float3 rotate(float3 world_pos)
@@ -64,6 +70,20 @@ float2 pick_corner2(uint corner, float2 c0, float2 c1, float2 c2, float2 c3)
 uint quad_and_codes(float3 c0, float3 c1, float3 c2, float3 c3)
 {
     return 0xFF & vertex_codes(c0) & vertex_codes(c1) & vertex_codes(c2) & vertex_codes(c3);
+}
+
+// Of a corner given along the camera's axes
+float liquid_part_before(float3 view_corner)
+{
+    float part = 0.0f;
+    [branch] if (liq_mode > 0.5f) {
+        float3 seg = liq_cam_right * view_corner.x + liq_cam_up * view_corner.y + liq_cam_forward * view_corner.z;
+        float seg_len = max(length(seg), 1e-6f);
+        float3 dir = seg / seg_len;
+        float end;
+        part = saturate(liquid_length(dir, liquid_inverse_dir(dir), 0.0f, seg_len, 0.5f, end) / seg_len);
+    }
+    return part;
 }
 
 #ifdef WEATHER
@@ -221,6 +241,7 @@ VsOutput main(VsInput input)
         : float4(unscaled.xy * proj.xy, w * proj.z + proj.w, w);
     output.norm = float3(0, 0, 0); // pre-transformed, like transformed_vs
     output.color = weather_color;
+    output.liquid_part = liquid_part_before(unscaled);
     output.uv0 = pick_corner2(corner, weather_corner_uv[0], weather_corner_uv[1], weather_corner_uv[2],
                               weather_corner_uv[3]);
     output.uv1 = float3(0, 0, -1);
@@ -295,6 +316,7 @@ VsOutput main(VsInput input)
     // Each corner keeps its own depth (Renderer::poly without constant sw), so x/z * z needs no divide
     float w = unscaled.z;
     float2 clip_xy = unscaled.xy * proj.xy;
+    output.liquid_part = liquid_part_before(unscaled);
 #else
     // One depth for the whole quad, pulled towards the camera by the radius (constant sw)
     float depth = centre.z;
@@ -304,6 +326,7 @@ VsOutput main(VsInput input)
     }
     float w = max(depth / matrix_scale.z, 0.1f);
     float2 clip_xy = unscaled.xy * proj.xy / unscaled.z * w;
+    output.liquid_part = liquid_part_before(float3(unscaled.xy / unscaled.z, 1.0f) * w);
 #endif
     // A rejected quad collapses to one point, which rasterises nothing
     output.pos = and_codes != 0 ? float4(0, 0, -1, 1) : float4(clip_xy, w * proj.z + proj.w, w);

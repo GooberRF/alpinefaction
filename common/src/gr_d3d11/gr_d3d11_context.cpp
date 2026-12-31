@@ -114,6 +114,8 @@ namespace gr::d3d11
         // Liquid buffer at b6
         ID3D11Buffer* liquid_cbuffer = liquid_fx_renderer_;
         device_context_->PSSetConstantBuffers(6, 1, &liquid_cbuffer);
+        // For particle_vs.hlsl, whose b6 is the weather's
+        device_context_->VSSetConstantBuffers(7, 1, &liquid_cbuffer);
 
         // Directional lights buffer (b7 is the terrain buffer)
         ID3D11Buffer* dir_lights_cbuffer = dir_lights_buffer_;
@@ -832,7 +834,7 @@ namespace gr::d3d11
             current_color_.blue / 255.0f,
             current_color_.alpha / 255.0f,
         };
-        data.alpha_test = current_alpha_test_ ? current_alpha_test_threshold_ : 0.0f;
+        data.alpha_test = current_alpha_test_threshold_;
         if (!current_fog_allowed_ || !rf::gr::screen.fog_mode) {
             data.fog_far = std::numeric_limits<float>::infinity();
             data.fog_near = 0.0f;

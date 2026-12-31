@@ -119,6 +119,14 @@ namespace gr::d3d11
         const std::vector<AlpineTerrainRoomRef>& room_decoration_chunks(const rf::GSolid* solid, const rf::GRoom* room);
 
     private:
+        // A room render_solid draws, detail: one inside another room
+        struct OpaqueDraw
+        {
+            rf::GRoom* room;
+            bool detail;
+        };
+
+        void render_depth(rf::GSolid* solid);
         void before_render(const rf::Vector3& pos, const rf::Matrix3& orient);
         void after_render();
         void render_room_faces(rf::GSolid* solid, rf::GRoom* room, FaceRenderType render_type);
@@ -148,6 +156,7 @@ namespace gr::d3d11
         ComPtr<ID3D11PixelShader> pixel_shader_no_gas_;
         ComPtr<ID3D11PixelShader> terrain_pixel_shader_;
         ComPtr<ID3D11PixelShader> terrain_pixel_shader_no_gas_;
+        std::vector<OpaqueDraw> opaque_draws_;
         TerrainRenderer terrain_renderer_;
         // Terrain whose inputs are bound this pass (-1 for none), and the crater texture bound with it
         int bound_terrain_ = -1;

@@ -767,6 +767,10 @@ namespace gr::d3d11
         outline_renderer_->flush(*mesh_renderer_);
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
+        // Not at the sky room's clear, which comes before the world
+        if (solid_drawn_frame_ == rf::frame_count && liquid_post_pass_pending()) {
+            capture_liquid_tint_depth();
+        }
         render_context_->zbuffer_clear();
     }
 
@@ -1081,6 +1085,9 @@ namespace gr::d3d11
 
     void Renderer::render_solid(rf::GSolid* solid, rf::GRoom** rooms, int num_rooms)
     {
+        if (render_target_bm_handle_ == -1) {
+            solid_drawn_frame_ = rf::frame_count;
+        }
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
 
@@ -1224,6 +1231,27 @@ namespace gr::d3d11
         solid_renderer_->render_sky_room(room, out_sky_transform_pos, out_sky_transform_orient);
     }
 
+    // Only with the back buffer as the target
+    void Renderer::capture_scene_depth()
+    {
+        if (scene_depth_.capture(context_)) {
+            // The multisampled resolve drew with its own pipeline state
+            render_context_->invalidate_cached_state();
+            render_context_->set_render_target(default_render_target_view_, depth_stencil_view_);
+            render_context_->set_clip();
+            render_context_->set_cull_mode(D3D11_CULL_BACK);
+        }
+    }
+
+    // The liquid tint reads the depth of the finished scene, which is gone once the fpgun has cleared it
+    void Renderer::capture_liquid_tint_depth()
+    {
+        if (liquid_tint_depth_frame_ != rf::frame_count && scene_depth_.ensure(device_, context_, *shader_manager_)) {
+            liquid_tint_depth_frame_ = rf::frame_count;
+            capture_scene_depth();
+        }
+    }
+
     void Renderer::render_room_liquid_surface(rf::GSolid* solid, rf::GRoom* room)
     {
         // The room's sorted particles drawn ahead of the surface are still batched
@@ -1241,14 +1269,7 @@ namespace gr::d3d11
         if (scene_depth_wanted_ && render_target_bm_handle_ == -1
             && scene_depth_frame_ != rf::frame_count) {
             scene_depth_frame_ = rf::frame_count;
-            if (scene_depth_.capture(context_)) {
-                // The multisampled resolve drew with its own pipeline state. Only reachable with
-                // the back buffer as the target, so the default view is the one to come back to.
-                render_context_->invalidate_cached_state();
-                render_context_->set_render_target(default_render_target_view_, depth_stencil_view_);
-                render_context_->set_clip();
-                render_context_->set_cull_mode(D3D11_CULL_BACK);
-            }
+            capture_scene_depth();
         }
         // Disable shadows for liquid surfaces — shadows pass through water/lava
         // and land on the solid geometry below
@@ -1359,12 +1380,14 @@ namespace gr::d3d11
         if (liquid.mode == 0 || !liquid.eye_room_liquid) {
             return false;
         }
-        // The near plane reaches near_dist / proj_sy above the eye, so liquid can still cover
-        // part of the screen with the eye itself above the surface.
-        const float proj_sy = outline_renderer_->scene_projection().scale_y();
-        const float near_extent = (proj_sy > 0.0f ? scenefx_near_dist / proj_sy : 0.0f)
-            + scenefx_waterline_band;
-        return outline_renderer_->scene_eye_pos().y < liquid.surface_y + near_extent;
+        // The near plane's lowest corner can be in the liquid with the eye itself above the surface. A limit short of it
+        // would switch the overlay off with part of it still on the screen.
+        const Projection& proj = outline_renderer_->scene_projection();
+        const rf::Matrix3& orient = outline_renderer_->scene_eye_orient();
+        const float lowest_ray_y = orient.fvec.y - std::abs(orient.rvec.y) / proj.scale_x()
+            - std::abs(orient.uvec.y) / proj.scale_y();
+        return outline_renderer_->scene_eye_pos().y + lowest_ray_y * scenefx_near_dist
+            < liquid.surface_y + scenefx_waterline_band;
     }
 
     void Renderer::run_scene_post_pass()
@@ -1427,6 +1450,15 @@ namespace gr::d3d11
         // Both modes draw over the finished scene, so drain pending 2D geometry first
         particle_renderer_->flush_batch();
         dyn_geo_renderer_->flush();
+
+        // Tells what is in the liquid from what is seen through its surface
+        data.liquid_sigma = liquid_sigma_k / std::max(liquid.blended_visibility, 1.0f);
+        capture_liquid_tint_depth();
+        if (liquid_tint_depth_frame_ == rf::frame_count) {
+            data.depth_sz = proj.scale_z();
+            data.depth_tz = proj.translate_z();
+            data.has_depth = 1.0f;
+        }
         render_context_->set_clip();
 
         if (distort) {

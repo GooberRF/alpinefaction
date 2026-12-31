@@ -33,7 +33,11 @@ Version 1.6.0 (TBD): Not yet released
 - Raise the level editor's particle emitter limit from 128 to 8192
 
 [@is-this-c](https://github.com/is-this-c)
-- Speed up drawing levels with many solid detail brushes in the game and the level editor (Direct3D 11 renderer only)
+- Speed up drawing levels where walls hide other walls (Direct3D 11 renderer only)
+- Speed up drawing level decals on large faces, most of all when `r_underwater` is 2 or higher (Direct3D 11 renderer only)
+- Speed up frames with animated water textures or monitor static in view by not waiting for the GPU to update them (Direct3D 11 renderer only)
+- Speed up drawing smoke and other particles close to the camera, most of all in levels with water when `r_underwater` is 2 or higher (Direct3D 11 renderer only)
+- Speed up drawing levels with water when `r_underwater` is 1 or higher, most of all at 2 or higher where water rooms overlap other rooms (Direct3D 11 renderer only)
 
 ### Bug fixes
 [@GooberRF](https://github.com/GooberRF)
@@ -66,6 +70,10 @@ Version 1.6.0 (TBD): Not yet released
 - Fix solid detail brushes appearing too bright in the level editor's see-through view (Direct3D 11 renderer only)
 - Fix level editor sometimes crashing when moving vertices after using `Collapse` in vertex mode
 - Fix level editor crashing when moving or deleting particle emitters in levels with more than 128 of them
+
+[@is-this-c](https://github.com/is-this-c)
+- Fix solid detail brushes being drawn twice in the game and the level editor, which slowed down levels with many of them (Direct3D 11 renderer only)
+- Fix water fog and tint covering what is above the surface when looking out of water at `r_underwater` 2 or higher (Direct3D 11 renderer only)
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

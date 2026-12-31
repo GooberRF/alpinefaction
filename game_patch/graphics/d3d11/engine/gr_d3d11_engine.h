@@ -353,6 +353,11 @@ namespace gr::d3d11::engine
         return atx_render_params(bm_handle);
     }
 
+    inline bool bitmap_dynamic(int bm_handle)
+    {
+        return bm_is_dynamic(bm_handle);
+    }
+
     inline bool detail_textures_enabled()
     {
         return g_alpine_game_config.detail_textures != AlpineGameSettings::detail_textures_off;
