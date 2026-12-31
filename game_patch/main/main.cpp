@@ -76,6 +76,8 @@
 #include "../sound/sound.h"
 #include "../input/bind_context.h"
 #include "../input/input.h"
+#include "../input/gamepad.h"
+#include "../input/rumble.h"
 #include "../rf/gr/gr.h"
 #include "../rf/multi.h"
 #include "../rf/level.h"
@@ -116,6 +118,7 @@ CallHook<void()> rf_init_hook{
         rf_init_hook.call_target();
         vpackfile_disable_overriding();
         xlog::info("Game initialized ({} ms).", GetTickCount64() - start_ticks);
+        gamepad_sdl_init();
     },
 };
 
@@ -168,6 +171,7 @@ CodeInjection cleanup_game_hook{
         cancel_awp_download();
         menu_scene_stop();
         discord_presence_shutdown();
+        gamepad_shutdown();
         debug_cleanup();
     },
 };
@@ -196,6 +200,7 @@ FunHook<int()> rf_do_frame_hook{
         debug_do_frame_pre();
         rf::os_poll();
         high_fps_update();
+        gamepad_do_frame();
         server_do_frame();
         riot_shield_do_frame();
         client_bot_do_frame();
@@ -306,6 +311,8 @@ FunHook<int(rf::String&, rf::String&, char*)> level_load_hook{
     0x0045C540,
     [](rf::String& level_filename, rf::String& save_filename, char* error) {
         xlog::info("Loading level: {}", level_filename);
+        gamepad_stop_rumble(); // SDL does not run during the load, so a rumble would last all of it
+        rumble_weapon_reset();
         evaluate_pow2tex(level_filename);
         waypoints_level_reset();
         projector_clear_all();
@@ -737,6 +744,7 @@ extern "C" DWORD __declspec(dllexport) Init([[maybe_unused]] void* unused)
     dedi_cfg_init();
     mouse_apply_patch();
     key_apply_patch();
+    gamepad_apply_patch();
     control_input_filter_apply_patch();
 #if !defined(NDEBUG) && defined(HAS_EXPERIMENTAL)
     experimental_init();

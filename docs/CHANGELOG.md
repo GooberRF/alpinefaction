@@ -4,6 +4,18 @@
 Version 1.6.0 (TBD): Not yet released
 --------------------------------
 ### Major features
+[@AL2009man](https://github.com/AL2009man), [@GooberRF](https://github.com/GooberRF) & [@nickalreadyinuse](https://github.com/nickalreadyinuse)
+- Add game controller support
+  - Add analog movement and camera control, with an optional flick stick
+  - Add gyro aiming with selectable gyro space, acceleration, ratcheting, and auto-calibration
+  - Add touchpad camera control, Capacitive Touch and Gripsense for gyro ratcheting on Steam Controllers
+    - note for Steam version: Steam Controller-specific features require running Alpine Faction without Steam client.
+  - Add controller rumble for weapon fire, vehicle weapons, and taking damage, with trigger rumble on supported controllers (Xbox controllers need the Microsoft GameInput v4 redistributable)
+  - Add controller button names to HUD prompts for Xbox, PlayStation, Nintendo, and Steam Controllers
+  - Add Lightbar effects for compatible controllers (currently use to track health)
+  - Add menu navigation with stick, touchpad, and gyro cursors
+  - Add a `Reset Camera View` action that recenters the camera view to horizon
+  - Allow using a controller and keyboard/mouse at the same time (simultaneous input / mixed input support)
 
 ### Minor features, changes, and enhancements
 [@GooberRF](https://github.com/GooberRF)
@@ -66,6 +78,10 @@ Version 1.6.0 (TBD): Not yet released
 - Fix solid detail brushes appearing too bright in the level editor's see-through view (Direct3D 11 renderer only)
 - Fix level editor sometimes crashing when moving vertices after using `Collapse` in vertex mode
 - Fix level editor crashing when moving or deleting particle emitters in levels with more than 128 of them
+
+### Imported libraries
+- [SDL 3.5.2](https://github.com/libsdl-org/SDL) by Sam Lantinga and many Contributors
+- [GamepadMotionHelpers Version 10](https://github.com/JibbSmart/GamepadMotionHelpers) by Jibb Smart
 
 Version 1.5.1 (Trillium): Released Dec-01-2026
 --------------------------------

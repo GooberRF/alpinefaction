@@ -136,6 +136,9 @@ constexpr std::array<char, 12> reticle_default_text = reticle_int_text(value);
 
 const char* const labels_damage_flash[] = {"Off", "Screen flash", "Edge vignette"};
 const char* const labels_scope_glass[] = {"Off", "Light", "Heavy"};
+const char* const labels_gamepad_icons[] = {"Auto", "Generic", "Xbox 360", "Xbox One", "DualShock 3", "DualShock 4",
+                                            "DualSense", "Nintendo Switch", "GameCube", "Steam"};
+const char* const labels_input_prompts[] = {"Auto", "Controller", "Keyboard and mouse"};
 
 bool big_hud_shown()
 {
@@ -413,6 +416,30 @@ const SettingRow rows[] = {
         .access = AccBool{&AGS::show_gametype_help},
         .flags = SF_MP_ONLY | SF_ADVANCED,
         .console_cmd = "ui_gametype_help",
+    },
+    {
+        .id = "input_prompt_override",
+        .key = "InputPromptMode",
+        .label = "Input prompts",
+        .tooltip = "Which device HUD prompts show inputs for. Auto follows the last device used.",
+        .category = Cat::Hud,
+        .subcategory = "Input prompts",
+        .widget = Wid::Enum,
+        .access = AccInt{&AGS::input_prompt_override, nullptr, 0, 2},
+        ENUM_LABELS(labels_input_prompts),
+        .console_cmd = "ui_input_prompts",
+    },
+    {
+        .id = "gamepad_icon_override",
+        .key = "GamepadIconOverride",
+        .label = "Controller button names",
+        .tooltip = "Button name style for controller prompts.",
+        .category = Cat::Hud,
+        .subcategory = "Input prompts",
+        .widget = Wid::Enum,
+        .access = AccInt{&AGS::gamepad_icon_override, nullptr, 0, 9},
+        ENUM_LABELS(labels_gamepad_icons),
+        .console_cmd = "ui_gamepad_prompts",
     },
     {
         .id = "verbose_time_left_display",

@@ -462,11 +462,12 @@ static void build_credits_panel(UiContext& ctx, const MenuPanel& panel, const Me
 
     if (!ctx.draw) {
         step_auto_scroll(max_scroll, static_cast<float>(s(auto_scroll_speed)));
-        // The wheel, a click on the bar or a drag of its thumb hands the scroll to the player.
+        // The wheel, a controller, a click on the bar or a drag of its thumb hands the scroll to the player.
         const UiScrollbarGeometry bar = ui_scrollbar_geometry(ctx, view, lay.height, g_scroll);
         const bool wheel = ctx.wheel != 0 && ctx.popup_id() == 0 && ui_point_in(ctx.mx, ctx.my, view);
+        const bool analog = ctx.analog_scroll != 0.0f && ctx.popup_id() == 0;
         const bool bar_click = ctx.click && ui_point_in(ctx.mx, ctx.my, bar.gutter);
-        if (max_scroll > 0.0f && (wheel || bar_click)) {
+        if (max_scroll > 0.0f && (wheel || analog || bar_click)) {
             g_auto.on = false;
         }
     }

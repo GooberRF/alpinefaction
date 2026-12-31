@@ -204,6 +204,7 @@ public:
     bool rclick = false;
     bool mclick = false;
     int wheel = 0;
+    float analog_scroll = 0.0f;
     bool lmb_down = false;
 
     // Active scroll viewport. Widgets lay out in absolute screen space; inside a region the draw
@@ -399,9 +400,17 @@ public:
         wheel_held_ = true;
         wheel_hold_moved_ = false;
     }
+    // For a scroll region, true when it may take analog_scroll. When the last hit-test pass found no
+    // region under the cursor, the first region takes it, so the stick scrolls without hovering a list.
+    bool take_analog_scroll(bool under_cursor)
+    {
+        analog_target_ = analog_target_ || under_cursor;
+        return analog_scroll != 0.0f && (under_cursor || !analog_target_prev_);
+    }
 
     // -------- toasts --------
     void push_toast(std::string text);
+    [[nodiscard]] bool has_toasts() const { return !toasts_.empty(); }
     // Stacked down the right edge from `top`.
     void draw_toasts(int font, int top = 0);
 
@@ -462,6 +471,8 @@ private:
     bool wheel_held_ = false;
     bool wheel_hold_moved_ = false;
     int64_t last_wheel_ms_ = 0;
+    bool analog_target_ = false;
+    bool analog_target_prev_ = false;
 
     int prev_mx_ = 0;
     int prev_my_ = 0;

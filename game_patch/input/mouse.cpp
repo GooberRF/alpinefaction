@@ -31,7 +31,7 @@ static int g_camera_mouse_dx = 0, g_camera_mouse_dy = 0;
 // A third-person vehicle driver's look: his ControlInfo is the hull's, so nothing else would read it.
 static int g_vehicle_orbit_mouse_dx = 0, g_vehicle_orbit_mouse_dy = 0;
 
-static bool is_freelook_camera()
+bool is_freelook_camera()
 {
     return rf::local_player && rf::local_player->cam
         && rf::local_player->cam->mode == rf::CameraMode::CAMERA_FREELOOK;

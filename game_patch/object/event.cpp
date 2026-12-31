@@ -13,6 +13,7 @@
 #include "../misc/misc.h"
 #include "../misc/alpine_settings.h"
 #include "../input/input.h"
+#include "../input/gamepad.h"
 #include "../misc/level.h"
 #include "../rf/file/file.h"
 #include "../rf/object.h"
@@ -866,6 +867,20 @@ static void __fastcall event_play_sound_turn_off(rf::PlaySoundEvent* event)
     }
 }
 
+static std::string hud_gamepad_binding_names(int action_index)
+{
+    std::string result;
+    for (int slot = 0; slot < 2; ++slot) {
+        const int code = gamepad_get_action_code(action_index, slot);
+        if (code < 0)
+            continue;
+        if (!result.empty())
+            result += ", ";
+        result += gamepad_get_scan_code_name(code);
+    }
+    return result;
+}
+
 FunHook<char*(char*)> hud_translate_special_character_token_hook{
     0x004385C0,
     [](char* token) {
@@ -880,6 +895,12 @@ FunHook<char*(char*)> hud_translate_special_character_token_hook{
             int action_index = rf::control_config_find_action_by_name(&rf::local_player->settings, action_name);
             if (action_index < 0)
                 return "UNBOUND";
+
+            if (input_prompt_device() == InputDevice::Gamepad) {
+                std::string gamepad_names = hud_gamepad_binding_names(action_index);
+                if (!gamepad_names.empty())
+                    return gamepad_names;
+            }
 
             const auto& binding = rf::local_player->settings.controls.bindings[action_index];
             std::string result;

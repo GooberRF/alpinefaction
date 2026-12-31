@@ -26,6 +26,7 @@
 #include "../rf/os/console.h"
 #include "../rf/os/os.h"
 #include "../rf/ui.h"
+#include "../rf/misc.h"
 #include "../multi/alpine_packets.h"
 #include "../multi/pit.h"
 #include "../multi/sprays.h"
@@ -33,12 +34,18 @@
 #include "../multi/vehicles/vehicle_physics.h"
 #include "../misc/vote_panel.h"
 #include "../os/console.h"
+#include "gamepad.h"
 #include "input.h"
 
 static int starting_alpine_control_index = -1;
 
 rf::String get_action_bind_name(int action)
 {
+    if (input_prompt_device() == InputDevice::Gamepad) {
+        if (const char* name = gamepad_get_action_bind_name(action))
+            return name;
+    }
+
     auto& config_item = rf::local_player->settings.controls.bindings[action];
     rf::String name;
     if (config_item.scan_codes[0] >= 0) {
@@ -224,8 +231,11 @@ FunHook<rf::Key()> key_get_hook{
             rf::gameseq_set_state(rf::GameState::GS_QUIT_GAME, false);
         MAYBE_CANCEL_BINK:
             // If we are playing a video, cancel it.
-            const int bink_handle = addr_as_ref<int>(0x018871E4);
-            return bink_handle ? rf::KEY_ESC : rf::KEY_NONE;
+            return rf::bink_handle ? rf::KEY_ESC : rf::KEY_NONE;
+        }
+
+        if (rf::bink_handle && gamepad_video_skip_requested()) {
+            return rf::KEY_ESC;
         }
 
         return key;
@@ -285,7 +295,8 @@ CodeInjection control_config_init_patch{
         // set the starting index for Alpine controls
         // needed because some mods have a different number of weapons, so we can't hardcode the indices
         // overall limit on number of controls (stock + weapons + alpine) is 128
-        if (starting_alpine_control_index == -1) {
+        const bool first_init = starting_alpine_control_index == -1;
+        if (first_init) {
             starting_alpine_control_index = ccp->num_bindings;
         }
 
@@ -331,6 +342,15 @@ CodeInjection control_config_init_patch{
                                        rf::AlpineControlConfigAction::AF_ACTION_VOTE_MENU);
         alpine_control_config_add_item(ccp, "Show Map", false, rf::KEY_Q, -1, -1,
                                        rf::AlpineControlConfigAction::AF_ACTION_BIG_MAP);
+        alpine_control_config_add_item(ccp, "Reset Camera View", false, -1, -1, -1,
+                                       rf::AlpineControlConfigAction::AF_ACTION_CENTER_VIEW);
+        alpine_control_config_add_item(ccp, "Gyro Ratcheting", false, -1, -1, -1,
+                                       rf::AlpineControlConfigAction::AF_ACTION_GYRO_RATCHETING);
+
+        // This runs for every player created, but the controller bindings are the local player's alone.
+        if (first_init) {
+            gamepad_reset_to_defaults();
+        }
     },
 };
 
@@ -632,8 +652,16 @@ FunHook<void(int, int, int)> key_msg_handler_hook{
     0x0051EBA0,
     [] (const int msg, const int w_param, int l_param) {
         switch (msg) {
+            case WM_LBUTTONDOWN:
+            case WM_RBUTTONDOWN:
+            case WM_MBUTTONDOWN:
+            case WM_XBUTTONDOWN:
+                input_record_activity(InputDevice::KeyboardMouse);
+                break;
             case WM_KEYDOWN:
             case WM_SYSKEYDOWN:
+                input_record_activity(InputDevice::KeyboardMouse);
+                [[fallthrough]];
             case WM_KEYUP:
             case WM_SYSKEYUP: {
                 // For num pads, RF requires `KF_EXTENDED` to be set.

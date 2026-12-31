@@ -8,6 +8,7 @@
 #include "../main/main.h"
 #include "../misc/alpine_settings.h"
 #include "../input/control_input_filter.h"
+#include "../input/gamepad.h"
 #include "../misc/vote_panel.h"
 #include "../multi/gametype.h"
 #include "../multi/multi.h"
@@ -328,7 +329,7 @@ bool cursor_toggle_pressed()
         control_input_filter_check_pressed_unfiltered(
             &rf::local_player->settings.controls, rf::CC_ACTION_SECONDARY_ATTACK, &pressed);
     }
-    return pressed;
+    return pressed || (rf::local_player && gamepad_action_just_pressed(rf::CC_ACTION_SECONDARY_ATTACK));
 }
 
 bool is_word_char(char c)
@@ -678,7 +679,9 @@ bool console_cursor_blocks_action(rf::ControlConfig* ccp, rf::ControlConfigActio
         || (action != rf::CC_ACTION_PRIMARY_ATTACK && action != rf::CC_ACTION_SECONDARY_ATTACK)) {
         return false;
     }
-    if (g_swallow_attack && !mouse_down(0) && !mouse_down(1)) {
+    if (g_swallow_attack && !mouse_down(0) && !mouse_down(1)
+        && !gamepad_action_is_down(rf::CC_ACTION_PRIMARY_ATTACK)
+        && !gamepad_action_is_down(rf::CC_ACTION_SECONDARY_ATTACK)) {
         g_swallow_attack = false;
     }
     if (action == rf::CC_ACTION_SECONDARY_ATTACK && console_open_in_gameplay()) {

@@ -253,7 +253,7 @@ std::vector<int> setting_enum_offered(const SettingRow& row)
     return out;
 }
 
-const char* setting_disabled_reason(const SettingRow& row)
+const char* setting_locked_reason(const SettingRow& row)
 {
     if (row.flags & SF_READ_ONLY) {
         return "read only";
@@ -286,6 +286,14 @@ const char* setting_disabled_reason(const SettingRow& row)
     // setting_server_permission_blocked. On every permission row the withheld permission is
     // re-checked by the row's apply hook or by the consumer itself before anything is touched.
     return nullptr;
+}
+
+const char* setting_disabled_reason(const SettingRow& row)
+{
+    if (const char* reason = setting_locked_reason(row)) {
+        return reason;
+    }
+    return row.unavailable_reason ? row.unavailable_reason() : nullptr;
 }
 
 bool setting_is_enabled(const SettingRow& row)
@@ -561,7 +569,34 @@ bool setting_console_set(std::string_view key_or_id, const std::string& value, r
         rf::console::print("Could not set {} to '{}'.", row->id, value);
         return false;
     }
+    // Stored anyway, so a script or autoexec can set it before the hardware or toggle it needs is present.
+    if (row->unavailable_reason) {
+        if (const char* reason = row->unavailable_reason()) {
+            rf::console::print("Note: this setting has no effect right now ({}).", reason);
+        }
+    }
     return true;
+}
+
+const char* setting_enum_label(std::string_view key_or_id)
+{
+    const SettingRow* row = settings_find(key_or_id);
+    if (!row || !row->enum_labels) {
+        return "";
+    }
+    int value = 0;
+    try {
+        value = std::stoi(setting_get_as_string(*row));
+    }
+    catch (const std::exception&) {
+        return "";
+    }
+    for (int i = 0; i < row->enum_count; ++i) {
+        if (setting_enum_value(*row, i) == value) {
+            return row->enum_labels[i];
+        }
+    }
+    return "";
 }
 
 bool setting_console_set_bool(std::string_view key_or_id, std::optional<bool> enabled)
@@ -661,7 +696,13 @@ bool setting_hidden_by_flags(const SettingRow& row)
 
 bool setting_hidden_in_menu(const SettingRow& row)
 {
-    return setting_hidden_by_flags(row) || (row.sub_option_shown && !row.sub_option_shown());
+    return setting_hidden_by_flags(row) || setting_hidden_in_search(row)
+        || (row.sub_option_shown && !row.sub_option_shown());
+}
+
+bool setting_hidden_in_search(const SettingRow& row)
+{
+    return (row.flags & SF_HIDDEN) || (row.shown && !row.shown());
 }
 
 void settings_reset_category(SettingCategory category)
@@ -671,7 +712,7 @@ void settings_reset_category(SettingCategory category)
         // Only what the user can change: a row hidden by its flags would be reset where nobody can
         // see it, and a disabled one would bypass its own gate. A sub-option is reset with its row.
         if (row.category == category && !(row.flags & SF_READ_ONLY) && !setting_hidden_by_flags(row)
-            && setting_is_enabled(row)) {
+            && !setting_locked_reason(row)) {
             rows.push_back(&row);
         }
     }

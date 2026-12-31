@@ -12,8 +12,10 @@
 #include "../rf/multi.h"
 #include "../os/console.h"
 #include "../input/input.h"
+#include "../input/gamepad.h"
 #include "../input/mouse.h"
 #include "../rf/entity.h"
+#include "../rf/gameseq.h"
 #include "../rf/level.h"
 #include "../misc/misc.h"
 #include "../misc/alpine_settings.h"
@@ -43,6 +45,12 @@ constexpr float freelook_accel_max_scale = 20.0f;
 constexpr float freelook_accel_scroll_step = 0.25f;
 
 bool server_side_restrict_disable_ss = false;
+
+static bool g_camera_resetting = false;
+static bool g_camera_reset_prev_down = false;
+static float g_camera_reset_start_pitch = 0.0f;
+static float g_camera_reset_elapsed = 0.0f;
+static int g_camera_reset_handle = -1;
 
 FunHook<void(rf::Camera*)> camera_update_shake_hook{
     0x0040DB70,
@@ -194,6 +202,7 @@ CodeInjection free_camera_do_frame_patch{
 
                 if (!rf::is_multi) {
                     cep->info->acceleration = freelook_cam_base_accel; // `camera2` in SP ignores accel scale
+                    flush_freelook_gamepad_deltas();
                     return;
                 }
                 else {
@@ -214,6 +223,7 @@ CodeInjection free_camera_do_frame_patch{
                     }
 
                     cep->info->acceleration = freelook_cam_base_accel * freelook_cam_accel_scale;
+                    flush_freelook_gamepad_deltas();
                 }
             }
         }
@@ -425,7 +435,49 @@ static float convert_pitch_delta_to_non_linear_space(
     return new_pitch_delta;
 }
 
-// Applies raw/modern mouse deltas and linear pitch correction at the entity
+static void apply_camera_reset_to_horizon(rf::Entity* entity, float& pitch_delta)
+{
+    // The multiplayer world keeps running under the pause menu. A button still held on return must be
+    // released before it starts a reset.
+    if (rf::game_paused || rf::gameseq_get_state() != rf::GS_GAMEPLAY || rf::console::console_is_visible()
+        || rf::multi_chat_is_say_visible()) {
+        g_camera_resetting = false;
+        g_camera_reset_prev_down = true;
+        return;
+    }
+    if (entity->handle != g_camera_reset_handle)
+        g_camera_resetting = false;
+
+    // Track button state every frame so a held button doesn't re-arm after completion.
+    if (rf::local_player) {
+        const auto action = get_af_control(rf::AlpineControlConfigAction::AF_ACTION_CENTER_VIEW);
+        const bool down = rf::control_is_control_down(&rf::local_player->settings.controls, action);
+
+        if (!g_camera_resetting && down && !g_camera_reset_prev_down) {
+            g_camera_resetting = true;
+            g_camera_reset_start_pitch = entity->control_data.eye_phb.x;
+            g_camera_reset_handle = entity->handle;
+            g_camera_reset_elapsed = 0.0f;
+        }
+
+        g_camera_reset_prev_down = down;
+    }
+
+    if (!g_camera_resetting)
+        return;
+
+    constexpr float duration = 0.3f;
+    g_camera_reset_elapsed += rf::frametime;
+    const float t = std::min(g_camera_reset_elapsed / duration, 1.0f);
+    const float t_smooth = t * t * (3.0f - 2.0f * t);
+    const float target_pitch = g_camera_reset_start_pitch * (1.0f - t_smooth);
+    pitch_delta = target_pitch - entity->control_data.eye_phb.x;
+
+    if (t >= 1.0f)
+        g_camera_resetting = false;
+}
+
+// Applies raw/modern mouse and gamepad camera deltas and linear pitch correction at the entity
 // control injection point. For the entity the local player's controls drive (his own,
 // or the turret or hull he is attached to), this is where accumulated raw mouse deltas
 // are consumed (freelook camera deltas are consumed earlier in mouse_get_delta_hook
@@ -453,6 +505,15 @@ CodeInjection linear_pitch_patch{
             yaw_delta += mouse_yaw;
         }
 
+        // A single-player jeep gunner's own entity takes the input, not the jeep's.
+        if (drives_local_look && !is_freelook_camera()
+            && (rf::is_multi || !rf::entity_is_jeep_gunner(lpe) || entity == lpe)) {
+            float gamepad_pitch = 0.0f, gamepad_yaw = 0.0f;
+            consume_raw_gamepad_deltas(gamepad_pitch, gamepad_yaw);
+            pitch_delta += gamepad_pitch;
+            yaw_delta += gamepad_yaw;
+        }
+
         if (vehicle_physics_camera_take_rider_look(entity, pitch_delta, yaw_delta)) {
             return;
         }
@@ -467,6 +528,10 @@ CodeInjection linear_pitch_patch{
                 pitch_delta,
                 yaw_delta
             );
+        }
+
+        if (drives_local_look) {
+            apply_camera_reset_to_horizon(entity, pitch_delta);
         }
     },
 };

@@ -382,6 +382,7 @@ void UiContext::begin_frame(int mouse_x, int mouse_y, int wheel_delta, bool lmb_
     mx = mouse_x;
     my = mouse_y;
     wheel = wheel_delta;
+    analog_scroll = 0.0f;
     lmb_down = lmb_is_down;
     click = lmb_was_pressed;
     rclick = rmb_was_pressed;
@@ -424,12 +425,15 @@ void UiContext::begin_pass(UiPass pass_kind)
         rclick = false;
         mclick = false;
         wheel = 0;
+        analog_scroll = 0.0f;
         return;
     }
 
     hovered_id_ = 0;
     wheel_claimant_prev_ = wheel_claimant_;
     wheel_claimant_ = 0;
+    analog_target_prev_ = analog_target_;
+    analog_target_ = false;
     focusables_.clear();
     text_seen_this_pass_ = false;
     popup_seen_this_pass_ = false;
@@ -505,6 +509,8 @@ void UiContext::reset()
     wheel_claimant_prev_ = 0;
     wheel_held_ = false;
     wheel_hold_moved_ = false;
+    analog_target_ = false;
+    analog_target_prev_ = false;
     repeat_id_ = 0;
     repeat_dir_ = 0;
     repeat_count_ = 0;
@@ -1068,6 +1074,13 @@ UiScrollRegion ui_scroll_begin(UiContext& ctx, const UiRect& view, int content_h
         && ui_point_in(ctx.mx, ctx.my, view)) {
         scroll += (ctx.wheel > 0 ? -1.0f : 1.0f) * static_cast<float>(wheel_step);
         ctx.hold_wheel_claims();
+    }
+    // Like the wheel, the stick scrolls the region under the cursor; the outermost region under the
+    // cursor takes it all, so nested regions do not move together.
+    if (!ctx.draw && region.max_scroll > 0.0f && ctx.popup_id() == 0
+        && ctx.take_analog_scroll(ui_point_in(ctx.mx, ctx.my, view))) {
+        scroll += ctx.analog_scroll;
+        ctx.analog_scroll = 0.0f;
     }
     // Also clamps after the content shrinks.
     scroll = std::clamp(scroll, 0.0f, region.max_scroll);

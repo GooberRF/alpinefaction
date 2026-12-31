@@ -31,6 +31,7 @@ enum class SettingWidget
     Text,
     Keybind,
     ListReorder,
+    Action,
     Label,
 };
 
@@ -77,6 +78,8 @@ enum SettingFlags : uint32_t
     SF_ADVANCED = 1u << 18,
     // The menu writes a dragged slider once, when the drag ends, not on every step.
     SF_COMMIT_ON_RELEASE = 1u << 19,
+    // An Enum row drawn as a dropdown; a stored value the row does not offer shows as "-".
+    SF_DROPDOWN = 1u << 20,
 };
 
 // Server permission that must be granted for a setting to have any effect in multiplayer.
@@ -221,7 +224,10 @@ struct SettingRow
     uint32_t flags = SF_NONE;
     ServerPermission permission = ServerPermission::None;
     SettingPersistence persistence = SettingPersistence::Afs;
+    // Also what an Action row runs when activated.
     void (*apply)() = nullptr;
+    // An Action row's button caption; nullptr reads RESET.
+    const char* action_label = nullptr;
     const char* const* enum_labels = nullptr;
     int enum_count = 0;
     // Stored value per label, for enums whose values are not consecutive. Null means the index.
@@ -249,6 +255,10 @@ struct SettingRow
     const char* ui_suffix = "";
     // Shown instead of the number when the stored value is 0.
     const char* ui_zero_label = nullptr;
+    // Why the row is unavailable for a reason the flags cannot express (controller hardware, a related
+    // toggle), or nullptr. The menu greys the row; setting_console_set still stores the value.
+    const char* (*unavailable_reason)() = nullptr;
+    void (*describe)(std::string& text) = nullptr;
     // Adjusts the ui_* fields on a copy of the row before a slider is drawn, for a track that depends
     // on another setting. Only sliders call it; the value is still read and written through the row.
     void (*ui_adjust)(SettingRow&) = nullptr;
@@ -256,6 +266,8 @@ struct SettingRow
     std::vector<std::string> (*string_choices)() = nullptr;
     // A sub-option of the row above it: the menu nests it under that row and lists it only while this is true.
     bool (*sub_option_shown)() = nullptr;
+    // Lists the row in the menu and in search only while true, for options the connected hardware lacks.
+    bool (*shown)() = nullptr;
 };
 
 // Weapon type the options menu's crosshair editor edits, -1 = the default crosshair.
@@ -284,12 +296,16 @@ std::vector<int> setting_enum_offered(const SettingRow& row);
 // is a separate concern.
 bool setting_is_enabled(const SettingRow& row);
 // True when the menu leaves the row out of its category: SF_HIDDEN, SF_ADVANCED while advanced
-// settings are not shown, or a sub-option its row does not currently offer.
+// settings are not shown, a sub-option its row does not currently offer, or a row `shown` rejects.
 bool setting_hidden_in_menu(const SettingRow& row);
-// The same, less the sub-option check: a category reset still resets a sub-option its row hides.
+// Search also lists advanced rows and closed sub-options.
+bool setting_hidden_in_search(const SettingRow& row);
+// SF_HIDDEN and SF_ADVANCED only: a category reset still resets rows hidden for the other reasons.
 bool setting_hidden_by_flags(const SettingRow& row);
 // Reason the row is disabled, or nullptr when it is enabled.
 const char* setting_disabled_reason(const SettingRow& row);
+// setting_disabled_reason without unavailable_reason: the reasons that also block a reset.
+const char* setting_locked_reason(const SettingRow& row);
 // True when the row has a server permission and the server the client is on currently withholds
 // it. A state indicator for the padlock badge, not an edit lock: the value is still editable and
 // takes effect wherever it is allowed.
@@ -305,6 +321,8 @@ void setting_run_apply(const SettingRow& row);
 bool setting_console_set(std::string_view key_or_id, const std::string& value, rf::Player* player = nullptr);
 // Same for a bool row: a value sets it, nullopt toggles it.
 bool setting_console_set_bool(std::string_view key_or_id, std::optional<bool> enabled);
+// Label of an enum row's current value, or "" when the row has none for it.
+const char* setting_enum_label(std::string_view key_or_id);
 // Console spellings of a bool: 1/0, on/off, true/false, yes/no (case insensitive).
 std::optional<bool> setting_parse_bool_word(std::string_view value);
 

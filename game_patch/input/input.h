@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include "../rf/player/control_config.h"
 
@@ -23,3 +24,23 @@ std::string get_action_bind_name_or(int action, const char* fallback);
 void mouse_apply_patch();
 void key_apply_patch();
 void control_input_filter_apply_patch();
+
+enum class InputDevice
+{
+    KeyboardMouse,
+    Gamepad,
+};
+
+// Persisted as an int: append only.
+enum class InputPromptOverride : int
+{
+    Auto,
+    Gamepad,
+    KeyboardMouse,
+};
+
+void input_record_activity(InputDevice device, uint32_t gamepad_id = 0);
+InputDevice input_active_device();
+InputDevice input_prompt_device();
+uint32_t input_recent_gamepad_id();
+void input_clear_recent_gamepad();
