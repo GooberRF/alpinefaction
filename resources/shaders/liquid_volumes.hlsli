@@ -93,17 +93,24 @@ float liquid_length(float3 dir, float3 inv_dir, float t_from, float t_to, float 
 {
     float len = 0.0f;
     end = 0.0f;
+    float lowest_y = liq_eye_pos.y + min(dir.y * t_from, dir.y * t_to);
     int vol_count = min((int)liq_num_volumes, MAX_LIQUID_VOLUMES);
     for (int i = 0; i < vol_count; ++i) {
-        float3 t0 = (liq_volumes[i].bbox_min - liq_eye_pos) * inv_dir;
-        float3 t1 = (liq_volumes[i].bbox_max - liq_eye_pos) * inv_dir;
-        float3 tmin_v = min(t0, t1);
-        float3 tmax_v = max(t0, t1);
-        float t_enter = max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, t_from));
-        float t_exit = min(min(tmax_v.x, tmax_v.y), min(tmax_v.z, t_to));
-        float vol_len = liquid_mask_length(liq_volumes[i].mask, liq_eye_pos, dir, inv_dir, t_enter, t_exit, jitter);
-        len += vol_len;
-        end = max(end, vol_len > 0.0f ? t_exit : 0.0f);
+        // First, as most rays end above most of the liquid
+        [branch] if (lowest_y < liq_volumes[i].bbox_max.y) {
+            float3 t0 = (liq_volumes[i].bbox_min - liq_eye_pos) * inv_dir;
+            float3 t1 = (liq_volumes[i].bbox_max - liq_eye_pos) * inv_dir;
+            float3 tmin_v = min(t0, t1);
+            float3 tmax_v = max(t0, t1);
+            float t_enter = max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, t_from));
+            float t_exit = min(min(tmax_v.x, tmax_v.y), min(tmax_v.z, t_to));
+            [branch] if (t_enter < t_exit) {
+                float vol_len = liquid_mask_length(liq_volumes[i].mask, liq_eye_pos, dir, inv_dir, t_enter, t_exit,
+                                                   jitter);
+                len += vol_len;
+                end = max(end, vol_len > 0.0f ? t_exit : 0.0f);
+            }
+        }
     }
     return len;
 }

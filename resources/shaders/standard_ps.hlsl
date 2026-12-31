@@ -597,6 +597,17 @@ float3 add_scene_lights(float3 light_color, float3 pixel_pos, float3 norm, float
     return light_color;
 }
 
+// Where a fragment is for the liquid fog
+float3 liquid_pixel_pos(VsOutput input, bool can_reconstruct)
+{
+    return can_reconstruct
+        ? reconstruct_world_pos(input.pos.xy, input.world_pos_and_depth.w, liq_eye_pos,
+                                liq_cam_right, liq_cam_up, liq_cam_forward,
+                                liq_proj_sx, liq_proj_sy,
+                                liq_viewport_x, liq_viewport_y, liq_viewport_w, liq_viewport_h)
+        : input.world_pos_and_depth.xyz;
+}
+
 // Everything after the light is known: self-illumination, emissive override, caustics, entity
 // shadows, liquid and fog, gas and colorblind. `norm` shades; input.norm only tells pre-transformed
 // vertices apart. `glow` is the least the lit and shadowed color can be.
@@ -787,33 +798,33 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
     // many layers of particles to pay it for
     through_liquid = through_liquid && (input.liquid_part > 0.0f || liq_eye_under > 0.5f);
 #else
-    // The same goes for whatever has no liquid between it and the eye. A pre-transformed vertex has no position to tell
-    // by, a liquid surface also needs what is behind it, and a sky fragment without liquid in front only has the fog.
-    [branch] if (through_liquid && !is_pretransformed && liquid_surface < 0.5f && liq_eye_under < 0.5f) {
-        float3 seg_vec = input.world_pos_and_depth.xyz - liq_eye_pos;
-        float3 inv_seg = liquid_inverse_dir(seg_vec);
-        float lowest_y = min(input.world_pos_and_depth.y, liq_eye_pos.y);
-        through_liquid = false;
-        for (int li = 0; li < min((int)liq_num_volumes, MAX_LIQUID_VOLUMES) && sky_room < 0.5f; ++li) {
-            [branch] if (lowest_y < liq_volumes[li].bbox_max.y) {
-                float3 t0 = (liq_volumes[li].bbox_min - liq_eye_pos) * inv_seg;
-                float3 t1 = (liq_volumes[li].bbox_max - liq_eye_pos) * inv_seg;
-                float3 tmin_v = min(t0, t1);
-                float3 tmax_v = max(t0, t1);
-                through_liquid = through_liquid || max(max(tmin_v.x, tmin_v.y), max(tmin_v.z, 0.0f))
-                    < min(min(tmax_v.x, tmax_v.y), min(tmax_v.z, 1.0f));
-            }
-        }
+    // Clip the eye->pixel segment against every nearby liquid room of the camera room's
+    // type, each capped at its own surface plane and masked to the room itself, and add the
+    // segments. Where a room has no mask, boxes of neighboring rooms of one liquid still
+    // overlap and count twice. A single box would end the fogged length at the camera
+    // room's walls and step at every boundary; without any box the surface plane would
+    // extend level-wide.
+    float geo_len = 0.0f;
+    float under_len_geo = 0.0f;
+    float mask_jitter = 0.0f;
+    float3 seg_dir = float3(0.0f, 0.0f, 0.0f);
+    float3 inv_dir = float3(0.0f, 0.0f, 0.0f);
+    [branch] if (through_liquid && sky_room < 0.5f && (!is_pretransformed || can_reconstruct)) {
+        float3 seg_vec = liquid_pixel_pos(input, can_reconstruct) - liq_eye_pos;
+        geo_len = length(seg_vec);
+        seg_dir = seg_vec / max(geo_len, 1e-6f);
+        inv_dir = liquid_inverse_dir(seg_dir);
+        mask_jitter = frac(52.9829189f * frac(dot(input.pos.xy, float2(0.06711056f, 0.00583715f))));
+        float under_end;
+        under_len_geo = liquid_length(seg_dir, inv_dir, 0.0f, geo_len, mask_jitter, under_end);
     }
+    // The same goes for whatever has no liquid between it and the eye. A liquid surface also needs what is behind it.
+    through_liquid = through_liquid
+        && (under_len_geo > 0.0f || is_pretransformed || liquid_surface > 0.5f || liq_eye_under > 0.5f);
 #endif
 
     [branch] if (through_liquid && (!is_pretransformed || can_reconstruct)) {
-        float3 liq_pixel_pos = can_reconstruct
-            ? reconstruct_world_pos(input.pos.xy, input.world_pos_and_depth.w, liq_eye_pos,
-                                    liq_cam_right, liq_cam_up, liq_cam_forward,
-                                    liq_proj_sx, liq_proj_sy,
-                                    liq_viewport_x, liq_viewport_y, liq_viewport_w, liq_viewport_h)
-            : input.world_pos_and_depth.xyz;
+        float3 liq_pixel_pos = liquid_pixel_pos(input, can_reconstruct);
 
         // Lengths stay on the engine's view-depth metric so a fully dry fragment is fogged
         // exactly like stock; only the fraction comes from the geometric clip.
@@ -845,20 +856,6 @@ float4 finish_fragment(VsOutput input, float4 target, float3 tex0_rgb, float3 li
         }
 #else
         else {
-            // Clip the eye->pixel segment against every nearby liquid room of the camera room's
-            // type, each capped at its own surface plane and masked to the room itself, and add the
-            // segments. Where a room has no mask, boxes of neighboring rooms of one liquid still
-            // overlap and count twice. A single box would end the fogged length at the camera
-            // room's walls and step at every boundary; without any box the surface plane would
-            // extend level-wide.
-            float3 seg_vec = liq_pixel_pos - liq_eye_pos;
-            float geo_len = length(seg_vec);
-            float3 seg_dir = seg_vec / max(geo_len, 1e-6f);
-            float3 inv_dir = liquid_inverse_dir(seg_dir);
-            float mask_jitter = frac(52.9829189f * frac(dot(input.pos.xy, float2(0.06711056f, 0.00583715f))));
-
-            float under_end;
-            float under_len_geo = liquid_length(seg_dir, inv_dir, 0.0f, geo_len, mask_jitter, under_end);
             under_len = seg_len * saturate(under_len_geo / max(geo_len, 1e-6f));
 
             // A liquid surface seen from above stands in front of water that nothing else draws:
