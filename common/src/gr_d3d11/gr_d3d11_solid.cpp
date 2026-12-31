@@ -490,7 +490,7 @@ namespace gr::d3d11
         }
 
         void add_solid(rf::GSolid* solid);
-        void add_room(rf::GRoom* room, rf::GSolid* solid);
+        void add_room(rf::GRoom* room, rf::GSolid* solid, bool with_detail_rooms = false);
         void add_face(rf::GFace* face, rf::GSolid* solid, bool can_reflect = false);
         GRenderCache build(ID3D11Device* device);
 
@@ -537,7 +537,7 @@ namespace gr::d3d11
         }
     }
 
-    void GRenderCacheBuilder::add_room(rf::GRoom* room, rf::GSolid* solid)
+    void GRenderCacheBuilder::add_room(rf::GRoom* room, rf::GSolid* solid, bool with_detail_rooms)
     {
         solid_ = solid;
         if (room->is_sky) {
@@ -559,7 +559,7 @@ namespace gr::d3d11
         // have sub-detail rooms in Red Faction. After RF2-style geomod, the boolean
         // engine may corrupt the detail_rooms VArray on detail rooms, causing infinite
         // recursion if we iterate it unconditionally.
-        if (!room->is_detail) {
+        if (with_detail_rooms && !room->is_detail) {
             for (rf::GRoom* detail_room : room->detail_rooms) {
                 if (detail_room->face_list.empty()) {
                     continue; // skip destroyed breakable detail rooms
@@ -1035,12 +1035,14 @@ namespace gr::d3d11
     class RoomRenderCache
     {
     public:
-        RoomRenderCache(rf::GSolid* solid, rf::GRoom* room, const SolidCacheOptions& options, ID3D11Device* device);
+        RoomRenderCache(rf::GSolid* solid, rf::GRoom* room, const SolidCacheOptions& options, bool holds_detail_rooms,
+                        ID3D11Device* device);
         ~RoomRenderCache() {}
         void render(FaceRenderType render_type, ID3D11Device* device, RenderContext& context);
         // The cache render() would draw, rebuilt first as it would be
         GRenderCache* current(ID3D11Device* device);
         void mark_after_boolean();
+        void add_detail_rooms(ID3D11Device* device);
 
         rf::GRoom* room() const
         {
@@ -1053,12 +1055,18 @@ namespace gr::d3d11
             return state_ == 2 ? std::nullopt : std::optional{build_id_};
         }
 
+        bool holds_detail_rooms() const
+        {
+            return holds_detail_rooms_;
+        }
+
     private:
         char padding_[0x20];
         int state_ = 0; // modified by the game engine during geomod operation
         rf::GRoom* room_;
         rf::GSolid* solid_;
         SolidCacheOptions options_;
+        bool holds_detail_rooms_;
         std::optional<GRenderCache> cache_;
         int build_id_ = 0;
 
@@ -1076,8 +1084,8 @@ namespace gr::d3d11
     }
 
     RoomRenderCache::RoomRenderCache(rf::GSolid* solid, rf::GRoom* room, const SolidCacheOptions& options,
-        ID3D11Device* device) :
-        room_(room), solid_(solid), options_(options)
+        bool holds_detail_rooms, ID3D11Device* device) :
+        room_(room), solid_(solid), options_(options), holds_detail_rooms_(holds_detail_rooms)
     {
         update(device);
     }
@@ -1089,7 +1097,7 @@ namespace gr::d3d11
             room_->room_index, room_->face_list.size());
         ++build_id_;
         GRenderCacheBuilder builder{options_};
-        builder.add_room(room_, solid_);
+        builder.add_room(room_, solid_, holds_detail_rooms_);
 
         if (builder.get_num_batches() == 0) {
             state_ = 0;
@@ -1132,6 +1140,18 @@ namespace gr::d3d11
     {
         if (state_ == 1) {
             state_ = 2;
+        }
+    }
+
+    void RoomRenderCache::add_detail_rooms(ID3D11Device* device)
+    {
+        holds_detail_rooms_ = true;
+        const bool boolean_pending = state_ == 1;
+        cache_.reset();
+        update(device);
+        // The boolean in progress can still change the faces, so the rebuild at its end stays pending
+        if (boolean_pending) {
+            state_ = 1;
         }
     }
 
@@ -1606,7 +1626,7 @@ namespace gr::d3d11
             }
             for (rf::GRoom* detail_room : room->detail_rooms) {
                 const bool draw = engine::terrain_is_separate_chunk(room, detail_room)
-                    ? terrain_chunk_drawn(detail_room) && claim_terrain_chunk(terrain_decals_drawn_, detail_room)
+                    ? terrain_chunk_drawn(detail_room) && claim_detail_room(terrain_decals_drawn_, detail_room)
                     : detail_room->room_to_render_with == room;
                 if (draw && has_dynamic_decals(detail_room)) {
                     for (rf::GFace& face: detail_room->face_list) {
@@ -1672,16 +1692,20 @@ namespace gr::d3d11
         cache->render(render_type, device_, render_context_);
     }
 
-    RoomRenderCache* SolidRenderer::get_or_create_normal_room_cache(rf::GSolid* solid, rf::GRoom* room)
+    RoomRenderCache* SolidRenderer::get_or_create_normal_room_cache(rf::GSolid* solid, rf::GRoom* room,
+                                                                    bool with_detail_rooms)
     {
         auto cache = reinterpret_cast<RoomRenderCache*>(room->geo_cache);
         if (!cache) {
             xlog::debug("Creating render cache for room {}", room->room_index);
             room_cache_.push_back(
-                std::make_unique<RoomRenderCache>(solid, room, cache_options_, device_));
+                std::make_unique<RoomRenderCache>(solid, room, cache_options_, with_detail_rooms, device_));
             cache = room_cache_.back().get();
             room->geo_cache = reinterpret_cast<rf::GCache*>(cache);
             geo_cache_rooms_.push_back(room);
+        }
+        else if (with_detail_rooms && !cache->holds_detail_rooms()) {
+            cache->add_detail_rooms(device_);
         }
         return cache;
     }
@@ -1736,17 +1760,17 @@ namespace gr::d3d11
         render_context_.set_pixel_shader(gas ? pixel_shader_ : pixel_shader_no_gas_);
     }
 
-    // True the first time this pass; `room` is a resolved terrain chunk, so its index is valid.
-    bool SolidRenderer::claim_terrain_chunk(std::vector<int>& stamps, const rf::GRoom* room)
+    // True the first time this pass
+    bool SolidRenderer::claim_detail_room(std::vector<int>& stamps, const rf::GRoom* room)
     {
         const auto idx = static_cast<std::size_t>(room->room_index);
         if (idx >= stamps.size()) {
             stamps.resize(idx + 1, 0);
         }
-        if (stamps[idx] == terrain_pass_) {
+        if (stamps[idx] == draw_pass_) {
             return false;
         }
-        stamps[idx] = terrain_pass_;
+        stamps[idx] = draw_pass_;
         return true;
     }
 
@@ -1759,7 +1783,7 @@ namespace gr::d3d11
             return;
         }
         if (!rf::gr::cull_bounding_box(chunk->lo_vec(), chunk->hi_vec()) &&
-            claim_terrain_chunk(terrain_decorations_seen_, room)) {
+            claim_detail_room(terrain_decorations_seen_, room)) {
             decoration_chunks_.push_back(*ref);
             decoration_chunk_rooms_.push_back(portal_room);
         }
@@ -1785,7 +1809,7 @@ namespace gr::d3d11
     bool SolidRenderer::terrain_chunk_drawn(const rf::GRoom* room) const
     {
         const auto idx = static_cast<std::size_t>(room->room_index);
-        return idx < terrain_drawn_.size() && terrain_drawn_[idx] == terrain_pass_;
+        return idx < detail_rooms_drawn_.size() && detail_rooms_drawn_[idx] == draw_pass_;
     }
 
     // Sentinel value stored in room->geo_cache to mark detail rooms that have been checked
@@ -1900,6 +1924,7 @@ namespace gr::d3d11
         sky_room_transform(out_sky_transform_pos, out_sky_transform_orient);
 
         before_render(out_sky_transform_pos, out_sky_transform_orient);
+        get_or_create_normal_room_cache(engine::level_solid(), room, true);
         render_room_faces(engine::level_solid(), room, FaceRenderType::opaque);
         render_room_faces(engine::level_solid(), room, FaceRenderType::alpha);
         render_room_faces(engine::level_solid(), room, FaceRenderType::liquid);
@@ -2069,7 +2094,7 @@ namespace gr::d3d11
         // Terrain bindings are re-established once per pass
         bound_terrain_ = -1;
         bound_crater_texture_ = no_crater_texture;
-        ++terrain_pass_;
+        ++draw_pass_;
         decoration_chunks_.clear();
         decoration_chunk_rooms_.clear();
         decoration_chunks_frame_ = solid->current_frame;
@@ -2084,6 +2109,7 @@ namespace gr::d3d11
             auto room = rooms[i];
 
             render_room_faces(solid, room, FaceRenderType::opaque);
+            const bool holds_detail_rooms = get_or_create_normal_room_cache(solid, room)->holds_detail_rooms();
 
             // Note: calling set_currently_rendered_room could improve culling here but it breaks some levels
             // if a detail brush is contained in multiple normal rooms
@@ -2096,14 +2122,14 @@ namespace gr::d3d11
                     // Happens when a breakable detail brush is destroyed
                     continue;
                 }
-                // room_to_render_with is fixed by the frame's first portal pass (a monitor, say), so
-                // terrain chunks go by this pass's own rooms instead.
-                const bool draw = separate_chunk
-                    ? !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max) &&
-                          claim_terrain_chunk(terrain_drawn_, detail_room)
-                    : detail_room->room_to_render_with == room &&
-                          !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max);
-                if (draw) {
+                // A room also drawn as the sky has them in its cache, but unlit if it is a sky room
+                if (holds_detail_rooms && !separate_chunk && !room->is_sky) {
+                    continue;
+                }
+                // room_to_render_with is fixed by the frame's first portal pass (a monitor, say), so detail
+                // rooms go by this pass's own rooms instead.
+                if (!rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max)
+                    && claim_detail_room(detail_rooms_drawn_, detail_room)) {
                     render_detail(solid, detail_room, false);
                 }
             }
@@ -2126,6 +2152,8 @@ namespace gr::d3d11
     void SolidRenderer::draw_shadow_casters(rf::GSolid* solid, const ShadowFrustum& frustum, ShadowCasterPass& pass,
                                             SolidShadowCasters& drawn)
     {
+        // A pass of its own, for claim_detail_room
+        ++draw_pass_;
         drawn.geometry_version = geometry_version_;
         drawn.rooms.clear();
         render_context_.set_model_transform(rf::zero_vector, rf::identity_matrix);
@@ -2142,9 +2170,16 @@ namespace gr::d3d11
                     continue;
                 }
                 if (!engine::terrain_is_separate_chunk(room, detail_room)) {
+                    // Also when its cache lacks the detail room: a change to that shows in the build of this one
                     draw_room = true;
+                    if (get_or_create_normal_room_cache(solid, room)->holds_detail_rooms()) {
+                        continue;
+                    }
                 }
-                else if (GRenderCache* cache = get_or_create_detail_room_cache(solid, detail_room)) {
+                if (!claim_detail_room(detail_rooms_drawn_, detail_room)) {
+                    continue;
+                }
+                if (GRenderCache* cache = get_or_create_detail_room_cache(solid, detail_room)) {
                     cache->draw_shadow_casters(render_context_, pass);
                 }
             }
@@ -2187,18 +2222,22 @@ namespace gr::d3d11
     void SolidRenderer::render_overlay(SolidOverlay what, rf::GSolid* solid, rf::GRoom** rooms, int num_rooms,
                                        std::span<const int> hidden_edge_face_ids)
     {
+        // A pass of its own: it is called per overlay, and without render_solid when the fills are off
+        ++draw_pass_;
         render_context_.set_model_transform(rf::zero_vector, rf::identity_matrix);
         for (int i = 0; i < num_rooms; ++i) {
             rf::GRoom* room = rooms[i];
-            if (GRenderCache* cache = get_or_create_normal_room_cache(solid, room)->current(device_)) {
+            RoomRenderCache* room_cache = get_or_create_normal_room_cache(solid, room);
+            if (GRenderCache* cache = room_cache->current(device_)) {
                 cache->render_overlay(what, render_context_, hidden_edge_face_ids);
             }
-            // The detail rooms render_solid draws; a terrain chunk is drawn for every room that lists it
+            // The detail rooms the room's cache lacks
             for (rf::GRoom* detail_room : room->detail_rooms) {
-                const bool claimed = engine::terrain_is_separate_chunk(room, detail_room)
-                    || detail_room->room_to_render_with == room;
-                const bool draw = claimed && !detail_room->face_list.empty()
-                    && !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max);
+                const bool in_room_cache = room_cache->holds_detail_rooms()
+                    && !engine::terrain_is_separate_chunk(room, detail_room);
+                const bool draw = !in_room_cache && !detail_room->face_list.empty()
+                    && !rf::gr::cull_bounding_box(detail_room->bbox_min, detail_room->bbox_max)
+                    && claim_detail_room(detail_rooms_drawn_, detail_room);
                 if (!draw) {
                     continue;
                 }
@@ -2216,7 +2255,8 @@ namespace gr::d3d11
         sky_room_transform(pos, orient);
         render_context_.set_model_transform(pos, orient);
         // Moved with the eye, so nothing of it lies under the selection's outlines
-        if (GRenderCache* cache = get_or_create_normal_room_cache(engine::level_solid(), room)->current(device_)) {
+        RoomRenderCache* room_cache = get_or_create_normal_room_cache(engine::level_solid(), room, true);
+        if (GRenderCache* cache = room_cache->current(device_)) {
             cache->render_overlay(what, render_context_, {});
         }
     }

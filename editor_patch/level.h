@@ -870,20 +870,13 @@ static_assert(offsetof(GSolid, vertex_selection) == 0xCC);
 static_assert(offsetof(GSolid, face_selection) == 0xD8);
 static_assert(offsetof(GSolid, texture_movers) == 0x2F4);
 
-// Brush state enum (BrushNode::state at +0x48)
-// Determined via byte-pattern searches and cross-referencing comparison/assignment sites:
-//   state==0: cmp [reg+48h],0  (set in deselect-all FUN_0042c740, toggle FUN_0042b810, constructor)
-//   state==1: cmp [reg+48h],1  (checked in FUN_0042c020, FUN_0042adb0 - skipped during picking/selection;
-//                                never explicitly assigned to BrushNodes in code, may be set via file load)
-//   state==2: cmp [reg+48h],2  (checked in FUN_0042c020, FUN_0042adb0, FUN_0042e560 - skipped during
-//                                picking/selection; assigned in hide-brush code at 0x00442073)
-//   state==3: cmp [reg+48h],3  (ubiquitous - tested in ~40 functions for "is selected" checks)
+// BrushNode::state at +0x48. Click and box picking skip hidden and locked brushes.
 enum BrushState : int
 {
-    BRUSH_STATE_NORMAL   = 0,  // default / unselected
-    BRUSH_STATE_RED      = 1,  // non-selectable (red wireframe?); skipped by picking; never set in code
-    BRUSH_STATE_HIDDEN   = 2,  // hidden; skipped by picking; set by hide-brush toggle at 0x00442073
-    BRUSH_STATE_SELECTED = 3,  // selected (red highlight); tested everywhere
+    BRUSH_STATE_NORMAL   = 0,
+    BRUSH_STATE_HIDDEN   = 1,  // Hide Selected (FUN_0042dbf0); not drawn, and skipped by the build (0x004399b0)
+    BRUSH_STATE_LOCKED   = 2,  // Lock Selected (FUN_0047ba70) or a locked group (0x00442020); still built
+    BRUSH_STATE_SELECTED = 3,
 };
 
 // Brush type enum (BrushNode::brush_type at +0x40)
@@ -928,7 +921,7 @@ struct BrushNode
     char _pad_3f;                // +0x3F  padding
     BrushType brush_type;        // +0x40  brush type (init AIR=1; combobox index in toolbar)
     int life;                    // +0x44  life/destroyable time (init -1; only valid when is_detail==1)
-    BrushState state;            // +0x48  brush state (0=normal, 2=hidden, 3=selected)
+    BrushState state;            // +0x48  brush state (0=normal, 1=hidden, 2=locked, 3=selected)
     BrushNode* next;             // +0x4C  next node in circular doubly-linked list
     BrushNode* prev;             // +0x50  prev node in circular doubly-linked list
 
@@ -964,7 +957,7 @@ struct BrushNode
 
     bool pickable() const
     {
-        return state != BRUSH_STATE_RED && state != BRUSH_STATE_HIDDEN;
+        return state != BRUSH_STATE_HIDDEN && state != BRUSH_STATE_LOCKED;
     }
 };
 static_assert(sizeof(BrushNode) == 0x54);
@@ -2595,7 +2588,7 @@ bool level_has_object_class(const CDedLevel* level, const VString& class_name,
 // changes (lights, nav points, particle emitters, gas regions, decals); no-ops for every other type.
 static auto& ded_object_pos_changed = addr_as_ref<void __stdcall(DedObject* obj)>(0x0042A390);
 static auto& ded_object_orient_changed = addr_as_ref<void __stdcall(DedObject* obj)>(0x0042A460);
-// Both updaters write through these without a check; stock never moves one that lacks it.
+// Both updaters write through these without a check.
 inline bool ded_object_updaters_safe(const DedObject& obj)
 {
     if (obj.type == DedObjectType::DED_PARTICLE_EMITTER) {
@@ -2690,14 +2683,14 @@ constexpr uint8_t DIK_LWIN = 0xDB;
 constexpr uint8_t DIK_RWIN = 0xDC;
 
 // The level geometry the last Build made, hit along p0 .. p0 + dir: `t` is the segment fraction, and `face` is null
-// when it is a face of a brush hidden since. False for no hit.
+// when it is a face of a locked brush. False for no hit.
 struct LevelRayHit
 {
     float t = 0.0f;
     GFace* face = nullptr;
 };
 bool level_ray_hit(CDedLevel& level, const Vector3& p0, const Vector3& dir, LevelRayHit& hit);
-// level_ray_hit along the unit ray from `o` up to `reach`, going on past the faces of hidden brushes (a few at most):
+// level_ray_hit along the unit ray from `o` up to `reach`, going on past the faces of locked brushes (a few at most):
 // how far along it the face hit is. False for no hit.
 bool level_ray_hit_shown(CDedLevel& level, const Vector3& o, const Vector3& d, float reach, float& distance,
                          GFace*& face);

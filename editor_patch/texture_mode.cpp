@@ -1244,7 +1244,7 @@ struct FacePick
 };
 
 // Texture mode's click pick (0x0042C020) without its selection change: moving group brushes are hit as brushes, the
-// rest on the level geometry, and a face of a hidden brush is no hit. The view's gr must be set up.
+// rest on the level geometry, and a face of a locked brush is no hit. The view's gr must be set up.
 FacePick texture_mode_pick(CDedLevel& level, float x, float y)
 {
     const EditorRay ray = editor_screen_ray(x, y);

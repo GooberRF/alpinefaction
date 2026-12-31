@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <memory>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/FunHook.h>
 #include "mfc_types.h"
@@ -44,6 +46,29 @@ FunHook<void __fastcall(EditorParticleEmitter*)> particle_emitter_update_hook{
     },
 };
 
+// Past the stock 128 records an emitter object gets a null preview emitter, which stock dereferences when the object
+// is moved or deleted. The pool init runs once, at startup, so the extra records are never freed while in use.
+constexpr int emitter_capacity = 8192;
+std::unique_ptr<std::byte[]> g_extra_emitter_storage;
+
+FunHook<void __cdecl()> particle_emitter_pool_init_hook{
+    0x004815D0,
+    []() {
+        particle_emitter_pool_init_hook.call_target();
+        constexpr int num_extra = emitter_capacity - particle_emitter_stock_capacity;
+        g_extra_emitter_storage = std::make_unique<std::byte[]>(num_extra * sizeof(EditorParticleEmitter));
+        auto* extra = reinterpret_cast<EditorParticleEmitter*>(g_extra_emitter_storage.get());
+        EditorParticleEmitter& head = particle_emitter_free_list_head;
+        for (int i = 0; i < num_extra; ++i) {
+            EditorParticleEmitter* emitter = particle_emitter_construct(&extra[i]);
+            emitter->next = &head;
+            emitter->prev = head.prev;
+            head.prev->next = emitter;
+            head.prev = emitter;
+        }
+    },
+};
+
 // As the game's particle_update_accel_patch: acceleration along a zero velocity's direction is skipped (ESI the
 // particle)
 CodeInjection particle_update_accel_patch{
@@ -62,5 +87,6 @@ void ApplyParticlePatches()
 {
     particle_move_all_hook.install();
     particle_emitter_update_hook.install();
+    particle_emitter_pool_init_hook.install();
     particle_update_accel_patch.install();
 }

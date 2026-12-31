@@ -55,7 +55,7 @@ bool gizmo_cancel_drag();
 bool gizmo_snapping();
 // The top bar's Vertex Snap.
 bool gizmo_vertex_snap();
-// The world vertices of the pickable (not hidden) brushes, which a vertex snap can land on.
+// The world vertices of the pickable (not hidden or locked) brushes, which a vertex snap can land on.
 std::vector<Vector3> gizmo_snap_vertices(const CDedLevel& level);
 // Of `vertices`, the one a vertex snap at client point (x, y) of the view last set up lands on, or null.
 const Vector3* gizmo_snap_vertex(std::span<const Vector3> vertices, float x, float y);

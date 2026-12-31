@@ -1305,6 +1305,29 @@ void __fastcall solid_weld_vertices_hooked(GSolid* solid, void* edx_unused)
 }
 
 // ============================================================================
+// Vertex / Face mode: Collapse
+// ============================================================================
+
+// Stock collapse can leave freed vertices selected, so the next move dereferences them
+void __fastcall solid_collapse_hooked(GSolid* solid, void* edx_unused);
+FunHook<decltype(solid_collapse_hooked)> solid_collapse_hook{0x0048FC40, solid_collapse_hooked};
+void __fastcall solid_collapse_hooked(GSolid* solid, void* edx_unused)
+{
+    solid_collapse_hook.call_target(solid, edx_unused);
+    auto& sel = solid->vertex_selection;
+    GVertex** const verts_begin = solid->vertices.data_ptr;
+    GVertex** const verts_end = verts_begin + solid->vertices.size;
+    int kept = 0;
+    for (int i = 0; i < sel.size; i++) {
+        GVertex* const vertex = sel.data_ptr[i];
+        if (std::find(verts_begin, verts_end, vertex) != verts_end) {
+            sel.data_ptr[kept++] = vertex;
+        }
+    }
+    sel.size = kept;
+}
+
+// ============================================================================
 // Brush mode: Fuse / Carve
 // ============================================================================
 
@@ -1423,5 +1446,6 @@ void ApplyGeometryPatches()
     level_undo_hook.install();
     level_redo_hook.install();
     solid_weld_vertices_hook.install();
+    solid_collapse_hook.install();
     decal_clip_to_face_clip_injection.install();
 }

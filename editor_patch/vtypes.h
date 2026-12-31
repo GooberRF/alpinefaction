@@ -893,13 +893,24 @@ struct EditorParticleEmitter
     float min_spawn_delay; // +0x30
     float max_spawn_delay; // +0x34
     int emitter_flags;     // +0x38 EditorParticleEmitterFlags
-    char _pad_3c[0x154 - 0x3C];
+    char _pad_3c[0x148 - 0x3C];
+    EditorParticleEmitter* next; // +0x148
+    EditorParticleEmitter* prev; // +0x14C
+    char _pad_150[0x154 - 0x150];
     int spawn_timer;       // +0x154 ms timestamp, negative while unset
 };
 static_assert(offsetof(EditorParticleEmitter, min_spawn_delay) == 0x30);
 static_assert(offsetof(EditorParticleEmitter, max_spawn_delay) == 0x34);
 static_assert(offsetof(EditorParticleEmitter, emitter_flags) == 0x38);
+static_assert(offsetof(EditorParticleEmitter, next) == 0x148);
+static_assert(offsetof(EditorParticleEmitter, prev) == 0x14C);
 static_assert(offsetof(EditorParticleEmitter, spawn_timer) == 0x154);
+static_assert(sizeof(EditorParticleEmitter) == 0x158);
+// Nothing indexes the stock emitter array, so extra records can live anywhere
+constexpr int particle_emitter_stock_capacity = 128;
+static auto& particle_emitter_free_list_head = addr_as_ref<EditorParticleEmitter>(0x006F9C38);
+static auto& particle_emitter_construct =
+    addr_as_ref<EditorParticleEmitter* __fastcall(EditorParticleEmitter* emitter)>(0x00481230);
 // Partial particle, the layout of RF's Particle
 struct EditorParticle
 {

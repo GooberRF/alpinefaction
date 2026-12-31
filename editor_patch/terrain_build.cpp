@@ -257,7 +257,7 @@ void insert_terrain(CDedLevel& level, DedTerrain& t)
     build_chunk_solids(t, Vector3{}, g_build_notes, failed, [&](uint32_t k, GSolid* solid, uint64_t triangles) {
         BrushNode* brush = insert_detail_solid_brush(&level, solid, Vector3{}, identity_orient);
         if (!brush) return false;
-        brush->state = BRUSH_STATE_HIDDEN;
+        brush->state = BRUSH_STATE_LOCKED;
         g_temp_chunks.push_back({brush, brush->uid, t.uid, k});
         g_build_triangles += triangles;
         return true;
