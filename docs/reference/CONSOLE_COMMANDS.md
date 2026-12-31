@@ -188,7 +188,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_joy_flickstick_release_deadzone` | `[0.0-0.9]` | Sets the flick-stick release deadzone. Default: 0.7. |
 | `cl_joy_flickstick_smoothing` | `[0.0-1.0]` | Sets flick-stick smoothing. Default: 0.75. |
 | `cl_joy_flickstick_sweep` | `[0.01-6.0]` | Sets flick-stick sweep sensitivity. Default: 1.0. |
-| `cl_joy_led` | `[bool]` | Shows health on the controller lightbar, if it has one. Default: off. |
+| `cl_joy_led` | `[bool]` | Shows health on the controller lightbar, if it has one. Default: on. |
 | `cl_joy_menu_cursor_sens` | `[0.0-3.0]` | Sets stick menu cursor sensitivity. Default: 1.0. |
 | `cl_joy_move_deadzone` | `[0.0-0.9]` | Sets the movement stick deadzone. Default: 0.14. |
 | `cl_joy_reset` | | Closes and reopens the connected controllers, which also resets gyro state. |

@@ -610,7 +610,7 @@ struct AlpineGameSettings
     float gamepad_trigger_rumble_intensity = 0.5f;
     int gamepad_rumble_vibration_filter = 1; // RumbleVibrationFilter
     bool gamepad_rumble_when_primary = true;
-    bool gamepad_lightbar_effects = false;
+    bool gamepad_lightbar_effects = true;
     float gamepad_gyro_menu_cursor_sensitivity = 2.0f;
     float gamepad_touchpad_menu_cursor_sensitivity = 1.0f;
     float gamepad_joy_menu_cursor_sensitivity = 1.0f;

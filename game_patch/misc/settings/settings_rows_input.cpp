@@ -1112,7 +1112,6 @@ const SettingRow rows[] = {
         .subcategory = "Rumble and lightbar",
         .widget = Wid::Toggle,
         .access = AccBool{&AGS::gamepad_lightbar_effects},
-        .flags = SF_ADVANCED,
         .console_cmd = "cl_joy_led",
         .unavailable_reason = needs_led,
     },
