@@ -19,17 +19,17 @@ extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 namespace arp = alpine_reflection_probe;
 
+// The size spinners step and clamp as RED's own size fields do.
+static constexpr float dim_step = 0.02f;
+static constexpr float dim_max = 999.0f;
+static constexpr float icon_size = 1.0f;
+
+static std::vector<DedReflectionProbe*> g_reflection_probe_clipboard;
+static std::vector<DedReflectionProbe*> g_selected_probes;
+static int g_icon_handle = -1;
+
 namespace
 {
-
-// The size spinners step and clamp as RED's own size fields do.
-constexpr float dim_step = 0.02f;
-constexpr float dim_max = 999.0f;
-constexpr float icon_size = 1.0f;
-
-std::vector<DedReflectionProbe*> g_reflection_probe_clipboard;
-std::vector<DedReflectionProbe*> g_selected_probes;
-int g_icon_handle = -1;
 
 // While the properties dialog is open, the selected probes draw with the size being edited.
 struct DimsPreview
@@ -37,9 +37,12 @@ struct DimsPreview
     bool active = false;
     std::optional<float> width, height, depth;
 };
-DimsPreview g_dims_preview;
 
-DedReflectionProbe* new_reflection_probe()
+} // namespace
+
+static DimsPreview g_dims_preview;
+
+static DedReflectionProbe* new_reflection_probe()
 {
     auto* probe = new DedReflectionProbe();
     memset(static_cast<DedObject*>(probe), 0, sizeof(DedObject));
@@ -49,7 +52,7 @@ DedReflectionProbe* new_reflection_probe()
     return probe;
 }
 
-void add_to_level(CDedLevel& level, DedReflectionProbe* probe)
+static void add_to_level(CDedLevel& level, DedReflectionProbe* probe)
 {
     level.GetAlpineLevelProperties().reflection_probe_objects.push_back(probe);
     level.master_objects.add(static_cast<DedObject*>(probe));
@@ -57,14 +60,14 @@ void add_to_level(CDedLevel& level, DedReflectionProbe* probe)
 
 // ─── Properties Dialog ──────────────────────────────────────────────────────
 
-std::optional<float> field_dim(HWND hdlg, int idc, float shown)
+static std::optional<float> field_dim(HWND hdlg, int idc, float shown)
 {
     const std::optional<float> value = alpine_dlg_get_finite_float_field(hdlg, idc, shown);
     return value ? std::optional{arp::sanitize_dim(*value, shown)} : std::nullopt;
 }
 
 // The preview shows what OK would store.
-void capture_dims_preview(HWND hdlg)
+static void capture_dims_preview(HWND hdlg)
 {
     const DedReflectionProbe* first = g_selected_probes[0];
     g_dims_preview.width = field_dim(hdlg, IDC_REFLECTION_PROBE_WIDTH, first->width);
@@ -72,7 +75,7 @@ void capture_dims_preview(HWND hdlg)
     g_dims_preview.depth = field_dim(hdlg, IDC_REFLECTION_PROBE_DEPTH, first->depth);
 }
 
-INT_PTR CALLBACK ReflectionProbeDialogProc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
+static INT_PTR CALLBACK ReflectionProbeDialogProc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_INITDIALOG: {
@@ -142,8 +145,6 @@ INT_PTR CALLBACK ReflectionProbeDialogProc(HWND hdlg, UINT msg, WPARAM wp, LPARA
     return FALSE;
 }
 
-} // namespace
-
 void ShowReflectionProbePropertiesDialog(CDedLevel* level)
 {
     auto& sel = level->selection;
@@ -175,7 +176,7 @@ void DestroyDedReflectionProbe(DedReflectionProbe* probe)
 
 // ─── Serialization ──────────────────────────────────────────────────────────
 
-// Reflection Probe chunk (id 0x0AFBAE12, RFL 306+): u32 count, then alpine_reflection_probe::write_record each.
+// Reflection Probe chunk (id 0x0AFBAE12, RFL 307+): u32 count, then alpine_reflection_probe::write_record each.
 void reflection_probe_serialize_chunk(CDedLevel& level, rf::File& file)
 {
     auto& probes = level.GetAlpineLevelProperties().reflection_probe_objects;

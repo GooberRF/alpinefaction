@@ -1335,7 +1335,7 @@ namespace gr::d3d11
         std::size_t num_levels = 0;
         for (const rf::GPortal* portal : room->portals) {
             const rf::GRoom* other = portal->room1 == room ? portal->room2 : portal->room1;
-            if (!other || !other->contains_liquid) {
+            if (!other->contains_liquid) {
                 continue;
             }
             const float other_y = liquid_depth_update_surface_y(other);

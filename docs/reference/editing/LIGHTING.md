@@ -108,14 +108,14 @@ These apply with the Direct3D 11 renderer, in levels of any version unless noted
 
 **Shorelines.** A liquid gets clearer toward its edge and has patchy foam around it, wherever it meets the level, movers or objects. Both follow the liquid as it rises or drains. At a wall that drops straight down there is only the foam. It is whitish on water and a fainter, lighter tone of the liquid on acid and lava.
 
-- Foam can be missing where the surface leaves the screen, or at the near edge of a ledge you stand on.
+- Foam can be missing where the surface leaves the screen, or at the near edge of a ledge you stand on. Shorelines don't show in monitor views or from below the surface.
 - The `Liquid shorelines` option or `r_liquidshoreline 0` turns shorelines off.
 
 **Waveforms.** `Waveform` in `Room Effect Properties` sets how a liquid moves: not at all with `None` or `Undefined`, and in smooth waves with `Calm` and `Choppy`.
 
 - In levels of RFL v307 or newer, `Choppy` is rougher than `Calm`: its waves are larger and faster, and a swell shows in its shade, reflections and edges. The surface itself stays flat, for players as well.
 - In older levels the two look the same, unless the `Choppy liquids in older levels` option or `r_liquidchoppylegacy 1` is on.
-- Liquids in the sky room keep the game's own motion, where `Choppy` also looks like `Calm`.
+- Liquids in the sky room keep the game's own motion, where `Choppy` also looks like `Calm`. So do liquids whose texture can't be loaded or, in old levels that need the power-of-two texture fix, isn't a power of two in size.
 
 ## Player headlamp
 

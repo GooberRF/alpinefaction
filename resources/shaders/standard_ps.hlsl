@@ -1263,7 +1263,8 @@ static const float shoreline_foam_contrast = 1.2f;
 static const float shoreline_foam_opacity = 0.7f;
 // It fades out in the last part of shoreline_depth
 static const float shoreline_foam_fade = 0.35f;
-// Far away, where it is only a line of fewer pixels than the first, it gets fainter, down to the second
+// Where it is less than the first wide in pixels, far away or along a bank that runs away from the eye, it gets
+// fainter, down to the second
 static const float shoreline_foam_pixels = 6.0f;
 static const float shoreline_foam_far = 0.55f;
 // Its color: this much of the liquid's own and of white in the liquid's light, less where its texture is dark
@@ -1326,12 +1327,12 @@ float shoreline_water_depth(VsOutput input, float pixel_rise, float lap)
 // w_slope is how 1 / view depth changes over the pixel. lap is as above.
 float shoreline_solid_nearby(VsOutput input, float2 w_slope, float pixel_rise, float lap)
 {
-    float2 depth_size;
-    scene_depth.GetDimensions(depth_size.x, depth_size.y);
+    float2 view_origin = round((screen_to_mirror.xy - float2(1.0f, 0.0f)) * float2(viewport_size.x, -viewport_size.y));
     float2 to_pixels = 0.5f * viewport_size * float2(proj_mat[0][0], -proj_mat[1][1]);
     float3 from_eye = input.world_pos_and_depth.xyz - eye_pos;
     float3 view_pos = mul(float4(input.world_pos_and_depth.xyz, 1.0f), view_mat).xyz;
     float covered = 0.0f;
+    float most_solid = 0.0f;
     bool found = false;
     float lowest = 1e9f;
     float highest = 0.0f;
@@ -1342,8 +1343,8 @@ float shoreline_solid_nearby(VsOutput input, float2 w_slope, float pixel_rise, f
         float2 offset = shoreline_reach * shoreline_taps[i];
         float3 tap = view_pos + offset.x * view_mat[0].xyz + offset.y * view_mat[2].xyz;
         float2 pixel = floor(input.pos.xy + (tap.xy / tap.z - view_pos.xy / view_pos.z) * to_pixels);
-        // Level geometry mostly goes on past the edge of the screen. The foam would end there step by step.
-        pixel = clamp(pixel, 0.0f, depth_size - 1.0f);
+        // Level geometry mostly goes on past the edge of the view. The foam would end there step by step.
+        pixel = clamp(pixel, view_origin, view_origin + viewport_size - 1.0f);
         // The surface as deep as it is in the middle of that pixel, or a flat view would mistake it for something else
         float surface_w = 1.0f / input.world_pos_and_depth.w + dot(pixel + 0.5f - input.pos.xy, w_slope);
         [branch] if (tap.z > 0.1f && surface_w > 0.0f) {
@@ -1362,8 +1363,9 @@ float shoreline_solid_nearby(VsOutput input, float2 w_slope, float pixel_rise, f
             float in_front = -beyond * length(to_tap) - shoreline_solid_tolerance;
             [branch] if (device_depth > 0.0f && in_front > 0.0f && !is_liquid) {
                 found = true;
-                float weight = saturate(in_front / shoreline_solid_softness)
-                             * saturate(2.0f - length(offset + to_tap.xz * beyond) / shoreline_solid_distance);
+                float solid = saturate(in_front / shoreline_solid_softness);
+                most_solid = max(most_solid, solid);
+                float weight = solid * saturate(2.0f - length(offset + to_tap.xz * beyond) / shoreline_solid_distance);
                 covered += weight;
                 // What hardly counts hardly changes these either
                 lowest = min(lowest, height + saturate(1.0f - 4.0f * weight) * shoreline_solid_high);
@@ -1371,6 +1373,8 @@ float shoreline_solid_nearby(VsOutput input, float2 w_slope, float pixel_rise, f
             }
         }
     }
+    // From above, nothing of a low ledge is as far in front of the surface as shoreline_solid_softness
+    covered /= max(most_solid, 0.5f);
     float side = max(highest - lowest - shoreline_solid_side, 0.0f) * shoreline_solid_side_share;
     // Beside a straight wall half of the points are in it, some only just
     return saturate(2.3f * covered / shoreline_num_taps)

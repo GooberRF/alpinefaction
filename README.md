@@ -142,6 +142,8 @@ Alpine Faction adds many new console commands, command line options, and dedicat
 * [Command line switches](docs/reference/COMMAND_LINE.md)
 * [Dedicated server configuration](docs/reference/DEDICATED_SERVER_CONFIG.md)
 * [Lighting and reflections](docs/reference/editing/LIGHTING.md)
+* [ATX textures](docs/reference/editing/ATX.md)
+* [Level editor keybindings](docs/reference/editing/EDITOR_KEYBINDINGS.md)
 
 Pass command line switches to `AlpineFactionLauncher.exe`, which forwards them to the game or level editor.
 
