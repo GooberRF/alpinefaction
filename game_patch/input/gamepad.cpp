@@ -19,6 +19,7 @@
 #include "input.h"
 #include "mouse.h"
 #include "rumble.h"
+#include "../hud/multi_scoreboard.h"
 #include "../hud/multi_spectate.h"
 #include "../main/main.h"
 #include "../misc/alpine_settings.h"
@@ -114,6 +115,8 @@ struct MenuNavState
     float repeat_timer       = 0.0f; // seconds
     float scroll_timer       = 0.0f; // seconds
     bool  lclick_held        = false; // WM_LBUTTONUP still owed
+    bool  scoreboard_click_held = false;
+    bool  scoreboard_trigger_held = false;
     bool  last_nav_was_dpad  = true;
     SDL_JoystickID deferred_btn_down_device = 0;
     SDL_JoystickID deferred_btn_up_device = 0;
@@ -547,6 +550,13 @@ static bool is_gamepad_menu_state()
     return !rf::local_player_entity || rf::entity_is_dying(rf::local_player_entity);
 }
 
+static bool is_gamepad_scoreboard_cursor_active()
+{
+    const rf::GameState state = rf::gameseq_get_state();
+    return (state == rf::GS_GAMEPLAY || state == rf::GS_MULTI_LIMBO)
+        && multi_scoreboard_cursor_active();
+}
+
 static bool is_gamepad_menu_navigation_state()
 {
     const rf::GameState state = rf::gameseq_get_state();
@@ -664,8 +674,17 @@ static float angle_diff(float target, float current)
 
 static bool action_is_down(rf::ControlConfigAction action)
 {
-    int i = static_cast<int>(action);
-    return i >= 0 && i < k_action_count && g_action_curr[i];
+    return gamepad_action_is_down(static_cast<int>(action));
+}
+
+bool gamepad_action_is_down(int action_idx)
+{
+    return action_idx >= 0 && action_idx < k_action_count && g_action_curr[action_idx];
+}
+
+bool gamepad_action_just_pressed(int action_idx)
+{
+    return gamepad_action_is_down(action_idx) && !g_action_prev[action_idx];
 }
 
 static void menu_nav_inject_key(int key)
@@ -693,6 +712,16 @@ static bool is_gamepad_cancellable_menu_state(rf::GameState state)
         || state == rf::GS_BOMB_DEFUSE;
 }
 
+static void menu_nav_press_click()
+{
+    if (rf::ui::options_controls_waiting_for_key) return;
+    POINT pt;
+    GetCursorPos(&pt);
+    ScreenToClient(rf::main_wnd, &pt);
+    SendMessage(rf::main_wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(pt.x, pt.y));
+    g_menu_nav.lclick_held = true;
+}
+
 static void menu_nav_handle_confirm()
 {
     if (rf::ui::options_controls_waiting_for_key) return;
@@ -701,11 +730,7 @@ static void menu_nav_handle_confirm()
         menu_nav_inject_key(rf::KEY_ENTER);
     }
     else {
-        POINT pt;
-        GetCursorPos(&pt);
-        ScreenToClient(rf::main_wnd, &pt);
-        SendMessage(rf::main_wnd, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(pt.x, pt.y));
-        g_menu_nav.lclick_held = true;
+        menu_nav_press_click();
     }
 }
 
@@ -735,12 +760,20 @@ static void menu_nav_release_click()
 {
     g_menu_nav.camera_click_btn = -1;
     g_menu_nav.camera_click_device = 0;
+    g_menu_nav.scoreboard_click_held = false;
+    g_menu_nav.scoreboard_trigger_held = false;
     if (!g_menu_nav.lclick_held) return;
     POINT pt;
     GetCursorPos(&pt);
     ScreenToClient(rf::main_wnd, &pt);
     SendMessage(rf::main_wnd, WM_LBUTTONUP, 0, MAKELPARAM(pt.x, pt.y));
     g_menu_nav.lclick_held = false;
+}
+
+static void menu_nav_after_events()
+{
+    if (g_menu_nav.scoreboard_click_held && !is_gamepad_scoreboard_cursor_active())
+        menu_nav_release_click();
 }
 
 static void menu_nav_move_cursor(int dx, int dy)
@@ -794,6 +827,42 @@ static void gamepad_capture_bind_input(int16_t code)
     g_bind_capture_active = false;
 }
 
+static bool menu_nav_on_trigger_down(int trigger_idx, SDL_JoystickID which)
+{
+    if (trigger_idx != 1)
+        return false;
+
+    if (is_gamepad_scoreboard_cursor_active()) {
+        if (!g_menu_nav.scoreboard_click_held)
+            menu_nav_press_click();
+        g_menu_nav.scoreboard_click_held = g_menu_nav.lclick_held;
+        g_menu_nav.scoreboard_trigger_held = g_menu_nav.lclick_held;
+    }
+    else if (is_gamepad_menu_navigation_state()) {
+        menu_nav_handle_confirm();
+    }
+    else {
+        return false;
+    }
+    // The click it sends counts as mouse activity.
+    input_record_activity(InputDevice::Gamepad, which);
+    return true;
+}
+
+static void menu_nav_on_trigger_up(int trigger_idx)
+{
+    if (trigger_idx != 1)
+        return;
+    if (g_menu_nav.scoreboard_trigger_held) {
+        g_menu_nav.scoreboard_trigger_held = false;
+        if (g_menu_nav.camera_click_btn < 0)
+            menu_nav_release_click();
+    }
+    else if (!g_menu_nav.scoreboard_click_held) {
+        menu_nav_release_click();
+    }
+}
+
 static void handle_trigger_down(int trigger_idx, SDL_JoystickID which)
 {
     if (trigger_idx == 0)
@@ -811,12 +880,8 @@ static void handle_trigger_down(int trigger_idx, SDL_JoystickID which)
         return;
     }
 
-    if (trigger_idx == 1 && is_gamepad_menu_navigation_state()) {
-        menu_nav_handle_confirm();
-        // The click it sends counts as mouse activity.
-        input_record_activity(InputDevice::Gamepad, which);
+    if (menu_nav_on_trigger_down(trigger_idx, which))
         return;
-    }
 
     int action = rf::is_multi && g_multiplayer_trigger_action[trigger_idx] >= 0
         ? g_multiplayer_trigger_action[trigger_idx]
@@ -838,8 +903,7 @@ static void handle_trigger_up(int trigger_idx)
     else
         g_rt_was_down = false;
 
-    if (trigger_idx == 1)
-        menu_nav_release_click();
+    menu_nav_on_trigger_up(trigger_idx);
 
     int action = g_trigger_action_on_press[trigger_idx];
     force_release_action_key(action);
@@ -868,8 +932,43 @@ static SDL_GamepadButton get_menu_cancel_button()
     return SDL_GAMEPAD_BUTTON_EAST;
 }
 
+static void menu_nav_toggle_gyro_cursor()
+{
+    if (g_motion_sensors_supported && g_alpine_game_config.gamepad_gyro_menu_cursor_sensitivity > 0.0f) {
+        g_gyro_menu_cursor_active = !g_gyro_menu_cursor_active;
+        const std::string text = g_gyro_menu_cursor_active ? "GYRO CURSOR ON" : "GYRO CURSOR OFF";
+        if (rf::gameseq_get_state() == rf::GS_OPTIONS_MENU && !legacy_menus_enabled())
+            settings_menu_push_toast(text.c_str());
+        else
+            g_gyro_cursor_toasts.push_toast(text);
+    }
+}
+
 static bool menu_nav_on_button_down(int btn, SDL_JoystickID which)
 {
+    if (is_gamepad_scoreboard_cursor_active()) {
+        const SDL_GamepadButton gyro_cursor_btn = g_alpine_game_config.gamepad_swap_sticks
+            ? SDL_GAMEPAD_BUTTON_LEFT_STICK : SDL_GAMEPAD_BUTTON_RIGHT_STICK;
+        if (btn == gyro_cursor_btn) {
+            menu_nav_toggle_gyro_cursor();
+            return true;
+        }
+        if (is_cam_pad_button(btn, which)) {
+            if (g_menu_nav.camera_click_btn < 0) {
+                if (!g_menu_nav.scoreboard_click_held)
+                    menu_nav_press_click();
+                if (g_menu_nav.lclick_held) {
+                    g_menu_nav.scoreboard_click_held = true;
+                    g_menu_nav.camera_click_btn = btn;
+                    g_menu_nav.camera_click_device = which;
+                }
+            }
+            input_record_activity(InputDevice::Gamepad, which);
+            return true;
+        }
+        return false;
+    }
+
     const SDL_GamepadButton confirm_btn      = get_menu_confirm_button();
     const SDL_GamepadButton cancel_btn       = get_menu_cancel_button();
 
@@ -884,14 +983,7 @@ static bool menu_nav_on_button_down(int btn, SDL_JoystickID which)
     const SDL_GamepadButton gyro_cursor_btn = g_alpine_game_config.gamepad_swap_sticks
         ? SDL_GAMEPAD_BUTTON_RIGHT_STICK : SDL_GAMEPAD_BUTTON_LEFT_STICK;
     if (btn == gyro_cursor_btn) {
-        if (g_motion_sensors_supported && g_alpine_game_config.gamepad_gyro_menu_cursor_sensitivity > 0.0f) {
-            g_gyro_menu_cursor_active = !g_gyro_menu_cursor_active;
-            const std::string text = g_gyro_menu_cursor_active ? "GYRO CURSOR ON" : "GYRO CURSOR OFF";
-            if (rf::gameseq_get_state() == rf::GS_OPTIONS_MENU && !legacy_menus_enabled())
-                settings_menu_push_toast(text.c_str());
-            else
-                g_gyro_cursor_toasts.push_toast(text);
-        }
+        menu_nav_toggle_gyro_cursor();
         return true;
     }
     switch (btn) {
@@ -929,9 +1021,29 @@ static void menu_nav_on_button_up(int btn, SDL_JoystickID which)
 {
     if (btn == g_menu_nav.repeat_btn)
         g_menu_nav.repeat_btn = -1;
-    if (btn == static_cast<int>(get_menu_confirm_button())
-        || (btn == g_menu_nav.camera_click_btn && which == g_menu_nav.camera_click_device))
+    if (!g_menu_nav.scoreboard_click_held
+        && (btn == static_cast<int>(get_menu_confirm_button())
+            || (btn == g_menu_nav.camera_click_btn && which == g_menu_nav.camera_click_device)))
         menu_nav_release_click();
+}
+
+static void menu_nav_queue_button_up(int btn, SDL_JoystickID which)
+{
+    // The release may come after the menu has closed. One that shares a poll with its press waits for it.
+    if (g_menu_nav.scoreboard_click_held && btn == g_menu_nav.camera_click_btn
+        && which == g_menu_nav.camera_click_device) {
+        g_menu_nav.camera_click_btn = -1;
+        g_menu_nav.camera_click_device = 0;
+        if (!g_menu_nav.scoreboard_trigger_held)
+            menu_nav_release_click();
+    }
+    else if (btn == g_menu_nav.deferred_btn_down) {
+        g_menu_nav.deferred_btn_up = btn;
+        g_menu_nav.deferred_btn_up_device = which;
+    }
+    else {
+        menu_nav_on_button_up(btn, which);
+    }
 }
 
 static bool is_action_held_by_button(int action_idx)
@@ -1007,6 +1119,11 @@ static void update_stick_movement()
     if (fallback_active != previous_fallback_active) {
         release_movement_keys(true);
         previous_fallback_active = fallback_active;
+    }
+
+    if (is_gamepad_scoreboard_cursor_active()) {
+        release_movement_keys();
+        return;
     }
 
     if (!rf::gameseq_in_gameplay() || is_gamepad_menu_state()) {
@@ -1161,7 +1278,11 @@ static void handle_gamepad_button_down(const SDL_GamepadButtonEvent& ev)
         menu_nav_inject_key(rf::KEY_ESC);
     }
 
-    bool in_menu_nav_state = is_gamepad_menu_navigation_state();
+    const bool scoreboard_cursor_active = is_gamepad_scoreboard_cursor_active();
+    if (scoreboard_cursor_active && menu_nav_on_button_down(ev.button, ev.which))
+        return;
+
+    bool in_menu_nav_state = !scoreboard_cursor_active && is_gamepad_menu_navigation_state();
     bool in_spectate_state = multi_spectate_is_spectating();
     if (in_menu_nav_state) {
         g_menu_nav.deferred_btn_down = ev.button;
@@ -1194,14 +1315,7 @@ static void handle_gamepad_button_up(const SDL_GamepadButtonEvent& ev)
 {
     if (!is_gamepad_input_active() || !is_open_gamepad_id(ev.which)) return;
 
-    // The release may come after the menu has closed. One that shares a poll with its press waits for it.
-    if (ev.button == g_menu_nav.deferred_btn_down) {
-        g_menu_nav.deferred_btn_up = ev.button;
-        g_menu_nav.deferred_btn_up_device = ev.which;
-    }
-    else {
-        menu_nav_on_button_up(ev.button, ev.which);
-    }
+    menu_nav_queue_button_up(ev.button, ev.which);
 
     if (ev.button < SDL_GAMEPAD_BUTTON_COUNT) {
         int mapped = g_button_action_on_press[ev.button];
@@ -1364,7 +1478,7 @@ static void handle_gamepad_touchpad_motion(const SDL_GamepadTouchpadEvent& ev)
     float dy = ev.y - g_touchpad.last_y;
     g_touchpad.last_x = ev.x;
     g_touchpad.last_y = ev.y;
-    const bool in_menu = is_gamepad_menu_navigation_state();
+    const bool in_menu = is_gamepad_menu_navigation_state() || is_gamepad_scoreboard_cursor_active();
     const int filter_mode = g_alpine_game_config.gamepad_touchpad_filter;
     const bool use_filter = in_menu ? dual : (filter_mode == 1 || (filter_mode == 0 && dual));
     if (use_filter != g_touchpad_filter_active) {
@@ -1564,14 +1678,14 @@ static void menu_nav_handle_gyro_cursor_frame()
     menu_nav_apply_cursor_delta(dx, dy);
 }
 
-static void menu_nav_handle_cursor_frame()
+static void menu_nav_handle_cursor_frame(bool camera_stick)
 {
     if (g_touchpad_left.active || dual_camera_touch_active()) return;
     constexpr float k_menu_stick_deadzone = 0.24f;
     constexpr float k_base_speed          = 1000.0f;
     SDL_GamepadAxis stick_x, stick_y;
     float stick_deadzone;
-    get_stick_axes(false, stick_x, stick_y, stick_deadzone);
+    get_stick_axes(camera_stick, stick_x, stick_y, stick_deadzone);
     float sx, sy;
     get_axis_circular(stick_x, stick_y, k_menu_stick_deadzone, sx, sy);
     if (sx == 0.0f && sy == 0.0f) return;
@@ -1643,7 +1757,7 @@ float gamepad_consume_touchpad_menu_scroll_steps()
 
 void gamepad_draw_menu_toasts()
 {
-    if (!is_gamepad_menu_navigation_state()
+    if ((!is_gamepad_menu_navigation_state() && !is_gamepad_scoreboard_cursor_active())
         || (rf::gameseq_get_state() == rf::GS_OPTIONS_MENU && !legacy_menus_enabled())) {
         g_gyro_cursor_toasts.reset();
         return;
@@ -1659,22 +1773,26 @@ void gamepad_draw_menu_toasts()
     rf::gr::reset_clip();
 }
 
-static void gamepad_do_menu_frame()
+static void gamepad_do_menu_frame(bool scoreboard_cursor_active)
 {
-    if (g_menu_nav.deferred_btn_down != -1) {
-        if (menu_nav_on_button_down(g_menu_nav.deferred_btn_down, g_menu_nav.deferred_btn_down_device))
-            input_record_activity(InputDevice::Gamepad);
-        g_menu_nav.deferred_btn_down = -1;
-    }
-    if (g_menu_nav.deferred_btn_up != -1) {
-        menu_nav_on_button_up(g_menu_nav.deferred_btn_up, g_menu_nav.deferred_btn_up_device);
-        g_menu_nav.deferred_btn_up = -1;
+    if (!scoreboard_cursor_active) {
+        if (g_menu_nav.deferred_btn_down != -1) {
+            if (menu_nav_on_button_down(g_menu_nav.deferred_btn_down, g_menu_nav.deferred_btn_down_device))
+                input_record_activity(InputDevice::Gamepad);
+            g_menu_nav.deferred_btn_down = -1;
+        }
+        if (g_menu_nav.deferred_btn_up != -1) {
+            menu_nav_on_button_up(g_menu_nav.deferred_btn_up, g_menu_nav.deferred_btn_up_device);
+            g_menu_nav.deferred_btn_up = -1;
+        }
     }
 
     menu_nav_handle_gyro_cursor_frame();
-    menu_nav_handle_cursor_frame();
-    menu_nav_tick_dpad_repeat();
-    menu_nav_tick_scroll();
+    menu_nav_handle_cursor_frame(scoreboard_cursor_active);
+    if (!scoreboard_cursor_active) {
+        menu_nav_tick_dpad_repeat();
+        menu_nav_tick_scroll();
+    }
 }
 
 // Percent of max life.
@@ -1761,6 +1879,7 @@ void gamepad_do_frame()
     SDL_Event ev;
     while (SDL_PollEvent(&ev))
         process_gamepad_event(ev);
+    menu_nav_after_events();
     // Nothing reads the look while dead, so swipes would pile up and turn the view on respawn.
     if (is_gamepad_menu_state())
         reset_touchpad_camera_delta();
@@ -1781,8 +1900,9 @@ void gamepad_do_frame()
 
     update_stick_movement();
 
-    if (is_gamepad_menu_navigation_state())
-        gamepad_do_menu_frame();
+    const bool scoreboard_cursor_active = is_gamepad_scoreboard_cursor_active();
+    if (scoreboard_cursor_active || is_gamepad_menu_navigation_state())
+        gamepad_do_menu_frame(scoreboard_cursor_active);
 
     g_local_player_body_vmesh = rf::local_player ? rf::get_player_entity_parent_vmesh(rf::local_player) : nullptr;
 
@@ -2141,6 +2261,11 @@ static void apply_vehicle_touchpad_input(rf::Entity* entity, float pitch_scale)
 static void apply_vehicle_camera_input(rf::Entity* entity, float pitch_scale = 1.0f,
                                        const VehicleFlightTuning* flight_tuning = nullptr)
 {
+    if (is_gamepad_scoreboard_cursor_active()) {
+        reset_touchpad_camera_delta();
+        return;
+    }
+
     SDL_GamepadAxis rot_x, rot_y;
     float rot_dz;
     get_stick_axes(true, rot_x, rot_y, rot_dz);

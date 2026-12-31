@@ -24,6 +24,8 @@ void gamepad_play_rumble(const RumbleEffect& effect, bool is_alt_fire = false);
 void gamepad_stop_rumble();
 
 void gamepad_do_frame();
+bool gamepad_action_is_down(int action_idx);
+bool gamepad_action_just_pressed(int action_idx);
 // Polled while a video plays: true when Start was pressed.
 bool gamepad_video_skip_requested();
 void gamepad_draw_menu_toasts();

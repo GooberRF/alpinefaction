@@ -18,6 +18,7 @@
 #include "../rf/trigger.h"
 #include "../graphics/gr.h"
 #include "../input/control_input_filter.h"
+#include "../input/gamepad.h"
 #include "../multi/bots/bot_vehicle_nav.h"
 #include "waypoints_vehicle.h"
 #include <patch_common/FunHook.h>
@@ -403,7 +404,8 @@ void capture_waypoint_editor_mouse_input()
         &rf::local_player->settings.controls,
         rf::CC_ACTION_SECONDARY_ATTACK,
         &secondary_just_pressed);
-    g_waypoint_editor_right_click_pressed = secondary_just_pressed;
+    g_waypoint_editor_right_click_pressed =
+        secondary_just_pressed || gamepad_action_just_pressed(rf::CC_ACTION_SECONDARY_ATTACK);
     g_waypoint_editor_left_click_consumed = false;
 }
 

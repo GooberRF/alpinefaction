@@ -8,6 +8,7 @@
 #include "multi_scoreboard.h"
 #include "multi_spectate.h"
 #include "../input/control_input_filter.h"
+#include "../input/gamepad.h"
 #include "../input/input.h"
 #include "../multi/alpine_packets.h"
 #include "../multi/endgame_votes.h"
@@ -354,7 +355,9 @@ void multi_scoreboard_input()
         rf::ControlConfig* const ccp = rf::local_player ? &rf::local_player->settings.controls : nullptr;
         g_swallow_attack = ccp
             && (control_input_filter_check_pressed_unfiltered(ccp, rf::CC_ACTION_PRIMARY_ATTACK, nullptr)
-                || control_input_filter_check_pressed_unfiltered(ccp, rf::CC_ACTION_SECONDARY_ATTACK, nullptr));
+                || control_input_filter_check_pressed_unfiltered(ccp, rf::CC_ACTION_SECONDARY_ATTACK, nullptr)
+                || gamepad_action_is_down(rf::CC_ACTION_PRIMARY_ATTACK)
+                || gamepad_action_is_down(rf::CC_ACTION_SECONDARY_ATTACK));
     }
 
     const rf::GameState state = rf::gameseq_get_state();
@@ -388,7 +391,7 @@ void multi_scoreboard_input()
                 &rf::local_player->settings.controls,
                 rf::CC_ACTION_SECONDARY_ATTACK,
                 &toggle_pressed);
-            if (toggle_pressed) {
+            if (toggle_pressed || gamepad_action_just_pressed(rf::CC_ACTION_SECONDARY_ATTACK)) {
                 if (g_cursor_unhooked) {
                     scoreboard_rehook_cursor();
                 }
