@@ -97,7 +97,10 @@ namespace gr::d3d11
             D3D11_CPU_ACCESS_WRITE,
         };
         DF_GR_D3D11_CHECK_HR(device->CreateBuffer(&desc, nullptr, &buffer));
-        CD3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{buffer, format, 0, num_elements};
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+        srv_desc.Format = format;
+        srv_desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+        srv_desc.BufferEx.NumElements = num_elements;
         DF_GR_D3D11_CHECK_HR(device->CreateShaderResourceView(buffer, &srv_desc, &srv));
     }
 

@@ -60,7 +60,10 @@ namespace gr::d3d11
         };
         desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE | D3D11_RESOURCE_MISC_GENERATE_MIPS;
         Cube created;
-        const CD3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{D3D11_SRV_DIMENSION_TEXTURECUBE, desc.Format};
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+        srv_desc.Format = desc.Format;
+        srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+        srv_desc.TextureCube.MipLevels = static_cast<UINT>(-1); // full chain
         if (FAILED(device_->CreateTexture2D(&desc, nullptr, &created.texture))
             || FAILED(device_->CreateShaderResourceView(created.texture, &srv_desc, &created.srv))) {
             xlog::warn("Failed to create a {}x{} cube map for a reflection probe", size, size);

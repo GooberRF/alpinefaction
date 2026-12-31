@@ -307,7 +307,10 @@ namespace gr::d3d11
         D3D11_DEPTH_STENCIL_VIEW_DESC dsv_desc{};
         dsv_desc.Format = DXGI_FORMAT_D32_FLOAT;
         dsv_desc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
-        CD3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{D3D11_SRV_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_FLOAT, 0, 1};
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+        srv_desc.Format = DXGI_FORMAT_R32_FLOAT;
+        srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        srv_desc.Texture2D.MipLevels = 1;
         CD3D11_BUFFER_DESC record_desc{
             (max_faces + max_effect_faces) * sizeof(LightShadowRecord),
             D3D11_BIND_SHADER_RESOURCE,
@@ -320,12 +323,11 @@ namespace gr::d3d11
             D3D11_USAGE_DYNAMIC,
             D3D11_CPU_ACCESS_WRITE,
         };
-        CD3D11_SHADER_RESOURCE_VIEW_DESC record_srv_desc{
-            D3D11_SRV_DIMENSION_BUFFER,
-            DXGI_FORMAT_R32G32B32A32_FLOAT,
-            0,
-            (max_faces + max_effect_faces) * sizeof(LightShadowRecord) / sizeof(std::array<float, 4>),
-        };
+        D3D11_SHADER_RESOURCE_VIEW_DESC record_srv_desc{};
+        record_srv_desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+        record_srv_desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+        record_srv_desc.Buffer.NumElements =
+            (max_faces + max_effect_faces) * sizeof(LightShadowRecord) / sizeof(std::array<float, 4>);
         ComPtr<ID3D11Texture2D> atlas;
         failed_ = FAILED(device_->CreateTexture2D(&atlas_desc, nullptr, &atlas))
             || FAILED(device_->CreateDepthStencilView(atlas, &dsv_desc, &atlas_dsv_))
