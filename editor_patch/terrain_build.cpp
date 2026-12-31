@@ -16,6 +16,7 @@
 #include <patch_common/FunHook.h>
 #include <patch_common/MemUtils.h>
 #include <common/terrain/alpine_terrain.h>
+#include <common/utils/math-utils.h>
 #include <xlog/xlog.h>
 #include "alpine_lightmaps.h"
 #include "alpine_obj.h"
@@ -330,13 +331,7 @@ void check_geo_regions(CDedLevel& level, const DedTerrain& t, const std::vector<
             half = {radius, radius, radius};
         }
         else if (shape == GeoRegionShape::box) {
-            const float ex = r->width * 0.5f;
-            const float ey = r->height * 0.5f;
-            const float ez = r->depth * 0.5f;
-            const Matrix3& m = r->orient;
-            half = {std::abs(m.rvec.x) * ex + std::abs(m.uvec.x) * ey + std::abs(m.fvec.x) * ez,
-                    std::abs(m.rvec.y) * ex + std::abs(m.uvec.y) * ey + std::abs(m.fvec.y) * ez,
-                    std::abs(m.rvec.z) * ex + std::abs(m.uvec.z) * ey + std::abs(m.fvec.z) * ez};
+            half = oriented_box_envelope(r->orient, Vector3{r->width, r->height, r->depth} * 0.5f);
         }
         else {
             continue;

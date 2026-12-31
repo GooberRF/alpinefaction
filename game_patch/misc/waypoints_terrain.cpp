@@ -10,6 +10,7 @@
 #include "../rf/object.h"
 #include "../rf/trigger.h"
 #include <common/utils/list-utils.h>
+#include <common/utils/math-utils.h>
 #include <xlog/xlog.h>
 #include <algorithm>
 #include <array>
@@ -177,13 +178,7 @@ void for_each_waypoint_generation_obstacle(
     }
     for (int i = 0; i < rf::level.ladders.size(); ++i) {
         if (const rf::ClimbRegion* climb = rf::level.ladders[i]) {
-            const rf::Matrix3& o = climb->orient;
-            const rf::Vector3& e = climb->extents;
-            const rf::Vector3 reach{
-                std::fabs(o.rvec.x) * e.x + std::fabs(o.uvec.x) * e.y + std::fabs(o.fvec.x) * e.z,
-                std::fabs(o.rvec.y) * e.x + std::fabs(o.uvec.y) * e.y + std::fabs(o.fvec.y) * e.z,
-                std::fabs(o.rvec.z) * e.x + std::fabs(o.uvec.z) * e.y + std::fabs(o.fvec.z) * e.z,
-            };
+            const rf::Vector3 reach = oriented_box_envelope(climb->orient, climb->extents);
             visit(climb->pos - reach, climb->pos + reach, false);
         }
     }

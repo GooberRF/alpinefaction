@@ -810,17 +810,7 @@ bool bagman_query_pickup_bag_outline(
     if (!lod) return false;
 
     *out_lod_mesh = lod;
-    *out_pos = bag_item->pos;
-    // For spinning items the stock engine renders with an orient derived
-    // from spin_angle, not item->orient. Mirror that so the outline rotates
-    // in sync with the visible mesh.
-    if (bag_item->info && (bag_item->info->flags & rf::IIF_SPINS_IN_MULTI)) {
-        out_orient->set_from_angles(0.0f, 0.0f, -bag_item->spin_angle);
-        *out_pos = item_spin_render_pos(*bag_item);
-    }
-    else {
-        *out_orient = bag_item->orient;
-    }
+    item_get_render_pose(*bag_item, out_pos, out_orient);
     return true;
 }
 

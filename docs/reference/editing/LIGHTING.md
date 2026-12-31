@@ -76,7 +76,7 @@ Tick `Mirrored` in the level editor's `Face Properties` to make a flat face refl
 Every surface whose texture has a [`[specular]`](ATX.md#specular) or [`[reflect]`](ATX.md#reflect) section reflects the room it is in, in levels of any version. That includes level faces, detail brushes, movers, meshes, clutter, items, characters and the first-person weapon. It works through *reflection probes*: the game captures what a room looks like from one point and shows that on the shiny surfaces in it, blurred for textures with a low `gloss`. Direct3D 11 renderer only.
 
 - Each room without a [placed probe](#placed-reflection-probes) gets one automatically, once something shiny in it is in view. It is captured over six frames or more, then fades in.
-- The point is the center of the room. If something is in the way there, the item, multiplayer spawn point, bot waypoint or path node nearest to the center is used. Rooms without such a point have no automatic probe, nor do rooms smaller than 125 cubic meters or those whose point is in liquid.
+- The point is the center of the room. If something is in the way there or it is in liquid, the nearest item, multiplayer spawn point, bot waypoint or path node to the center that is in open space is used. Rooms without such a point have no automatic probe, nor do rooms smaller than 125 cubic meters.
 - Reflections show level geometry, clutter and other meshes, liquids and the sky, in the light of the lightmaps and static lights. Movers show at the position they have in the level file, whether they have moved since or not. Only `.vfx` clutter that a mover carries shows where it currently is. Characters, items, weapons, particles, flying rocks and glass shards, dynamic lights, shadows of moving things, decals from shots and other reflections don't show.
 - The surroundings are taken to be on the sides of a box around the whole room. The reflection fits the walls of a box-shaped room, and is off for things that stand in the room and for rooms of other shapes. Split such rooms with portals, or place probes in them, for a better fit.
 - A room is captured again after a crater or a breaking brush in it or in a room next to it. This waits half a second for more of them, or three seconds if they don't stop. A placed probe also follows changes in every room its box reaches into. Changes in rooms farther away don't show, even if the probe sees them.
@@ -116,6 +116,7 @@ These apply with the Direct3D 11 renderer, in levels of any version unless noted
 - In levels of RFL v307 or newer, `Choppy` is rougher than `Calm`: its waves are larger and faster, and a swell shows in its shade, reflections and edges. The surface itself stays flat, for players as well.
 - In older levels the two look the same, unless the `Choppy liquids in older levels` option or `r_liquidchoppylegacy 1` is on.
 - Liquids in the sky room keep the game's own motion, where `Choppy` also looks like `Calm`. So do liquids whose texture can't be loaded or, in old levels that need the power-of-two texture fix, isn't a power of two in size.
+- With `Calm` or `Choppy`, a texture of 256x256 or smaller must be in the 4444 pixel format, or the liquid shows `Rck_Default.tga` instead. `tga`, `png` and `jpg` files never are: use an [ATX](ATX.md) with `format = "4444"`.
 
 ## Player headlamp
 

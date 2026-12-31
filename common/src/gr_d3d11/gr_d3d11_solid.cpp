@@ -1755,6 +1755,10 @@ namespace gr::d3d11
                 render_context_.bind_specular_map(b.crater_texture, 1.0f);
                 render_context_.bind_height_map(b.crater_texture);
             }
+            else {
+                // The only one of them the shader looks at outside craters
+                render_context_.bind_specular_map(-1, 0.0f);
+            }
             return true;
         });
         render_context_.set_pixel_shader(gas ? pixel_shader_ : pixel_shader_no_gas_);
@@ -1827,7 +1831,7 @@ namespace gr::d3d11
             xlog::debug("Creating render cache for detail room {} (faces: {})",
                 room->room_index, room->face_list.size());
             GRenderCacheBuilder builder{cache_options_};
-            if (terrain_pixel_shader_ && terrain_pixel_shader_no_gas_) {
+            if (terrain_pixel_shader_ && terrain_pixel_shader_no_gas_ && terrain_pixel_shader_mirror_) {
                 builder.enable_terrain(terrain_renderer_);
             }
             builder.add_room(room, solid);

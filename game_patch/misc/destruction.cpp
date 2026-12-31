@@ -14,6 +14,7 @@
 #include <patch_common/CallHook.h>
 #include <patch_common/CodeInjection.h>
 #include <patch_common/AsmWriter.h>
+#include <common/utils/math-utils.h>
 #include <xlog/xlog.h>
 #include "../misc/alpine_options.h"
 #include "../misc/alpine_settings.h"
@@ -3208,10 +3209,7 @@ static float get_hardness_scaled_padding()
 static bool sphere_overlaps_aabb(const rf::Vector3& center, float radius, const rf::Vector3& min,
                                  const rf::Vector3& max)
 {
-    float dx = std::max({min.x - center.x, 0.0f, center.x - max.x});
-    float dy = std::max({min.y - center.y, 0.0f, center.y - max.y});
-    float dz = std::max({min.z - center.z, 0.0f, center.z - max.z});
-    return dx * dx + dy * dy + dz * dz <= radius * radius;
+    return distance_sq_to_box(center, min, max) <= radius * radius;
 }
 
 // Radius about the explosion pos bounding the crater solid as boolean State 0 (FUN_004dbdf0) places it:

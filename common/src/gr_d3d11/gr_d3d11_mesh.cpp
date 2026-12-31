@@ -16,6 +16,7 @@
 #include <common/gr_d3d11/gr_d3d11_context.h>
 #include <common/gr_d3d11/gr_d3d11_shader.h>
 #include <common/gr_d3d11/gr_d3d11_shadow_caster.h>
+#include <common/utils/math-utils.h>
 
 namespace gr::d3d11
 {
@@ -1351,12 +1352,7 @@ namespace gr::d3d11
             const rf::Vector3 center = (box.min + box.max) * 0.5f;
             const rf::Vector3 half = (box.max - box.min) * 0.5f;
             const rf::Vector3 c = bone.orient.transform_vector(center) + bone.origin;
-            const rf::Matrix3& m = bone.orient;
-            const rf::Vector3 e{
-                std::abs(m.rvec.x) * half.x + std::abs(m.uvec.x) * half.y + std::abs(m.fvec.x) * half.z,
-                std::abs(m.rvec.y) * half.x + std::abs(m.uvec.y) * half.y + std::abs(m.fvec.y) * half.z,
-                std::abs(m.rvec.z) * half.x + std::abs(m.uvec.z) * half.y + std::abs(m.fvec.z) * half.z,
-            };
+            const rf::Vector3 e = oriented_box_envelope(bone.orient, half);
             // A vertex skinned through a non-finite bone is never rasterized
             if (!std::isfinite(c.x + c.y + c.z + e.x + e.y + e.z)) {
                 continue;

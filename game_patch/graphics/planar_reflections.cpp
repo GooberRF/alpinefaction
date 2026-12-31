@@ -7,6 +7,7 @@
 #include <vector>
 #include <common/alpine_liquid_reflection.h>
 #include <common/gr_d3d11/gr_d3d11_context.h>
+#include <common/utils/math-utils.h>
 #include <patch_common/CallHook.h>
 #include <xlog/xlog.h>
 #include "../bmpman/atx.h"
@@ -26,6 +27,7 @@
 #include "../rf/math/plane.h"
 #include "../rf/math/vector.h"
 #include "../rf/misc.h"
+#include "../rf/multi.h"
 #include "../rf/os/timestamp.h"
 #include "../rf/player/camera.h"
 #include "../rf/player/player.h"
@@ -292,12 +294,6 @@ static void gather_surfaces(rf::GSolid* solid)
     }
     g_surfaces_stale = false;
     xlog::debug("Level has {} reflecting planes and {} liquid surfaces", g_planes.size(), g_liquids.size());
-}
-
-static float distance_to_box(const rf::Vector3& p, const rf::Vector3& mn, const rf::Vector3& mx)
-{
-    const rf::Vector3 nearest{std::clamp(p.x, mn.x, mx.x), std::clamp(p.y, mn.y, mx.y), std::clamp(p.z, mn.z, mx.z)};
-    return (p - nearest).len();
 }
 
 // The part of the screen the surface can take up, given the portals its room is seen through
@@ -672,6 +668,9 @@ void planar_reflections_load_liquid_chunk(rf::File& file, std::size_t chunk_len)
 {
     std::size_t remaining = chunk_len;
     rf::File::ChunkGuard chunk_guard{file, remaining};
+    if (rf::is_dedicated_server || !is_d3d11()) {
+        return;
+    }
     AlpineChunkReader reader{file, remaining};
     const bool complete =
         alpine_liquid_reflection::read_records(reader, [](const alpine_liquid_reflection::Record& rec) {

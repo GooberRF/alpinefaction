@@ -6,6 +6,8 @@ The game only finds ATX files inside packfiles (`.vpp`). One in a `user_maps` pa
 
 Give the image files a different base name from the ATX (`wall.atx` with `wall_1.tga`, not `wall.tga`).
 
+Image file names can have up to 31 characters, including the extension. If the name of a frame or the `alpha_mask` is longer, the whole file fails to load. A section whose `texture` name is longer is ignored.
+
 ```toml
 [header]
 frame_time = 100
@@ -51,7 +53,7 @@ One section per frame, in order. Frames must all have the same size, format and 
 
 | Key | Values | Description |
 | --- | --- | --- |
-| `file` | file name | The image. Up to 31 characters, and not another ATX. Required. |
+| `file` | file name | The image. Not another ATX. Required. |
 | `frame_time` | milliseconds | Overrides the header's `frame_time` for this frame. |
 | `material` | as above | Overrides the header's `material` while this frame shows. |
 
@@ -112,6 +114,7 @@ Notes:
 - On lightmapped surfaces, bumps follow the level's static lights where the lightmap shows their light. Directional Lights and the sun don't bring out baked bumps.
 - Tube lights, dynamic or static, never bring out bumps.
 - Meshes in levels that use vertex lighting don't show normal maps.
+- Players can turn it off with the `Normal maps` option or `r_normalmaps`. Automatic normal maps are off by default.
 
 ## `[glow]`
 

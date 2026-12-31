@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <format>
@@ -9,6 +8,7 @@
 #include <xlog/xlog.h>
 #include <common/gr_d3d11/gr_d3d11_util.h>
 #include <common/gr_d3d11/gr_d3d11_caustics.h>
+#include <common/utils/math-utils.h>
 #include <gr_d3d11_engine.h>
 
 namespace gr::d3d11
@@ -32,14 +32,6 @@ namespace gr::d3d11
         constexpr float caustics_min_tint = 0.35f;
 
         constexpr int liquid_type_water = 1;
-
-        float aabb_distance(const rf::Vector3& bbox_min, const rf::Vector3& bbox_max, const rf::Vector3& p)
-        {
-            float dx = std::max({bbox_min.x - p.x, 0.0f, p.x - bbox_max.x});
-            float dy = std::max({bbox_min.y - p.y, 0.0f, p.y - bbox_max.y});
-            float dz = std::max({bbox_min.z - p.z, 0.0f, p.z - bbox_max.z});
-            return std::sqrt(dx * dx + dy * dy + dz * dz);
-        }
 
         struct CausticCandidate
         {
@@ -250,7 +242,7 @@ namespace gr::d3d11
                 || room->liquid_type != liquid_type_water) {
                 continue;
             }
-            float dist = aabb_distance(room->bbox_min, room->bbox_max, eye_pos);
+            float dist = distance_to_box(eye_pos, room->bbox_min, room->bbox_max);
             if (dist > max_dist) {
                 continue;
             }

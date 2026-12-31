@@ -1056,19 +1056,13 @@ bool salvage_query_flag_outline(rf::VMesh** out_vmesh, rf::Vector3* out_pos, rf:
     if (item->obj_flags & (rf::OF_DELAYED_DELETE | rf::OF_HIDDEN)) return false;
 
     *out_vmesh = item->vmesh;
-    *out_pos = item->pos;
     if (state == SalFlagState::Carried) {
         // salvage_move_carried_flag has already placed the item on the carrier's back.
+        *out_pos = item->pos;
         *out_orient = item->orient;
-    }
-    else if (item->info && (item->info->flags & rf::IIF_SPINS_IN_MULTI)) {
-        // A spinning item is drawn from spin_angle, not from item->orient. Mirror the
-        // stock renderer so the outline turns with the mesh.
-        out_orient->set_from_angles(0.0f, 0.0f, -item->spin_angle);
-        *out_pos = item_spin_render_pos(*item);
     }
     else {
-        *out_orient = item->orient;
+        item_get_render_pose(*item, out_pos, out_orient);
     }
     return true;
 }

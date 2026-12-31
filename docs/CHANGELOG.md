@@ -35,7 +35,7 @@ Version 1.6.0 (TBD): Not yet released
 - Bump RFL version to 307
 - Restore the `Runtime Shadows` option in level editor `Light Properties`, which makes a dynamic point light or spotlight cast shadows (RFL v307+, Direct3D 11 renderer only)
 - Add `Light shadows` option and `r_lightshadows` console command to set which dynamic lights cast shadows (Direct3D 11 renderer only)
-- Make the player headlamp a spotlight that casts shadows and shines from beside the view (Direct3D 11 renderer only)
+- Make the player headlamp a spotlight that casts shadows, shines from beside the view and no longer uses `$Player Headlamp Radius` (Direct3D 11 renderer only)
 - Add `$Player Headlamp Cone Angle` and `$Player Headlamp Cone Softness` options to `af_game.tbl` and `mapname_info.tbl` (Direct3D 11 renderer only)
 - Add headlights to driven vehicles in multiplayer, with a `Vehicle headlights` option and `cl_vehicleheadlights` console command to turn them off (Direct3D 11 renderer only)
 - Add `[normal]` section to ATX textures to give level geometry, meshes and terrain a normal map (Direct3D 11 renderer only)

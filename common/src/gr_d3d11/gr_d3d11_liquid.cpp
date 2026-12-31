@@ -5,6 +5,7 @@
 #include <common/gr_d3d11/gr_d3d11_util.h>
 #include <common/gr_d3d11/gr_d3d11_liquid.h>
 #include <common/gr_d3d11/gr_d3d11_shader.h>
+#include <common/utils/math-utils.h>
 #include <gr_d3d11_engine.h>
 
 namespace gr::d3d11
@@ -30,14 +31,6 @@ namespace gr::d3d11
 
         // Keeps the liquid surface polygon outside the volume, so a grazing ray cannot tint it
         constexpr float liquid_surface_epsilon = 0.01f;
-
-        float aabb_distance(const rf::Vector3& bbox_min, const rf::Vector3& bbox_max, const rf::Vector3& p)
-        {
-            float dx = std::max({bbox_min.x - p.x, 0.0f, p.x - bbox_max.x});
-            float dy = std::max({bbox_min.y - p.y, 0.0f, p.y - bbox_max.y});
-            float dz = std::max({bbox_min.z - p.z, 0.0f, p.z - bbox_max.z});
-            return std::sqrt(dx * dx + dy * dy + dz * dz);
-        }
 
         struct LiquidCandidate
         {
@@ -358,7 +351,7 @@ namespace gr::d3d11
                 if (!room || room->uid < 0 || !room->contains_liquid || room->liquid_type <= 0) {
                     continue;
                 }
-                float dist = aabb_distance(room->bbox_min, room->bbox_max, eye_pos);
+                float dist = distance_to_box(eye_pos, room->bbox_min, room->bbox_max);
                 if (dist <= dry_far_clip && dist < best_dist) {
                     best_dist = dist;
                     liquid_room = room;
@@ -509,7 +502,7 @@ namespace gr::d3d11
                     || room->liquid_type != state_.mode) {
                     continue;
                 }
-                float dist = aabb_distance(room->bbox_min, room->bbox_max, eye_pos);
+                float dist = distance_to_box(eye_pos, room->bbox_min, room->bbox_max);
                 if (dist > data.far_clip) {
                     continue;
                 }

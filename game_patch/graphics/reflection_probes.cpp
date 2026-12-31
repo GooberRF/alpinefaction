@@ -10,6 +10,7 @@
 #include <vector>
 #include <common/alpine_reflection_probe.h>
 #include <common/utils/list-utils.h>
+#include <common/utils/math-utils.h>
 #include <xlog/xlog.h>
 #include "../bmpman/atx.h"
 #include "../misc/alpine_settings.h"
@@ -385,13 +386,7 @@ static rf::Vector3 along_axes(const rf::Matrix3& axes, const rf::Vector3& v)
 
 static float distance_to_probe(const rf::Vector3& eye_pos, const Probe& probe)
 {
-    const rf::Vector3 eye = along_axes(probe.axes, eye_pos);
-    const rf::Vector3 nearest{
-        std::clamp(eye.x, probe.box_min.x, probe.box_max.x),
-        std::clamp(eye.y, probe.box_min.y, probe.box_max.y),
-        std::clamp(eye.z, probe.box_min.z, probe.box_max.z),
-    };
-    return (eye - nearest).len();
+    return distance_to_box(along_axes(probe.axes, eye_pos), probe.box_min, probe.box_max);
 }
 
 static bool is_in_box(const Probe& probe, const rf::Vector3& pos)
@@ -430,13 +425,7 @@ static void add_placed_probes(rf::GSolid* solid)
 // Whether the box around the probe's box and the one around the room overlap
 static bool reaches_room(const PlacedProbe& placed, const rf::GRoom* room)
 {
-    const rf::Vector3& half = placed.half_extents;
-    const auto& [r, u, f] = placed.orient;
-    const rf::Vector3 reach{
-        std::abs(r.x) * half.x + std::abs(u.x) * half.y + std::abs(f.x) * half.z,
-        std::abs(r.y) * half.x + std::abs(u.y) * half.y + std::abs(f.y) * half.z,
-        std::abs(r.z) * half.x + std::abs(u.z) * half.y + std::abs(f.z) * half.z,
-    };
+    const rf::Vector3 reach = oriented_box_envelope(placed.orient, placed.half_extents);
     const rf::Vector3 box_min = placed.pos - reach;
     const rf::Vector3 box_max = placed.pos + reach;
     return rf::bbox_overlap(&box_min, &box_max, &room->bbox_min, &room->bbox_max);

@@ -188,7 +188,7 @@ struct AtxSpec
         float scale = ATX_DEFAULT_HEIGHT_SCALE; // depth of black, in repeats of the texture
     };
 
-    // On faces with the Mirrored flag
+    // Mirror images on faces with the Mirrored flag, reflection probes on everything else
     struct Reflect
     {
         bool enabled = true;

@@ -222,7 +222,7 @@ namespace gr::d3d11
     static int tile_size_for(float screen_size)
     {
         if (screen_size > 0.5f) {
-            return 1024;
+            return ShadowAtlasAllocator::max_tile_size;
         }
         if (screen_size > 0.25f) {
             return 512;
@@ -304,7 +304,9 @@ namespace gr::d3d11
             1,
             D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE,
         };
-        CD3D11_DEPTH_STENCIL_VIEW_DESC dsv_desc{D3D11_DSV_DIMENSION_TEXTURE2D, DXGI_FORMAT_D32_FLOAT};
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsv_desc{};
+        dsv_desc.Format = DXGI_FORMAT_D32_FLOAT;
+        dsv_desc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
         CD3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{D3D11_SRV_DIMENSION_TEXTURE2D, DXGI_FORMAT_R32_FLOAT, 0, 1};
         CD3D11_BUFFER_DESC record_desc{
             (max_faces + max_effect_faces) * sizeof(LightShadowRecord),
@@ -490,6 +492,24 @@ namespace gr::d3d11
         return std::ranges::all_of(candidates_, [this](const Candidate& candidate) { return provide_map(candidate); });
     }
 
+    // Brings the pose up to date too, once a frame for all lights
+    uint64_t LightShadowRenderer::character_pose_hash(rf::CharacterInstance* ci)
+    {
+        const auto [it, is_new] = pose_hashes_.try_emplace(ci);
+        if (is_new) {
+            // The engine leaves the pose of a character it does not draw behind
+            rf::ci_update_bone_transforms(ci);
+            Hasher hasher;
+            const int max_bones = static_cast<int>(std::size(ci->bone_transforms_final));
+            const int num_bones = std::clamp(ci->base_character->num_bones, 0, max_bones);
+            for (int i = 0; i < num_bones; ++i) {
+                hasher.add(ci->bone_transforms_final[i]);
+            }
+            it->second = hasher.value();
+        }
+        return it->second;
+    }
+
     // The objects other than the owner whose sphere touches(center, radius) accepts, to object_casters_. A glow shines
     // out of the vehicle its owner rides and past the flag its owner carries.
     template<typename F>
@@ -508,13 +528,7 @@ namespace gr::d3d11
             hasher.add(caster.pos);
             hasher.add(caster.orient);
             if (rf::CharacterInstance* ci = object_character(*caster.object)) {
-                // The engine leaves the pose of a character it does not draw behind
-                rf::ci_update_bone_transforms(ci);
-                const int max_bones = static_cast<int>(std::size(ci->bone_transforms_final));
-                const int num_bones = std::clamp(ci->base_character->num_bones, 0, max_bones);
-                for (int i = 0; i < num_bones; ++i) {
-                    hasher.add(ci->bone_transforms_final[i]);
-                }
+                hasher.add(character_pose_hash(ci));
             }
             caster.hash = hasher.value();
             object_casters_.push_back(caster);
@@ -659,7 +673,13 @@ namespace gr::d3d11
         context->Unmap(view_proj_cbuffer_, 0);
 
         const float size = static_cast<float>(face.tile.size);
-        const CD3D11_VIEWPORT viewport{static_cast<float>(face.tile.x), static_cast<float>(face.tile.y), size, size};
+        D3D11_VIEWPORT viewport{};
+        viewport.TopLeftX = static_cast<float>(face.tile.x);
+        viewport.TopLeftY = static_cast<float>(face.tile.y);
+        viewport.Width = size;
+        viewport.Height = size;
+        viewport.MinDepth = 0.0f;
+        viewport.MaxDepth = 1.0f;
         context->RSSetViewports(1, &viewport);
 
         // The gamma pass's triangle lies at depth 0, the far end. ClearDepthStencilView would clear every tile.
@@ -726,6 +746,7 @@ namespace gr::d3d11
             return;
         }
         last_frame_ = rf::frame_count;
+        pose_hashes_.clear();
 
         select_lights();
         shadowed_lights_.clear();

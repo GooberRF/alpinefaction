@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 #include <d3d11.h>
 #include <common/ComPtr.h>
@@ -117,6 +118,7 @@ namespace gr::d3d11
         bool provide_map(const Candidate& candidate);
         void free_map(const Map& map);
         bool evict_map();
+        uint64_t character_pose_hash(rf::CharacterInstance* ci);
         template<typename F>
         void collect_object_casters(const rf::gr::Light& light, F&& touches);
         void update_map(Map& map, rf::GSolid* solid);
@@ -141,6 +143,7 @@ namespace gr::d3d11
         std::vector<Map> maps_;
         std::vector<Candidate> candidates_;
         std::vector<ObjectCaster> object_casters_; // of the map last updated
+        std::unordered_map<const rf::CharacterInstance*, uint64_t> pose_hashes_; // of this frame
         std::vector<ShadowedLight> shadowed_lights_;
         int last_frame_ = -1;
         bool drawing_ = false;

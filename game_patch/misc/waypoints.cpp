@@ -43,6 +43,7 @@
 #include "../object/zipline.h"
 #include "../graphics/gr.h"
 #include "../hud/route_arrows.h"
+#include <common/utils/math-utils.h>
 #include <common/utils/string-utils.h>
 #include <patch_common/FunHook.h>
 #include <algorithm>
@@ -5109,32 +5110,12 @@ void ensure_cache()
     g_cache_dirty = false;
 }
 
-float bbox_distance_sq(const rf::Vector3& p, const rf::Vector3& min, const rf::Vector3& max)
-{
-    float dx = 0.0f;
-    if (p.x < min.x)
-        dx = min.x - p.x;
-    else if (p.x > max.x)
-        dx = p.x - max.x;
-    float dy = 0.0f;
-    if (p.y < min.y)
-        dy = min.y - p.y;
-    else if (p.y > max.y)
-        dy = p.y - max.y;
-    float dz = 0.0f;
-    if (p.z < min.z)
-        dz = min.z - p.z;
-    else if (p.z > max.z)
-        dz = p.z - max.z;
-    return dx * dx + dy * dy + dz * dz;
-}
-
 void closest_recursive(WpCacheNode* node, const rf::Vector3& pos, float radius_sq, int& best_index, float& best_dist_sq)
 {
     if (!node) {
         return;
     }
-    if (bbox_distance_sq(pos, node->min, node->max) > best_dist_sq) {
+    if (distance_sq_to_box(pos, node->min, node->max) > best_dist_sq) {
         return;
     }
     const auto& wp = g_waypoints[node->index];
