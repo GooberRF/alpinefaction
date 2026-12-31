@@ -174,7 +174,7 @@ Commands marked "D3D11 only" only have an effect with the Direct3D 11 renderer.
 | `cl_gyro_scope_sens` | `[0.01-10.0]` | Sets the gyro scope sensitivity modifier. Default: 0.25. |
 | `cl_gyro_sens` | `[0.0-100.0]` | Sets gyro sensitivity. Default: 2.5. |
 | `cl_gyro_smoothing` | `[0-100]` | Sets gyro smoothing. Default: 7. |
-| `cl_gyro_space` | `[0-4]` | Sets how controller motion turns the view: `0` yaw, `1` roll, `2` local space, `3` player space, `4` world space. Default: 3. |
+| `cl_gyro_space` | `[0-4]` | Sets how the motion sensor axis converts to view rotation: `0` yaw, `1` roll, `2` local space, `3` player space, `4` world space. Default: 3. |
 | `cl_gyro_tightening` | `[0-100]` | Sets gyro tightening. Default: 8. |
 | `cl_gyro_vehicle_camera` | `[bool]` | Enables gyro camera control in vehicles. Default: off. |
 | `cl_gyro_vh` | `[-100 to 100]` | Sets the gyro camera's vertical/horizontal mixer: `-100` reduces vertical to zero, `0` keeps it 1:1, `100` reduces horizontal to zero. Default: 0. |
