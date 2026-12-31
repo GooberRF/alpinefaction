@@ -48,6 +48,7 @@ namespace gr::d3d11
         scenefx,
         depth_resolve,
         depth_resolve_farthest,
+        depth_copy,
         terrain,
         terrain_no_gas,
         terrain_mirror,
@@ -147,6 +148,8 @@ namespace gr::d3d11
                 return "depth_resolve_ps.bin";
             case PixelShaderId::depth_resolve_farthest:
                 return "depth_resolve_farthest_ps.bin";
+            case PixelShaderId::depth_copy:
+                return "depth_copy_ps.bin";
             case PixelShaderId::terrain:
                 return "terrain_ps.bin";
             case PixelShaderId::terrain_no_gas:

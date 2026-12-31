@@ -582,14 +582,14 @@ namespace gr::d3d11
         depth_stencil_desc.Usage = D3D11_USAGE_DEFAULT;
         depth_stencil_desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
 
-        // A multisampled depth buffer the liquid pass can resolve out of.
+        // A depth buffer the liquid pass can read, to resolve it or to copy a part of it.
         ComPtr<ID3D11Texture2D> depth_stencil;
-        bool msaa_depth_readable = false;
-        if (use_msaa && device_->GetFeatureLevel() >= D3D_FEATURE_LEVEL_10_1) {
+        bool depth_readable = false;
+        if (!use_msaa || device_->GetFeatureLevel() >= D3D_FEATURE_LEVEL_10_1) {
             D3D11_TEXTURE2D_DESC readable_desc = depth_stencil_desc;
             readable_desc.Format = DXGI_FORMAT_R24G8_TYPELESS;
             readable_desc.BindFlags |= D3D11_BIND_SHADER_RESOURCE;
-            msaa_depth_readable =
+            depth_readable =
                 SUCCEEDED(device_->CreateTexture2D(&readable_desc, nullptr, &depth_stencil));
         }
 
@@ -597,7 +597,7 @@ namespace gr::d3d11
         view_desc.ViewDimension = use_msaa
             ? D3D11_DSV_DIMENSION_TEXTURE2DMS
             : D3D11_DSV_DIMENSION_TEXTURE2D;
-        if (msaa_depth_readable) {
+        if (depth_readable) {
             // A typeless resource has no view format to inherit
             view_desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
             const HRESULT hr =
@@ -607,12 +607,12 @@ namespace gr::d3d11
                 xlog::warn("Failed to create a depth stencil view on the readable depth buffer: {:x}",
                            static_cast<uint32_t>(hr));
                 depth_stencil.release();
-                msaa_depth_readable = false;
+                depth_readable = false;
                 view_desc.Format = DXGI_FORMAT_UNKNOWN;
             }
         }
 
-        if (!msaa_depth_readable) {
+        if (!depth_readable) {
             DF_GR_D3D11_CHECK_HR(
                 device_->CreateTexture2D(&depth_stencil_desc, nullptr, &depth_stencil)
             );
@@ -1354,6 +1354,70 @@ namespace gr::d3d11
         return shoreline;
     }
 
+    // The pixels that the liquid's surface can take up, and those that its shoreline looks at. Empty when out of view.
+    static D3D11_RECT liquid_surface_area(const rf::GRoom* room, const Projection& proj, float shoreline_reach)
+    {
+        // Must match the tap.z test in shoreline_solid_nearby in standard_ps.hlsl
+        constexpr float min_view_z = 0.1f;
+        const auto [view_left, view_top] = viewport_origin();
+        const float view_right = view_left + static_cast<float>(rf::gr::screen.clip_width);
+        const float view_bottom = view_top + static_cast<float>(rf::gr::screen.clip_height);
+        const float surface_y = liquid_depth_update_surface_y(room);
+        float left = view_right;
+        float top = view_bottom;
+        float right = view_left;
+        float bottom = view_top;
+        int num_behind = 0;
+        bool near_eye = false;
+        for (const float x : {room->bbox_min.x - shoreline_reach, room->bbox_max.x + shoreline_reach}) {
+            for (const float z : {room->bbox_min.z - shoreline_reach, room->bbox_max.z + shoreline_reach}) {
+                const rf::Vector3 from_eye = rf::Vector3{x, surface_y, z} - rf::gr::eye_pos;
+                const rf::Vector3 view_pos{from_eye.dot_prod(rf::gr::eye_matrix.rvec),
+                                           from_eye.dot_prod(rf::gr::eye_matrix.uvec),
+                                           from_eye.dot_prod(rf::gr::eye_matrix.fvec)};
+                num_behind += view_pos.z <= 0.0f;
+                near_eye |= view_pos.z < min_view_z;
+                if (!near_eye) {
+                    const rf::Vector3 ndc = proj.project(view_pos);
+                    const float pixel_x = view_left + (0.5f + 0.5f * ndc.x) * (view_right - view_left);
+                    const float pixel_y = view_top + (0.5f - 0.5f * ndc.y) * (view_bottom - view_top);
+                    left = std::min(left, pixel_x);
+                    top = std::min(top, pixel_y);
+                    right = std::max(right, pixel_x);
+                    bottom = std::max(bottom, pixel_y);
+                }
+            }
+        }
+        if (num_behind == 4) {
+            return {};
+        }
+        // An allowance for pixels at the surface's edge, where the shader can start from a little past it. Larger the
+        // closer the eye is to the surface, as that moves the reach more.
+        const float margin = 2.0f + 2.0f * shoreline_reach / std::max(std::abs(rf::gr::eye_pos.y - surface_y), 1e-3f);
+        if (near_eye) {
+            left = view_left;
+            top = view_top;
+            right = view_right;
+            bottom = view_bottom;
+        }
+        // Each side on its own: that is how the shader brings what it looks for outside of the view back into it
+        D3D11_RECT area{
+            static_cast<LONG>(std::floor(std::clamp(left - margin, view_left, view_right))),
+            static_cast<LONG>(std::floor(std::clamp(top - margin, view_top, view_bottom))),
+            static_cast<LONG>(std::ceil(std::clamp(right + margin, view_left, view_right))),
+            static_cast<LONG>(std::ceil(std::clamp(bottom + margin, view_top, view_bottom))),
+        };
+        if (IsRectEmpty(&area)) {
+            return {};
+        }
+        // The slope of what is behind a pixel comes from the block of 2x2 that it is in
+        area.left &= ~1;
+        area.top &= ~1;
+        area.right = std::min((area.right + 1) & ~1, static_cast<LONG>(rf::gr::screen.max_w));
+        area.bottom = std::min((area.bottom + 1) & ~1, static_cast<LONG>(rf::gr::screen.max_h));
+        return area;
+    }
+
     // The engine moves every waveform alike. Older levels were made with that.
     static bool has_choppy_look(const rf::GRoom* room)
     {
@@ -1429,24 +1493,38 @@ namespace gr::d3d11
         // the liquid, and a room's objects are drawn just ahead of the room's own surface, after
         // those of the rooms behind. So it takes a new one where anything but surfaces was drawn
         // since the last. Where liquids of different heights meet it always does: whether the other
-        // one's surface is in it mustn't depend on what else is in view.
-        const Shoreline shoreline = render_target_bm_handle_ == -1 ? liquid_shoreline(room) : Shoreline{};
+        // one's surface is in it mustn't depend on what else is in view. It only has what this surface
+        // needs of the screen, and grows for every other one until the next: none may draw outside of
+        // it, or what is added later would have their surfaces in it.
+        const bool to_back_buffer = render_target_bm_handle_ == -1;
+        const Shoreline shoreline = to_back_buffer ? liquid_shoreline(room) : Shoreline{};
         const bool has_shoreline = shoreline.depth > 0.0f && scene_depth_.ensure(device_, context_, *shader_manager_);
         const bool first_of_frame = scene_depth_frame_ != rf::frame_count;
         const unsigned num_draws = render_context_->num_depth_draws();
+        const D3D11_RECT area = has_shoreline || (to_back_buffer && !first_of_frame)
+            ? liquid_surface_area(room, render_context_->projection(), shoreline.reach)
+            : D3D11_RECT{};
+        // The farthest sample: at the edges of the surfaces already drawn it is still what is below them
+        const bool farthest = g_alpine_game_config.liquid_shoreline;
+        bool drew_copy = false;
         if (has_shoreline ? first_of_frame || shoreline.has_other_level || scene_depth_draws_ != num_draws
-                          : scene_depth_wanted_ && render_target_bm_handle_ == -1 && first_of_frame) {
-            scene_depth_frame_ = rf::frame_count;
-            scene_depth_draws_ = num_draws;
-            // The farthest sample: at the edges of the surfaces already drawn it is still what is below them
-            if (scene_depth_.capture(context_, g_alpine_game_config.liquid_shoreline)) {
-                // The multisampled resolve drew with its own pipeline state. Only reachable with
-                // the back buffer as the target, so the default view is the one to come back to.
-                render_context_->invalidate_cached_state();
-                render_context_->set_render_target(default_render_target_view_, depth_stencil_view_);
-                render_context_->set_clip();
-                render_context_->set_cull_mode(D3D11_CULL_BACK);
+                          : scene_depth_wanted_ && to_back_buffer && first_of_frame) {
+            if (!has_shoreline || !IsRectEmpty(&area)) {
+                scene_depth_frame_ = rf::frame_count;
+                scene_depth_draws_ = num_draws;
+                drew_copy = scene_depth_.capture(context_, farthest, has_shoreline ? &area : nullptr);
             }
+        }
+        else if (!IsRectEmpty(&area)) {
+            drew_copy = scene_depth_.extend(context_, farthest, area);
+        }
+        if (drew_copy) {
+            // It drew with its own pipeline state. Only reachable with the back buffer as the
+            // target, so the default view is the one to come back to.
+            render_context_->invalidate_cached_state();
+            render_context_->set_render_target(default_render_target_view_, depth_stencil_view_);
+            render_context_->set_clip();
+            render_context_->set_cull_mode(D3D11_CULL_BACK);
         }
         // Disable shadows for liquid surfaces — shadows pass through water/lava
         // and land on the solid geometry below

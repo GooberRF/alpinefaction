@@ -20,8 +20,8 @@
 static constexpr int headlight_max_lamps = 4;
 static constexpr std::array<float, 3> headlight_color{1.0f, 0.93f, 0.8f};
 static constexpr std::array<float, 3> headlight_amber_color{1.0f, 0.65f, 0.2f};
-static constexpr float headlight_intensity = 2.0f;
-static constexpr float headlight_cone_softness = 0.6f;
+static constexpr float headlight_intensity = 1.0f;
+static constexpr float headlight_cone_softness = 1.2f;
 static constexpr int headlight_attenuation = 2; // cosine
 
 namespace

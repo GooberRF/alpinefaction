@@ -55,3 +55,4 @@ add_shader(scenefx_ps scenefx_ps.hlsl ps_4_0)
 
 add_shader(depth_resolve_ps depth_resolve_ps.hlsl ps_4_1)
 add_shader(depth_resolve_farthest_ps depth_resolve_ps.hlsl ps_4_1 -DFARTHEST)
+add_shader(depth_copy_ps depth_resolve_ps.hlsl ps_4_0 -DSINGLE_SAMPLE)

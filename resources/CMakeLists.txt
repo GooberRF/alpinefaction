@@ -493,6 +493,7 @@ add_packfile(alpinefaction.vpp
     scenefx_ps:${CMAKE_BINARY_DIR}/shaders/scenefx_ps.bin
     depth_resolve_ps:${CMAKE_BINARY_DIR}/shaders/depth_resolve_ps.bin
     depth_resolve_farthest_ps:${CMAKE_BINARY_DIR}/shaders/depth_resolve_farthest_ps.bin
+    depth_copy_ps:${CMAKE_BINARY_DIR}/shaders/depth_copy_ps.bin
 )
 
 # Copy licensing-info.txt
